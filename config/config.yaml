@@ -1,0 +1,74 @@
+# ADIF Hub configuration
+# Copy to ~/.config/adif_hub/config.yaml and adjust as needed.
+
+sources:
+  wsjtx:
+    enabled: true
+    host: "0.0.0.0"
+    port: 2237
+
+  fldigi:
+    enabled: false
+    log_path: "~/.fldigi/logs/fldigi.adif"
+    poll_interval: 1.0       # seconds
+
+  cqrlog:
+    enabled: false
+    host: "127.0.0.1"
+    port: 3306
+    user: "cqrlog"
+    password: ""
+    database: "cqrlog"
+    poll_interval: 5.0
+
+  qlog:
+    enabled: false
+    db_path: "~/.local/share/qlog/qlog.db"
+    poll_interval: 5.0
+
+  adif_files:
+    - path: ""               # absolute path to an ADIF file
+      one_shot: true         # true = bulk import once; false = watch for appends
+      enabled: false
+
+  lotw:
+    enabled: false
+    username: ""
+    password: ""
+    qsl_only: true
+    since_days: 30
+    poll_hours: 6.0
+
+  eqsl:
+    enabled: false
+    username: ""
+    password: ""
+    since_days: 30
+    poll_hours: 6.0
+
+outputs:
+  adif_file:
+    enabled: true
+    path: "~/adif_hub_log.adi"
+
+  udp_feed:
+    enabled: true
+    targets:
+      - host: "127.0.0.1"
+        port: 2238
+
+  uaac:
+    enabled: false
+    path: "~/adif_hub_uaac.adi"
+
+  lotw_upload:
+    enabled: false
+    station_location: "Home"
+    tqsl_path: "tqsl"
+    batch_size: 1
+
+logging:
+  level: "INFO"             # DEBUG, INFO, WARNING, ERROR
+  file: "~/adif_hub.log"
+  max_bytes: 5242880        # 5 MB
+  backup_count: 3

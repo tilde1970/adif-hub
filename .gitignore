@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Virtual environment
+.venv/
+venv/
+env/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# Config with credentials (use config/config.yaml as template)
+~/.config/adif_hub/config.yaml
+
+# Logs and runtime output
+*.log
+*.adi
+adif_hub_log.adi
+adif_hub_uaac.adi
+
+# pytest
+.pytest_cache/
+.coverage
+htmlcov/
+
+# OS
+.DS_Store
+Thumbs.db

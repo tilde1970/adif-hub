@@ -1,0 +1,126 @@
+"""Central ADIF Hub — receives QSOs from sources, dispatches to outputs.
+
+Thread-safe: sources post QSOs via `post()` from any thread; the hub
+processes them in a dedicated worker thread and calls registered outputs
+on that same worker thread.
+"""
+
+from __future__ import annotations
+
+import logging
+import queue
+import threading
+from enum import Enum, auto
+from typing import Callable
+
+from .qso import QSO
+
+log = logging.getLogger(__name__)
+
+
+class SourceStatus(Enum):
+    INACTIVE = auto()    # not started / disabled
+    CONNECTING = auto()  # trying to connect
+    ACTIVE = auto()      # receiving data
+    ERROR = auto()       # connection or parse error
+
+
+# Callback types
+QsoCallback = Callable[[QSO], None]
+StatusCallback = Callable[[str, SourceStatus, str], None]  # (source_id, status, detail)
+
+
+class AdifHub:
+    """Central broker between logging sources and outputs."""
+
+    def __init__(self) -> None:
+        self._queue: queue.Queue[QSO | None] = queue.Queue()
+        self._outputs: list[QsoCallback] = []
+        self._status_listeners: list[StatusCallback] = []
+        self._source_status: dict[str, tuple[SourceStatus, str]] = {}
+        self._worker: threading.Thread | None = None
+        self._running = False
+        self._lock = threading.Lock()
+
+    # ------------------------------------------------------------------
+    # Lifecycle
+    # ------------------------------------------------------------------
+
+    def start(self) -> None:
+        with self._lock:
+            if self._running:
+                return
+            self._running = True
+            self._worker = threading.Thread(
+                target=self._run, name="adif-hub-worker", daemon=True
+            )
+            self._worker.start()
+        log.info("ADIF Hub started")
+
+    def stop(self) -> None:
+        with self._lock:
+            if not self._running:
+                return
+            self._running = False
+        self._queue.put(None)  # poison pill
+        if self._worker:
+            self._worker.join(timeout=5)
+        log.info("ADIF Hub stopped")
+
+    # ------------------------------------------------------------------
+    # Registration
+    # ------------------------------------------------------------------
+
+    def add_output(self, callback: QsoCallback) -> None:
+        """Register a function to be called for every new QSO."""
+        self._outputs.append(callback)
+
+    def remove_output(self, callback: QsoCallback) -> None:
+        self._outputs.remove(callback)
+
+    def add_status_listener(self, callback: StatusCallback) -> None:
+        """Register a function to be called whenever a source status changes."""
+        self._status_listeners.append(callback)
+
+    # ------------------------------------------------------------------
+    # Public API used by sources
+    # ------------------------------------------------------------------
+
+    def post(self, qso: QSO) -> None:
+        """Thread-safe: enqueue a QSO for dispatch to outputs."""
+        self._queue.put(qso)
+
+    def set_source_status(self, source_id: str, status: SourceStatus,
+                          detail: str = "") -> None:
+        """Called by sources to report their connection status."""
+        changed = self._source_status.get(source_id) != (status, detail)
+        self._source_status[source_id] = (status, detail)
+        if changed:
+            log.debug("Source %s → %s  %s", source_id, status.name, detail)
+            for cb in self._status_listeners:
+                try:
+                    cb(source_id, status, detail)
+                except Exception:
+                    log.exception("Status listener error")
+
+    def get_source_status(self, source_id: str) -> tuple[SourceStatus, str]:
+        return self._source_status.get(source_id, (SourceStatus.INACTIVE, ""))
+
+    # ------------------------------------------------------------------
+    # Worker
+    # ------------------------------------------------------------------
+
+    def _run(self) -> None:
+        while True:
+            item = self._queue.get()
+            if item is None:
+                break
+            self._dispatch(item)
+
+    def _dispatch(self, qso: QSO) -> None:
+        log.debug("Dispatching %s", qso)
+        for output in list(self._outputs):
+            try:
+                output(qso)
+            except Exception:
+                log.exception("Output error for %s", qso)

@@ -1,0 +1,96 @@
+"""ADIF file source — imports an ADIF file once or watches it for changes.
+
+Two modes:
+  - one_shot=True  : parse the file once at startup (bulk import)
+  - one_shot=False : watch the file like FLdigi source (tail new appends)
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from pathlib import Path
+
+from ..core.adif_parser import AdifParser
+from ..core.hub import AdifHub, SourceStatus
+from ..core.qso import QSO
+from .base import BaseSource
+
+log = logging.getLogger(__name__)
+
+
+class AdifFileSource(BaseSource):
+    """Reads QSOs from an ADIF file."""
+
+    def __init__(self, hub: AdifHub,
+                 file_path: str | Path,
+                 one_shot: bool = True,
+                 poll_interval: float = 2.0) -> None:
+        super().__init__(hub, f"adif:{Path(file_path).name}")
+        self.file_path = Path(file_path)
+        self.one_shot = one_shot
+        self.poll_interval = poll_interval
+        self._thread: threading.Thread | None = None
+        self._last_pos: int = 0
+
+    @property
+    def label(self) -> str:
+        mode = "import" if self.one_shot else "watch"
+        return f"ADIF {mode}: {self.file_path.name}"
+
+    def _start(self) -> None:
+        target = self._import if self.one_shot else self._watch
+        self._thread = threading.Thread(
+            target=target,
+            name=f"adif-file-{self.file_path.name}",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def _stop(self) -> None:
+        if self._thread:
+            self._thread.join(timeout=5)
+
+    # ------------------------------------------------------------------
+
+    def _import(self) -> None:
+        self._set_active()
+        try:
+            count = 0
+            for qso in AdifParser.stream_file(self.file_path,
+                                              source=self.file_path.name):
+                self.hub.post(qso)
+                count += 1
+            log.info("ADIF import: %d QSOs from %s", count, self.file_path)
+            self._set_status(SourceStatus.INACTIVE,
+                             f"Imported {count} QSOs")
+        except Exception as exc:
+            log.exception("ADIF import error")
+            self._set_error(str(exc))
+
+    def _watch(self) -> None:
+        if self.file_path.exists():
+            self._last_pos = self.file_path.stat().st_size
+        self._set_active()
+        while self._active:
+            try:
+                if not self.file_path.exists():
+                    time.sleep(self.poll_interval)
+                    continue
+                size = self.file_path.stat().st_size
+                if size < self._last_pos:
+                    self._last_pos = 0
+                if size > self._last_pos:
+                    with self.file_path.open("r", encoding="utf-8",
+                                             errors="replace") as fh:
+                        fh.seek(self._last_pos)
+                        chunk = fh.read()
+                        self._last_pos = fh.tell()
+                    for qso in AdifParser.stream_string(
+                            chunk, source=self.file_path.name):
+                        self.hub.post(qso)
+            except Exception as exc:
+                log.exception("ADIF watch error")
+                self._set_error(str(exc))
+            time.sleep(self.poll_interval)

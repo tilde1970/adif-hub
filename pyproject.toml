@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.backends.legacy:build"
+
+[project]
+name = "adif-hub"
+version = "0.1.0"
+description = "Central ADIF aggregator for amateur radio logging sources"
+requires-python = ">=3.11"
+dependencies = [
+    "PyQt6>=6.4",
+    "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+cqrlog = ["pymysql>=1.1"]
+dev    = ["pytest>=8.0"]
+
+[project.scripts]
+adif-hub = "main:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["adif_hub*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

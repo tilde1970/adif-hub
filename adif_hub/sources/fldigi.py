@@ -1,0 +1,102 @@
+"""FLdigi source — watches the FLdigi ADIF log file for new QSOs.
+
+FLdigi appends records to ~/.fldigi/logs/fldigi.adif (or a configured path).
+We tail the file using inotify (via watchdog) and parse new ADIF records.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+from pathlib import Path
+
+from ..core.adif_parser import AdifParser
+from ..core.hub import AdifHub, SourceStatus
+from ..core.qso import QSO
+from .base import BaseSource
+
+log = logging.getLogger(__name__)
+
+_DEFAULT_LOG = Path.home() / ".fldigi" / "logs" / "fldigi.adif"
+
+
+class FldigiSource(BaseSource):
+    """Watches the FLdigi ADIF log file and emits newly appended QSOs."""
+
+    def __init__(self, hub: AdifHub,
+                 log_path: str | Path = _DEFAULT_LOG,
+                 poll_interval: float = 1.0) -> None:
+        super().__init__(hub, "fldigi")
+        self.log_path = Path(log_path)
+        self.poll_interval = poll_interval
+        self._thread: threading.Thread | None = None
+        self._last_pos: int = 0
+
+    @property
+    def label(self) -> str:
+        return f"FLdigi {self.log_path.name}"
+
+    def _start(self) -> None:
+        # Seek to end of existing file so we only emit NEW records
+        if self.log_path.exists():
+            self._last_pos = self.log_path.stat().st_size
+        else:
+            self._last_pos = 0
+        self._thread = threading.Thread(
+            target=self._watch, name="fldigi-watcher", daemon=True
+        )
+        self._thread.start()
+        log.info("FLdigi watcher started: %s", self.log_path)
+
+    def _stop(self) -> None:
+        if self._thread:
+            self._thread.join(timeout=3)
+
+    def _watch(self) -> None:
+        self._set_active()
+        consecutive_errors = 0
+        while self._active:
+            try:
+                if not self.log_path.exists():
+                    if consecutive_errors == 0:
+                        self._set_status(SourceStatus.CONNECTING,
+                                         "Waiting for log file…")
+                    consecutive_errors += 1
+                    time.sleep(self.poll_interval)
+                    continue
+
+                size = self.log_path.stat().st_size
+
+                if size < self._last_pos:
+                    # File was truncated / rotated
+                    log.warning("FLdigi log truncated, resetting position")
+                    self._last_pos = 0
+
+                if size > self._last_pos:
+                    with self.log_path.open("r", encoding="utf-8",
+                                            errors="replace") as fh:
+                        fh.seek(self._last_pos)
+                        chunk = fh.read()
+                        self._last_pos = fh.tell()
+
+                    self._parse_chunk(chunk)
+                    if consecutive_errors:
+                        self._set_active()
+                    consecutive_errors = 0
+
+                time.sleep(self.poll_interval)
+
+            except Exception as exc:
+                consecutive_errors += 1
+                log.exception("FLdigi watcher error")
+                self._set_error(str(exc))
+                time.sleep(self.poll_interval * 2)
+
+    def _parse_chunk(self, chunk: str) -> None:
+        """Parse ADIF records from a newly-appended chunk of text."""
+        # FLdigi writes complete <EOR>-terminated records, so we can parse directly.
+        for qso in AdifParser.stream_string(chunk, source="FLdigi"):
+            log.info("FLdigi QSO: %s", qso)
+            self.hub.post(qso)
