@@ -142,9 +142,9 @@ class ConfigDialog(QDialog):
         w = QWidget()
         layout = QVBoxLayout(w)
         layout.addWidget(QLabel(
-            "Hier können beliebige ADIF-Dateien hinzugefügt werden.\n"
-            "Modus „Import": einmalig beim Start einlesen.\n"
-            "Modus „Watch": laufend auf neue Einträge prüfen."
+            "Hier koennen beliebige ADIF-Dateien hinzugefuegt werden.\n"
+            "Modus 'Import': einmalig beim Start einlesen.\n"
+            "Modus 'Watch': laufend auf neue Eintraege pruefen."
         ))
 
         # Table: Enabled | Pfad | Modus
