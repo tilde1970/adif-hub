@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import yaml
-from PyQt6.QtCore import Qt, pyqtSignal, QObject
+from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer
 from PyQt6.QtGui import QAction, QIcon, QColor
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -63,6 +63,11 @@ class MainWindow(QMainWindow):
         self._config_path = config_path
         self._bridge = _HubSignalBridge()
         self._qso_count = 0
+        self._pending: list[QSO] = []   # batch buffer for history imports
+        self._flush_timer = QTimer(self)
+        self._flush_timer.setInterval(100)  # flush every 100 ms
+        self._flush_timer.timeout.connect(self._flush_pending)
+        self._flush_timer.start()
 
         self.setWindowTitle("ADIF Hub")
         self.setMinimumSize(960, 620)
@@ -210,32 +215,55 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _on_qso(self, qso: QSO) -> None:
-        row = self._table.rowCount()
-        self._table.insertRow(row)
-        for col, (_, attr) in enumerate(_QSO_COLUMNS):
-            if attr == "_source":
-                val = qso._source
-            else:
-                val = getattr(qso, attr, "") or qso.extra.get(attr, "")
-            if hasattr(val, "strftime"):
-                val = val.strftime("%H:%M:%S") if hasattr(val, "hour") else val.strftime("%Y-%m-%d")
-            elif isinstance(val, float):
-                val = f"{val:.4f}"
-            item = QTableWidgetItem(str(val) if val is not None else "")
-            self._table.setItem(row, col, item)
-        self._table.scrollToBottom()
+        if qso._live:
+            # Live QSOs: flush any pending history first, then insert immediately
+            self._flush_pending()
+            self._insert_rows([qso])
+            self._table.scrollToBottom()
+            self.statusBar().showMessage(f"Last: {qso}", 5000)
+            if self._tray:
+                self._tray.showMessage(
+                    "New QSO",
+                    f"{qso.call}  {qso.band}  {qso.mode}",
+                    QSystemTrayIcon.MessageIcon.Information,
+                    3000,
+                )
+        else:
+            # Historical QSOs: buffer and flush in batches via timer
+            self._pending.append(qso)
 
-        self._qso_count += 1
+    def _flush_pending(self) -> None:
+        if not self._pending:
+            return
+        batch, self._pending = self._pending, []
+        self._insert_rows(batch)
+        self.statusBar().showMessage(
+            f"Lade History... {self._qso_count} QSOs", 0)
+
+    def _insert_rows(self, qsos: list) -> None:
+        """Insert QSOs into the table efficiently (batch-safe)."""
+        if not qsos:
+            return
+        self._table.setUpdatesEnabled(False)
+        self._table.setSortingEnabled(False)
+        start_row = self._table.rowCount()
+        self._table.setRowCount(start_row + len(qsos))
+        for i, qso in enumerate(qsos):
+            row = start_row + i
+            for col, (_, attr) in enumerate(_QSO_COLUMNS):
+                val = qso._source if attr == "_source" else (
+                    getattr(qso, attr, "") or qso.extra.get(attr, ""))
+                if hasattr(val, "strftime"):
+                    val = val.strftime("%H:%M:%S") if hasattr(val, "hour") \
+                        else val.strftime("%Y-%m-%d")
+                elif isinstance(val, float):
+                    val = f"{val:.4f}"
+                self._table.setItem(row, col,
+                                    QTableWidgetItem(str(val) if val else ""))
+        self._table.setUpdatesEnabled(True)
+        self._table.setSortingEnabled(True)
+        self._qso_count += len(qsos)
         self._count_label.setText(f"{self._qso_count} QSOs")
-        self.statusBar().showMessage(f"Last: {qso}", 5000)
-
-        if self._tray and qso._live:
-            self._tray.showMessage(
-                "New QSO",
-                f"{qso.call}  {qso.band}  {qso.mode}",
-                QSystemTrayIcon.MessageIcon.Information,
-                3000,
-            )
 
     def _on_status_changed(self, source_id: str,
                            status: SourceStatus, detail: str) -> None:

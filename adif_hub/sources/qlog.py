@@ -143,26 +143,31 @@ class QlogSource(BaseSource):
                     check_same_thread=False,
                 ) as conn:
                     conn.row_factory = sqlite3.Row
-
-                    # On first connect: jump to current max id so we only
-                    # pick up QSOs logged AFTER the hub started.
-                    if self._last_id == 0:
-                        row = conn.execute(
-                            "SELECT COALESCE(MAX(id), 0) FROM contacts"
-                        ).fetchone()
-                        self._last_id = row[0]
-                        log.info("QLog: starting from id=%d", self._last_id)
-
-                    self._set_active()
                     log.info("QLog: connected to %s", self.db_path)
 
+                    # Load existing history first (marked as not live)
+                    if self._last_id == 0:
+                        self._set_status(SourceStatus.CONNECTING, "Lade History...")
+                        cur = conn.execute(_QUERY, (0,))
+                        count = 0
+                        for row in cur:
+                            self._last_id = max(self._last_id, row["id"])
+                            qso = _row_to_qso(row)
+                            qso._live = False
+                            self.hub.post(qso)
+                            count += 1
+                        log.info("QLog: %d historische QSOs geladen", count)
+
+                    self._set_active()
+
+                    # Poll for new QSOs
                     while self._active:
                         cur = conn.execute(_QUERY, (self._last_id,))
                         rows = cur.fetchall()
                         for row in rows:
                             self._last_id = max(self._last_id, row["id"])
                             qso = _row_to_qso(row)
-                            log.info("QLog QSO: %s", qso)
+                            log.info("QLog QSO (live): %s", qso)
                             self.hub.post(qso)
                         time.sleep(self.poll_interval)
 
