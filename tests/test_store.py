@@ -95,6 +95,18 @@ class TestMerge:
         qsos = store.get_all()
         assert qsos[0].lotw_qsl_rcvd == "Y"
 
+    def test_longer_grid_wins(self, store):
+        store.insert_or_merge(_qso(gridsquare="JO41"))
+        _, action = store.insert_or_merge(_qso(gridsquare="JO41CT"))
+        assert action == "merged"
+        assert store.get_all()[0].gridsquare == "JO41CT"
+
+    def test_shorter_grid_does_not_overwrite(self, store):
+        store.insert_or_merge(_qso(gridsquare="JO41CT"))
+        _, action = store.insert_or_merge(_qso(gridsquare="JO41"))
+        # No change — shorter should not replace longer
+        assert store.get_all()[0].gridsquare == "JO41CT"
+
     def test_merge_extra_fields(self, store):
         q1 = _qso()
         q1.extra["app_test"] = "val1"
@@ -107,6 +119,38 @@ class TestMerge:
         qsos = store.get_all()
         assert qsos[0].extra.get("app_test") == "val1"
         assert qsos[0].extra.get("app_other") == "val2"
+
+
+class TestSourceTracking:
+    def test_sources_combined_on_merge(self, store):
+        q1 = _qso()
+        q1._source = "WSJT-X"
+        store.insert_or_merge(q1)
+        q2 = _qso(name="Hans")
+        q2._source = "QLog"
+        store.insert_or_merge(q2)
+        row_source = store._conn.execute(
+            "SELECT _source FROM qsos LIMIT 1"
+        ).fetchone()[0]
+        assert "WSJT-X" in row_source
+        assert "QLog" in row_source
+
+    def test_source_not_duplicated(self, store):
+        q = _qso()
+        q._source = "WSJT-X"
+        store.insert_or_merge(q)
+        store.insert_or_merge(q)
+        row_source = store._conn.execute(
+            "SELECT _source FROM qsos LIMIT 1"
+        ).fetchone()[0]
+        assert row_source.count("WSJT-X") == 1
+
+    def test_source_not_in_adif_export(self, store):
+        q = _qso()
+        q._source = "QLog"
+        store.insert_or_merge(q)
+        qso = store.get_all()[0]
+        assert "source" not in qso.adif_fields
 
 
 class TestHasSource:

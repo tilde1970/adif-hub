@@ -25,11 +25,24 @@ log = logging.getLogger(__name__)
 
 _DB_VERSION = 1
 
-# Fields whose newer non-empty value always wins (QSL confirmations etc.)
+# Fields where the latest non-empty value always wins (QSL confirmations etc.)
 _ALWAYS_UPDATE = frozenset({
-    "lotw_qsl_sent", "lotw_qsl_rcvd",
-    "eqsl_qsl_sent", "eqsl_qsl_rcvd",
-    "qsl_sent", "qsl_rcvd",
+    "lotw_qsl_sent", "lotw_qsl_rcvd", "lotw_qslsdate", "lotw_qslrdate",
+    "eqsl_qsl_sent", "eqsl_qsl_rcvd", "eqsl_qslsdate", "eqsl_qslrdate",
+    "dcl_qsl_sent",  "dcl_qsl_rcvd",  "dcl_qslsdate",  "dcl_qslrdate",
+    "qsl_sent", "qsl_rcvd", "qsl_sdate", "qsl_rdate",
+    "clublog_qso_upload_status", "clublog_qso_upload_date",
+    "hrdlog_qso_upload_status",  "hrdlog_qso_upload_date",
+    "qrzcom_qso_upload_status",  "qrzcom_qso_upload_date",
+    "qrzcom_qso_download_status","qrzcom_qso_download_date",
+    "hamlogeu_qso_upload_status","hamlogeu_qso_upload_date",
+    "hamqth_qso_upload_status",  "hamqth_qso_upload_date",
+})
+
+# Fields where a longer value is better (e.g. 6-char grid > 4-char grid)
+_LONGER_WINS = frozenset({
+    "gridsquare", "gridsquare_ext",
+    "my_gridsquare", "my_gridsquare_ext",
 })
 
 # All ADIF field names from QSO dataclass (excluding private/meta)
@@ -80,6 +93,7 @@ def _qso_to_row(qso: QSO) -> dict:
             row[name] = str(val) if val is not None and val != "" else None
     # Extra fields as pipe-separated key=value pairs
     row["_extra"] = "|".join(f"{k}={v}" for k, v in qso.extra.items()) if qso.extra else None
+    # _source is stored but not exported to ADIF
     row["_source"] = qso._source
     return row
 
@@ -114,49 +128,73 @@ def _row_to_qso(row: sqlite3.Row) -> QSO:
 
 def _merge_into(existing: dict, incoming: QSO) -> tuple[dict, bool]:
     """Merge incoming QSO fields into existing row dict.
-    Returns (updated_row, changed) where changed=True if anything was updated.
+
+    Rules (in priority order):
+      1. _ALWAYS_UPDATE fields  → latest non-empty value wins
+      2. _LONGER_WINS fields    → longer string wins (6-char grid > 4-char)
+      3. Everything else        → fill if existing is empty
     """
     changed = False
+
     for name in _QSO_FIELDS:
         val = getattr(incoming, name)
-        # Normalise to string for comparison
-        if isinstance(val, date):
+        # Normalise to string
+        if isinstance(val, date) and not isinstance(val, datetime):
             str_val = _date_to_str(val)
         elif isinstance(val, time):
             str_val = _time_to_str(val)
         elif isinstance(val, float):
-            str_val = val
+            str_val = str(val) if val else None
         else:
             str_val = str(val) if val is not None and val != "" else None
 
-        if str_val is None or str_val == "":
+        if not str_val:
             continue
 
+        current = existing.get(name)
+
         if name in _ALWAYS_UPDATE:
-            if existing.get(name) != str_val:
-                existing[name] = str_val
-                changed = True
-        else:
-            if not existing.get(name):
+            if current != str_val:
                 existing[name] = str_val
                 changed = True
 
-    # Merge extra fields
-    incoming_extra = incoming.extra
-    if incoming_extra:
+        elif name in _LONGER_WINS:
+            # Prefer the more precise value (longer string)
+            if not current or len(str_val) > len(str(current)):
+                existing[name] = str_val
+                changed = True
+
+        else:
+            # Fill empty fields only
+            if not current:
+                existing[name] = str_val
+                changed = True
+
+    # Merge extra fields (fill-if-empty)
+    if incoming.extra:
         existing_extra: dict = {}
         for part in (existing.get("_extra") or "").split("|"):
             if "=" in part:
                 k, _, v = part.partition("=")
                 existing_extra[k] = v
         before = dict(existing_extra)
-        for k, v in incoming_extra.items():
-            if k not in existing_extra or not existing_extra[k]:
+        for k, v in incoming.extra.items():
+            if v and (k not in existing_extra or not existing_extra[k]):
                 existing_extra[k] = v
         if existing_extra != before:
             existing["_extra"] = "|".join(
                 f"{k}={v}" for k, v in existing_extra.items()
             )
+            changed = True
+
+    # Track all contributing sources (e.g. "WSJT-X+QLog")
+    incoming_src = incoming._source
+    if incoming_src:
+        current_src = existing.get("_source") or ""
+        sources = [s for s in current_src.split("+") if s]
+        if incoming_src not in sources:
+            sources.append(incoming_src)
+            existing["_source"] = "+".join(sources)
             changed = True
 
     return existing, changed
