@@ -66,6 +66,8 @@ class QSO:
 
     # Source tag injected by the hub (not an ADIF field)
     _source: str = field(default="", repr=False, compare=False)
+    # False during bulk/history imports — suppresses tray notifications
+    _live: bool = field(default=True, repr=False, compare=False)
 
     # Catch-all for any fields not listed above
     extra: dict[str, str] = field(default_factory=dict, repr=False, compare=False)

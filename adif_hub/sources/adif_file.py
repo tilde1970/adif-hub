@@ -60,6 +60,7 @@ class AdifFileSource(BaseSource):
             count = 0
             for qso in AdifParser.stream_file(self.file_path,
                                               source=self.file_path.name):
+                qso._live = False  # bulk import — suppress tray notifications
                 self.hub.post(qso)
                 count += 1
             log.info("ADIF import: %d QSOs from %s", count, self.file_path)

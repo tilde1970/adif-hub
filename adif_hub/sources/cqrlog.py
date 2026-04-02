@@ -150,6 +150,16 @@ class CqrlogSource(BaseSource):
                     log.info("CQRLOG: connected to %s:%d/%s",
                              self.host, self.port, self.database)
 
+                # On first connect: jump to current max id
+                if self._last_id == 0:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "SELECT COALESCE(MAX(id), 0) FROM cqrlog_main"
+                        )
+                        self._last_id = cur.fetchone()["COALESCE(MAX(id), 0)"]
+                        log.info("CQRLOG: starting from id=%d", self._last_id)
+                    self._set_active()
+
                 with conn.cursor() as cur:
                     cur.execute(_QUERY, (self._last_id,))
                     rows = cur.fetchall()

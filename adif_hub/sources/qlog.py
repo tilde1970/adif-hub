@@ -143,6 +143,16 @@ class QlogSource(BaseSource):
                     check_same_thread=False,
                 ) as conn:
                     conn.row_factory = sqlite3.Row
+
+                    # On first connect: jump to current max id so we only
+                    # pick up QSOs logged AFTER the hub started.
+                    if self._last_id == 0:
+                        row = conn.execute(
+                            "SELECT COALESCE(MAX(id), 0) FROM contacts"
+                        ).fetchone()
+                        self._last_id = row[0]
+                        log.info("QLog: starting from id=%d", self._last_id)
+
                     self._set_active()
                     log.info("QLog: connected to %s", self.db_path)
 

@@ -229,7 +229,7 @@ class MainWindow(QMainWindow):
         self._count_label.setText(f"{self._qso_count} QSOs")
         self.statusBar().showMessage(f"Last: {qso}", 5000)
 
-        if self._tray:
+        if self._tray and qso._live:
             self._tray.showMessage(
                 "New QSO",
                 f"{qso.call}  {qso.band}  {qso.mode}",
