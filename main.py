@@ -66,7 +66,11 @@ def main() -> None:
     log = logging.getLogger(__name__)
     log.info("ADIF Hub starting (config: %s)", config_path)
 
-    hub = AdifHub()
+    store_cfg = cfg.get("store", {})
+    db_path = Path(store_cfg.get("db_path",
+                   "~/.local/share/adif_hub/qsos.db")).expanduser()
+    time_window_s = store_cfg.get("dedup_window_s", 120)
+    hub = AdifHub(db_path=db_path, time_window_s=time_window_s)
     hub.start()
 
     outputs = build_outputs(cfg, hub)

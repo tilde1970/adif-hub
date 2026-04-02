@@ -1,0 +1,315 @@
+"""Central QSO store — SQLite-backed, with deduplication and field merging.
+
+Every QSO that passes through the hub is written here first.
+Duplicate detection uses a configurable time window:
+  same CALL + BAND + MODE, time_on within ±window_seconds → merge fields.
+
+When merging, the existing record keeps its non-empty fields;
+empty fields are filled from the incoming QSO.
+Exception: QSL/upload status fields always take the latest non-empty value.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+import threading
+from dataclasses import fields as dc_fields
+from datetime import date, time, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Iterator
+
+from .qso import QSO
+
+log = logging.getLogger(__name__)
+
+_DB_VERSION = 1
+
+# Fields whose newer non-empty value always wins (QSL confirmations etc.)
+_ALWAYS_UPDATE = frozenset({
+    "lotw_qsl_sent", "lotw_qsl_rcvd",
+    "eqsl_qsl_sent", "eqsl_qsl_rcvd",
+    "qsl_sent", "qsl_rcvd",
+})
+
+# All ADIF field names from QSO dataclass (excluding private/meta)
+_QSO_FIELDS: list[str] = [
+    f.name for f in dc_fields(QSO)
+    if not f.name.startswith("_") and f.name not in ("extra",)
+]
+
+
+def _date_to_str(d: date | None) -> str | None:
+    return d.strftime("%Y%m%d") if d else None
+
+
+def _time_to_str(t: time | None) -> str | None:
+    return t.strftime("%H%M%S") if t else None
+
+
+def _str_to_date(s: str | None) -> date | None:
+    if not s:
+        return None
+    try:
+        return date(int(s[0:4]), int(s[4:6]), int(s[6:8]))
+    except (ValueError, IndexError):
+        return None
+
+
+def _str_to_time(s: str | None) -> time | None:
+    if not s:
+        return None
+    s = s.ljust(6, "0")
+    try:
+        return time(int(s[0:2]), int(s[2:4]), int(s[4:6]))
+    except (ValueError, IndexError):
+        return None
+
+
+def _qso_to_row(qso: QSO) -> dict:
+    row: dict = {}
+    for name in _QSO_FIELDS:
+        val = getattr(qso, name)
+        if name == "qso_date":
+            row[name] = _date_to_str(val)
+        elif name in ("time_on", "time_off"):
+            row[name] = _time_to_str(val)
+        elif isinstance(val, float):
+            row[name] = val
+        else:
+            row[name] = str(val) if val is not None and val != "" else None
+    # Extra fields as pipe-separated key=value pairs
+    row["_extra"] = "|".join(f"{k}={v}" for k, v in qso.extra.items()) if qso.extra else None
+    row["_source"] = qso._source
+    return row
+
+
+def _row_to_qso(row: sqlite3.Row) -> QSO:
+    d = dict(row)
+    qso = QSO()
+    for name in _QSO_FIELDS:
+        val = d.get(name)
+        if val is None:
+            continue
+        if name == "qso_date":
+            setattr(qso, name, _str_to_date(val))
+        elif name in ("time_on", "time_off"):
+            setattr(qso, name, _str_to_time(val))
+        elif name == "freq":
+            try:
+                qso.freq = float(val)
+            except (ValueError, TypeError):
+                pass
+        else:
+            setattr(qso, name, str(val))
+    # Extra fields
+    extra_raw = d.get("_extra") or ""
+    for part in extra_raw.split("|"):
+        if "=" in part:
+            k, _, v = part.partition("=")
+            qso.extra[k] = v
+    qso._source = d.get("_source") or ""
+    return qso
+
+
+def _merge_into(existing: dict, incoming: QSO) -> tuple[dict, bool]:
+    """Merge incoming QSO fields into existing row dict.
+    Returns (updated_row, changed) where changed=True if anything was updated.
+    """
+    changed = False
+    for name in _QSO_FIELDS:
+        val = getattr(incoming, name)
+        # Normalise to string for comparison
+        if isinstance(val, date):
+            str_val = _date_to_str(val)
+        elif isinstance(val, time):
+            str_val = _time_to_str(val)
+        elif isinstance(val, float):
+            str_val = val
+        else:
+            str_val = str(val) if val is not None and val != "" else None
+
+        if str_val is None or str_val == "":
+            continue
+
+        if name in _ALWAYS_UPDATE:
+            if existing.get(name) != str_val:
+                existing[name] = str_val
+                changed = True
+        else:
+            if not existing.get(name):
+                existing[name] = str_val
+                changed = True
+
+    # Merge extra fields
+    incoming_extra = incoming.extra
+    if incoming_extra:
+        existing_extra: dict = {}
+        for part in (existing.get("_extra") or "").split("|"):
+            if "=" in part:
+                k, _, v = part.partition("=")
+                existing_extra[k] = v
+        before = dict(existing_extra)
+        for k, v in incoming_extra.items():
+            if k not in existing_extra or not existing_extra[k]:
+                existing_extra[k] = v
+        if existing_extra != before:
+            existing["_extra"] = "|".join(
+                f"{k}={v}" for k, v in existing_extra.items()
+            )
+            changed = True
+
+    return existing, changed
+
+
+class QsoStore:
+    """SQLite-backed persistent QSO store with deduplication and merging."""
+
+    def __init__(self, db_path: str | Path,
+                 time_window_s: int = 120) -> None:
+        """
+        Args:
+            db_path: path to the SQLite file (created if absent)
+            time_window_s: seconds within which two contacts are considered
+                           duplicates (default: 120 = ±2 minutes)
+        """
+        self.db_path = Path(db_path)
+        self.time_window_s = time_window_s
+        self._lock = threading.Lock()
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(
+            str(self.db_path),
+            check_same_thread=False,
+            detect_types=sqlite3.PARSE_DECLTYPES,
+        )
+        self._conn.row_factory = sqlite3.Row
+        self._init_schema()
+        log.info("QsoStore opened: %s  (window=%ds)", self.db_path, time_window_s)
+
+    # ------------------------------------------------------------------
+    # Schema
+    # ------------------------------------------------------------------
+
+    def _init_schema(self) -> None:
+        cols = ",\n    ".join(
+            f"{name} TEXT" if name not in ("freq",) else f"{name} REAL"
+            for name in _QSO_FIELDS
+        )
+        with self._lock:
+            self._conn.executescript(f"""
+                CREATE TABLE IF NOT EXISTS qsos (
+                    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+                    {cols},
+                    _extra  TEXT,
+                    _source TEXT,
+                    _merged INTEGER DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_call_band_mode
+                    ON qsos (call, band, mode);
+                CREATE INDEX IF NOT EXISTS idx_date_time
+                    ON qsos (qso_date, time_on);
+                PRAGMA journal_mode=WAL;
+            """)
+            self._conn.commit()
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
+    def insert_or_merge(self, qso: QSO) -> tuple[QSO, str]:
+        """Store a QSO with dedup+merge.
+
+        Returns:
+            (stored_qso, action) where action is one of:
+            'inserted'  — new record added
+            'merged'    — existing record updated with new fields
+            'duplicate' — exact duplicate, nothing changed
+        """
+        if not qso.call:
+            return qso, "skipped"
+
+        with self._lock:
+            duplicate = self._find_duplicate(qso)
+            if duplicate is None:
+                self._insert(qso)
+                return qso, "inserted"
+
+            row_id, row_dict = duplicate
+            updated, changed = _merge_into(row_dict, qso)
+            if changed:
+                self._update(row_id, updated)
+                merged_qso = _row_to_qso(
+                    self._conn.execute(
+                        "SELECT * FROM qsos WHERE id=?", (row_id,)
+                    ).fetchone()
+                )
+                return merged_qso, "merged"
+            return _row_to_qso(
+                self._conn.execute(
+                    "SELECT * FROM qsos WHERE id=?", (row_id,)
+                ).fetchone()
+            ), "duplicate"
+
+    def get_all(self, order: str = "qso_date ASC, time_on ASC") -> list[QSO]:
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT * FROM qsos ORDER BY {order}"
+            ).fetchall()
+        return [_row_to_qso(r) for r in rows]
+
+    def count(self) -> int:
+        with self._lock:
+            return self._conn.execute(
+                "SELECT COUNT(*) FROM qsos"
+            ).fetchone()[0]
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
+
+    def _find_duplicate(self, qso: QSO) -> tuple[int, dict] | None:
+        """Return (id, row_dict) of a matching duplicate, or None."""
+        if not qso.qso_date or not qso.time_on:
+            return None
+
+        dt = datetime.combine(qso.qso_date, qso.time_on)
+        lo = (dt - timedelta(seconds=self.time_window_s)).strftime("%Y%m%d%H%M%S")
+        hi = (dt + timedelta(seconds=self.time_window_s)).strftime("%Y%m%d%H%M%S")
+
+        rows = self._conn.execute(
+            """SELECT * FROM qsos
+               WHERE UPPER(call) = UPPER(?)
+                 AND UPPER(band) = UPPER(?)
+                 AND UPPER(mode) = UPPER(?)
+                 AND (qso_date || time_on) BETWEEN ? AND ?
+            """,
+            (qso.call, qso.band, qso.mode, lo, hi),
+        ).fetchall()
+
+        if rows:
+            r = rows[0]
+            return r["id"], dict(r)
+        return None
+
+    def _insert(self, qso: QSO) -> None:
+        row = _qso_to_row(qso)
+        cols = ", ".join(row.keys())
+        placeholders = ", ".join("?" for _ in row)
+        self._conn.execute(
+            f"INSERT INTO qsos ({cols}) VALUES ({placeholders})",
+            list(row.values()),
+        )
+        self._conn.commit()
+
+    def _update(self, row_id: int, row: dict) -> None:
+        sets = ", ".join(f"{k}=?" for k in row if k != "id")
+        vals = [v for k, v in row.items() if k != "id"]
+        self._conn.execute(
+            f"UPDATE qsos SET {sets}, _merged=_merged+1 WHERE id=?",
+            vals + [row_id],
+        )
+        self._conn.commit()

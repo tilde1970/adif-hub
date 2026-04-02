@@ -1,0 +1,121 @@
+"""Tests for the QsoStore deduplication and merging logic."""
+
+import tempfile
+from datetime import date, time
+from pathlib import Path
+
+import pytest
+
+from adif_hub.core.store import QsoStore
+from adif_hub.core.qso import QSO
+
+
+@pytest.fixture
+def store(tmp_path):
+    return QsoStore(tmp_path / "test.db", time_window_s=120)
+
+
+def _qso(**kwargs) -> QSO:
+    defaults = dict(
+        call="DL1ABC", band="20m", mode="FT8",
+        qso_date=date(2024, 6, 1), time_on=time(12, 0, 0),
+    )
+    defaults.update(kwargs)
+    return QSO(**defaults)
+
+
+class TestInsert:
+    def test_new_qso_is_inserted(self, store):
+        qso = _qso()
+        _, action = store.insert_or_merge(qso)
+        assert action == "inserted"
+        assert store.count() == 1
+
+    def test_two_different_calls(self, store):
+        store.insert_or_merge(_qso(call="DL1ABC"))
+        store.insert_or_merge(_qso(call="G3XYZ"))
+        assert store.count() == 2
+
+    def test_different_band_not_duplicate(self, store):
+        store.insert_or_merge(_qso(band="20m"))
+        store.insert_or_merge(_qso(band="40m"))
+        assert store.count() == 2
+
+    def test_different_mode_not_duplicate(self, store):
+        store.insert_or_merge(_qso(mode="FT8"))
+        store.insert_or_merge(_qso(mode="CW"))
+        assert store.count() == 2
+
+
+class TestDedup:
+    def test_exact_duplicate_not_inserted(self, store):
+        store.insert_or_merge(_qso())
+        _, action = store.insert_or_merge(_qso())
+        assert action == "duplicate"
+        assert store.count() == 1
+
+    def test_within_window_is_duplicate(self, store):
+        store.insert_or_merge(_qso(time_on=time(12, 0, 0)))
+        _, action = store.insert_or_merge(_qso(time_on=time(12, 1, 30)))  # 90s later
+        assert action in ("duplicate", "merged")
+        assert store.count() == 1
+
+    def test_outside_window_is_new(self, store):
+        store.insert_or_merge(_qso(time_on=time(12, 0, 0)))
+        _, action = store.insert_or_merge(_qso(time_on=time(12, 3, 0)))  # 180s later
+        assert action == "inserted"
+        assert store.count() == 2
+
+    def test_call_case_insensitive(self, store):
+        store.insert_or_merge(_qso(call="dl1abc"))
+        _, action = store.insert_or_merge(_qso(call="DL1ABC"))
+        assert action in ("duplicate", "merged")
+        assert store.count() == 1
+
+
+class TestMerge:
+    def test_empty_field_filled_from_duplicate(self, store):
+        store.insert_or_merge(_qso(name=""))
+        _, action = store.insert_or_merge(_qso(name="Hans"))
+        assert action == "merged"
+        qsos = store.get_all()
+        assert qsos[0].name == "Hans"
+
+    def test_existing_field_not_overwritten(self, store):
+        store.insert_or_merge(_qso(name="Hans"))
+        _, action = store.insert_or_merge(_qso(name="Peter"))
+        # "Hans" was set first — should not be overwritten
+        qsos = store.get_all()
+        assert qsos[0].name == "Hans"
+
+    def test_qsl_field_always_updated(self, store):
+        store.insert_or_merge(_qso(lotw_qsl_rcvd="N"))
+        _, action = store.insert_or_merge(_qso(lotw_qsl_rcvd="Y"))
+        assert action == "merged"
+        qsos = store.get_all()
+        assert qsos[0].lotw_qsl_rcvd == "Y"
+
+    def test_merge_extra_fields(self, store):
+        q1 = _qso()
+        q1.extra["app_test"] = "val1"
+        store.insert_or_merge(q1)
+
+        q2 = _qso()
+        q2.extra["app_other"] = "val2"
+        _, action = store.insert_or_merge(q2)
+        assert action == "merged"
+        qsos = store.get_all()
+        assert qsos[0].extra.get("app_test") == "val1"
+        assert qsos[0].extra.get("app_other") == "val2"
+
+
+class TestPersistence:
+    def test_qsos_survive_reopen(self, tmp_path):
+        s1 = QsoStore(tmp_path / "p.db")
+        s1.insert_or_merge(_qso(call="OE3ABC"))
+        s1.close()
+
+        s2 = QsoStore(tmp_path / "p.db")
+        assert s2.count() == 1
+        assert s2.get_all()[0].call == "OE3ABC"
+        s2.close()

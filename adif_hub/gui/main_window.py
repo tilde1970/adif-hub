@@ -210,6 +210,13 @@ class MainWindow(QMainWindow):
             status, detail = self.hub.get_source_status(source.source_id)
             self._status_panel.update_source(source.source_id, status, detail)
 
+        # Pre-populate table from persistent store (non-blocking via timer)
+        stored = self.hub.store.get_all()
+        for qso in stored:
+            qso._live = False
+            self._pending.append(qso)
+        log.info("Store: %d QSOs vorgeladen", len(stored))
+
     # ------------------------------------------------------------------
     # Slots
     # ------------------------------------------------------------------

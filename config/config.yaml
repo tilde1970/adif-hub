@@ -71,6 +71,11 @@ outputs:
     tqsl_path: "tqsl"
     batch_size: 1
 
+store:
+  db_path: "~/.local/share/adif_hub/qsos.db"
+  # Two QSOs are duplicates if same CALL+BAND+MODE within this many seconds
+  dedup_window_s: 120
+
 logging:
   level: "INFO"             # DEBUG, INFO, WARNING, ERROR
   file: "~/adif_hub.log"

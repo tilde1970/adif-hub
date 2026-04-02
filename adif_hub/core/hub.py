@@ -11,11 +11,14 @@ import logging
 import queue
 import threading
 from enum import Enum, auto
+from pathlib import Path
 from typing import Callable
 
 from .qso import QSO
 
 log = logging.getLogger(__name__)
+
+_DEFAULT_DB = Path.home() / ".local" / "share" / "adif_hub" / "qsos.db"
 
 
 class SourceStatus(Enum):
@@ -33,7 +36,11 @@ StatusCallback = Callable[[str, SourceStatus, str], None]  # (source_id, status,
 class AdifHub:
     """Central broker between logging sources and outputs."""
 
-    def __init__(self) -> None:
+    def __init__(self, db_path: str | Path | None = None,
+                 time_window_s: int = 120) -> None:
+        from .store import QsoStore
+        db = Path(db_path) if db_path else _DEFAULT_DB
+        self.store = QsoStore(db, time_window_s=time_window_s)
         self._queue: queue.Queue[QSO | None] = queue.Queue()
         self._outputs: list[QsoCallback] = []
         self._status_listeners: list[StatusCallback] = []
@@ -118,9 +125,18 @@ class AdifHub:
             self._dispatch(item)
 
     def _dispatch(self, qso: QSO) -> None:
-        log.debug("Dispatching %s", qso)
+        # Store first — dedup/merge, get canonical version back
+        stored_qso, action = self.store.insert_or_merge(qso)
+        if action == "skipped":
+            return
+        if action in ("merged", "inserted"):
+            log.debug("Store %s: %s", action, stored_qso)
+        else:
+            log.debug("Store duplicate (no change): %s", stored_qso)
+
+        # Forward the canonical (possibly merged) QSO to all outputs
         for output in list(self._outputs):
             try:
-                output(qso)
+                output(stored_qso)
             except Exception:
-                log.exception("Output error for %s", qso)
+                log.exception("Output error for %s", stored_qso)
