@@ -39,6 +39,17 @@ _QSO_COLUMNS = [
     ("RST Rcvd",  "rst_rcvd"),
     ("Grid",      "gridsquare"),
     ("Name",      "name"),
+    ("Country",   "country"),
+    ("DXCC",      "dxcc"),
+    ("CQ",        "cqz"),
+    ("ITU",       "ituz"),
+    ("State",     "state"),
+    ("QTH",       "qth"),
+    ("IOTA",      "iota"),
+    ("SOTA",      "sota_ref"),
+    ("WWFF",      "wwff_ref"),
+    ("POTA",      "pota_ref"),
+    ("Comment",   "comment"),
     ("Source",    "_source"),
 ]
 
@@ -109,8 +120,22 @@ class MainWindow(QMainWindow):
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.ResizeToContents)
-        self._table.horizontalHeader().setStretchLastSection(True)
+            QHeaderView.ResizeMode.Interactive)
+        self._table.horizontalHeader().setStretchLastSection(False)
+        # Fixed-width columns for known-small fields
+        for _col_idx, (_col_hdr, _col_attr) in enumerate(_QSO_COLUMNS):
+            if _col_attr in ("qso_date", "time_on"):
+                self._table.setColumnWidth(_col_idx, 90)
+            elif _col_attr in ("band", "mode", "cqz", "ituz", "dxcc"):
+                self._table.setColumnWidth(_col_idx, 55)
+            elif _col_attr in ("freq", "rst_sent", "rst_rcvd"):
+                self._table.setColumnWidth(_col_idx, 70)
+            elif _col_attr in ("call", "gridsquare"):
+                self._table.setColumnWidth(_col_idx, 80)
+            elif _col_attr == "_source":
+                self._table.setColumnWidth(_col_idx, 120)
+            else:
+                self._table.setColumnWidth(_col_idx, 100)
         self._table.verticalHeader().setVisible(False)
         self._table.setAlternatingRowColors(True)
         right_layout.addWidget(self._table)
