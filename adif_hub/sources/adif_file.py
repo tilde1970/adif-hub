@@ -26,16 +26,22 @@ class AdifFileSource(BaseSource):
     def __init__(self, hub: AdifHub,
                  file_path: str | Path,
                  one_shot: bool = True,
-                 poll_interval: float = 2.0) -> None:
-        super().__init__(hub, f"adif:{Path(file_path).name}")
+                 poll_interval: float = 2.0,
+                 source_id: str | None = None,
+                 label: str | None = None) -> None:
+        sid = source_id or f"adif:{Path(file_path).name}"
+        super().__init__(hub, sid)
         self.file_path = Path(file_path)
         self.one_shot = one_shot
         self.poll_interval = poll_interval
+        self._label = label
         self._thread: threading.Thread | None = None
         self._last_pos: int = 0
 
     @property
     def label(self) -> str:
+        if self._label:
+            return self._label
         mode = "import" if self.one_shot else "watch"
         return f"ADIF {mode}: {self.file_path.name}"
 

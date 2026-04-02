@@ -7,6 +7,10 @@ sources:
     host: "0.0.0.0"
     port: 2237
 
+  wsjtx_adif:
+    enabled: false
+    path: "~/.local/share/WSJT-X/wsjtx_log.adi"
+
   fldigi:
     enabled: false
     log_path: "~/.fldigi/logs/fldigi.adif"

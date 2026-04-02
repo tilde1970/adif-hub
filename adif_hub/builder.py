@@ -31,6 +31,18 @@ def build_sources(cfg: dict, hub: AdifHub) -> list:
                                    host=w.get("host", "0.0.0.0"),
                                    port=w.get("port", 2237)))
 
+    # WSJT-X ADIF file watch
+    wa = src.get("wsjtx_adif", {})
+    if wa.get("enabled", False):
+        sources.append(AdifFileSource(hub,
+                                      file_path=Path(wa.get(
+                                          "path",
+                                          "~/.local/share/WSJT-X/wsjtx_log.adi"
+                                      )).expanduser(),
+                                      one_shot=False,
+                                      source_id="wsjtx_adif",
+                                      label="WSJT-X ADIF"))
+
     f = src.get("fldigi", {})
     if f.get("enabled", False):
         sources.append(FldigiSource(hub,

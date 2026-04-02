@@ -10,8 +10,11 @@ from PyQt6.QtWidgets import (
     QFormLayout, QVBoxLayout, QHBoxLayout,
     QLineEdit, QCheckBox, QSpinBox, QDoubleSpinBox,
     QFileDialog, QPushButton, QLabel, QGroupBox,
-    QListWidget, QListWidgetItem, QMessageBox,
+    QTableWidget, QTableWidgetItem, QHeaderView,
+    QAbstractItemView, QComboBox, QMessageBox,
 )
+
+_WSJTX_ADIF_DEFAULT = "~/.local/share/WSJT-X/wsjtx_log.adi"
 
 
 class _PathEdit(QWidget):
@@ -30,12 +33,14 @@ class _PathEdit(QWidget):
         layout.addWidget(btn)
 
     def _browse(self) -> None:
+        start = self._edit.text() or str(Path.home())
         if self._mode == "dir":
-            path = QFileDialog.getExistingDirectory(self, "Select directory",
-                                                    self._edit.text())
+            path = QFileDialog.getExistingDirectory(self, "Select directory", start)
         else:
-            path, _ = QFileDialog.getOpenFileName(self, "Select file",
-                                                  self._edit.text())
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Select file", start,
+                "ADIF files (*.adi *.adif);;All files (*)"
+            )
         if path:
             self._edit.setText(path)
 
@@ -54,7 +59,7 @@ class ConfigDialog(QDialog):
     def __init__(self, config: dict, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("ADIF Hub — Configuration")
-        self.setMinimumWidth(520)
+        self.setMinimumWidth(560)
         self._cfg = config
         self._build_ui()
         self._load(config)
@@ -69,13 +74,14 @@ class ConfigDialog(QDialog):
         tabs = QTabWidget()
         root.addWidget(tabs)
 
-        tabs.addTab(self._tab_wsjtx(),   "WSJT-X")
-        tabs.addTab(self._tab_fldigi(),  "FLdigi")
-        tabs.addTab(self._tab_cqrlog(),  "CQRLOG")
-        tabs.addTab(self._tab_qlog(),    "QLog")
-        tabs.addTab(self._tab_lotw(),    "LoTW / eQSL")
-        tabs.addTab(self._tab_outputs(), "Outputs")
-        tabs.addTab(self._tab_logging(), "Logging")
+        tabs.addTab(self._tab_wsjtx(),      "WSJT-X")
+        tabs.addTab(self._tab_fldigi(),     "FLdigi")
+        tabs.addTab(self._tab_adif_files(), "ADIF-Dateien")
+        tabs.addTab(self._tab_cqrlog(),     "CQRLOG")
+        tabs.addTab(self._tab_qlog(),       "QLog")
+        tabs.addTab(self._tab_lotw(),       "LoTW / eQSL")
+        tabs.addTab(self._tab_outputs(),    "Outputs")
+        tabs.addTab(self._tab_logging(),    "Logging")
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok |
@@ -91,34 +97,85 @@ class ConfigDialog(QDialog):
 
     def _tab_wsjtx(self) -> QWidget:
         w = QWidget()
-        form = QFormLayout(w)
-        self._wsjtx_enabled = QCheckBox("Enable WSJT-X UDP source")
+        layout = QVBoxLayout(w)
+
+        udp_box = QGroupBox("UDP-Quelle (Live QSOs)")
+        form = QFormLayout(udp_box)
+        self._wsjtx_enabled = QCheckBox("Aktivieren")
         form.addRow(self._wsjtx_enabled)
         self._wsjtx_host = QLineEdit()
         form.addRow("Listen host:", self._wsjtx_host)
         self._wsjtx_port = QSpinBox()
         self._wsjtx_port.setRange(1024, 65535)
         form.addRow("UDP port:", self._wsjtx_port)
-        form.addRow(QLabel("<small>Default: 0.0.0.0:2237</small>"))
+        form.addRow(QLabel("<small>Standard: 0.0.0.0:2237</small>"))
+        layout.addWidget(udp_box)
+
+        adif_box = QGroupBox("ADIF-Logdatei (wsjtx_log.adi)")
+        af = QFormLayout(adif_box)
+        self._wsjtx_adif_enabled = QCheckBox("Aktivieren (Datei beobachten)")
+        af.addRow(self._wsjtx_adif_enabled)
+        self._wsjtx_adif_path = _PathEdit()
+        af.addRow("Pfad:", self._wsjtx_adif_path)
+        af.addRow(QLabel(
+            "<small>Neue QSOs werden erkannt sobald WSJT-X sie anhängt.</small>"
+        ))
+        layout.addWidget(adif_box)
+        layout.addStretch()
         return w
 
     def _tab_fldigi(self) -> QWidget:
         w = QWidget()
         form = QFormLayout(w)
-        self._fldigi_enabled = QCheckBox("Enable FLdigi file watch")
+        self._fldigi_enabled = QCheckBox("FLdigi Datei-Watch aktivieren")
         form.addRow(self._fldigi_enabled)
         self._fldigi_path = _PathEdit()
-        form.addRow("ADIF log path:", self._fldigi_path)
+        form.addRow("ADIF-Logpfad:", self._fldigi_path)
         self._fldigi_interval = QDoubleSpinBox()
         self._fldigi_interval.setRange(0.1, 60.0)
         self._fldigi_interval.setSuffix(" s")
-        form.addRow("Poll interval:", self._fldigi_interval)
+        form.addRow("Poll-Intervall:", self._fldigi_interval)
+        return w
+
+    def _tab_adif_files(self) -> QWidget:
+        """Tab für beliebige ADIF-Dateien (Import oder Watch)."""
+        w = QWidget()
+        layout = QVBoxLayout(w)
+        layout.addWidget(QLabel(
+            "Hier können beliebige ADIF-Dateien hinzugefügt werden.\n"
+            "Modus „Import": einmalig beim Start einlesen.\n"
+            "Modus „Watch": laufend auf neue Einträge prüfen."
+        ))
+
+        # Table: Enabled | Pfad | Modus
+        self._adif_table = QTableWidget(0, 3)
+        self._adif_table.setHorizontalHeaderLabels(["Aktiv", "Pfad", "Modus"])
+        self._adif_table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.Stretch)
+        self._adif_table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.ResizeToContents)
+        self._adif_table.horizontalHeader().setSectionResizeMode(
+            2, QHeaderView.ResizeMode.ResizeToContents)
+        self._adif_table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows)
+        self._adif_table.verticalHeader().setVisible(False)
+        layout.addWidget(self._adif_table)
+
+        btn_row = QHBoxLayout()
+        add_btn = QPushButton("+ Hinzufügen")
+        add_btn.clicked.connect(self._adif_add_row)
+        btn_row.addWidget(add_btn)
+        remove_btn = QPushButton("− Entfernen")
+        remove_btn.clicked.connect(self._adif_remove_row)
+        btn_row.addWidget(remove_btn)
+        btn_row.addStretch()
+        layout.addLayout(btn_row)
         return w
 
     def _tab_cqrlog(self) -> QWidget:
         w = QWidget()
         form = QFormLayout(w)
-        self._cqrlog_enabled = QCheckBox("Enable CQRLOG MySQL source")
+        self._cqrlog_enabled = QCheckBox("CQRLOG MySQL-Quelle aktivieren")
         form.addRow(self._cqrlog_enabled)
         self._cqrlog_host = QLineEdit()
         form.addRow("Host:", self._cqrlog_host)
@@ -129,66 +186,64 @@ class ConfigDialog(QDialog):
         form.addRow("User:", self._cqrlog_user)
         self._cqrlog_pass = QLineEdit()
         self._cqrlog_pass.setEchoMode(QLineEdit.EchoMode.Password)
-        form.addRow("Password:", self._cqrlog_pass)
+        form.addRow("Passwort:", self._cqrlog_pass)
         self._cqrlog_db = QLineEdit()
-        form.addRow("Database:", self._cqrlog_db)
+        form.addRow("Datenbank:", self._cqrlog_db)
         self._cqrlog_interval = QDoubleSpinBox()
         self._cqrlog_interval.setRange(1.0, 300.0)
         self._cqrlog_interval.setSuffix(" s")
-        form.addRow("Poll interval:", self._cqrlog_interval)
+        form.addRow("Poll-Intervall:", self._cqrlog_interval)
         return w
 
     def _tab_qlog(self) -> QWidget:
         w = QWidget()
         form = QFormLayout(w)
-        self._qlog_enabled = QCheckBox("Enable QLog SQLite source")
+        self._qlog_enabled = QCheckBox("QLog SQLite-Quelle aktivieren")
         form.addRow(self._qlog_enabled)
         self._qlog_path = _PathEdit()
-        form.addRow("DB path:", self._qlog_path)
+        form.addRow("DB-Pfad:", self._qlog_path)
         self._qlog_interval = QDoubleSpinBox()
         self._qlog_interval.setRange(1.0, 300.0)
         self._qlog_interval.setSuffix(" s")
-        form.addRow("Poll interval:", self._qlog_interval)
+        form.addRow("Poll-Intervall:", self._qlog_interval)
         return w
 
     def _tab_lotw(self) -> QWidget:
         w = QWidget()
         layout = QVBoxLayout(w)
 
-        # LoTW
         lotw_box = QGroupBox("LoTW")
         lf = QFormLayout(lotw_box)
-        self._lotw_enabled = QCheckBox("Enable LoTW fetch")
+        self._lotw_enabled = QCheckBox("LoTW-Abruf aktivieren")
         lf.addRow(self._lotw_enabled)
         self._lotw_user = QLineEdit()
-        lf.addRow("Username:", self._lotw_user)
+        lf.addRow("Benutzername:", self._lotw_user)
         self._lotw_pass = QLineEdit()
         self._lotw_pass.setEchoMode(QLineEdit.EchoMode.Password)
-        lf.addRow("Password:", self._lotw_pass)
+        lf.addRow("Passwort:", self._lotw_pass)
         self._lotw_days = QSpinBox()
         self._lotw_days.setRange(1, 3650)
-        self._lotw_days.setSuffix(" days")
-        lf.addRow("Fetch since:", self._lotw_days)
+        self._lotw_days.setSuffix(" Tage")
+        lf.addRow("Abrufen seit:", self._lotw_days)
         self._lotw_hours = QDoubleSpinBox()
         self._lotw_hours.setRange(0.5, 168.0)
         self._lotw_hours.setSuffix(" h")
-        lf.addRow("Poll every:", self._lotw_hours)
+        lf.addRow("Alle:", self._lotw_hours)
         layout.addWidget(lotw_box)
 
-        # eQSL
         eqsl_box = QGroupBox("eQSL")
         ef = QFormLayout(eqsl_box)
-        self._eqsl_enabled = QCheckBox("Enable eQSL fetch")
+        self._eqsl_enabled = QCheckBox("eQSL-Abruf aktivieren")
         ef.addRow(self._eqsl_enabled)
         self._eqsl_user = QLineEdit()
-        ef.addRow("Username:", self._eqsl_user)
+        ef.addRow("Benutzername:", self._eqsl_user)
         self._eqsl_pass = QLineEdit()
         self._eqsl_pass.setEchoMode(QLineEdit.EchoMode.Password)
-        ef.addRow("Password:", self._eqsl_pass)
+        ef.addRow("Passwort:", self._eqsl_pass)
         self._eqsl_days = QSpinBox()
         self._eqsl_days.setRange(1, 3650)
-        self._eqsl_days.setSuffix(" days")
-        ef.addRow("Fetch since:", self._eqsl_days)
+        self._eqsl_days.setSuffix(" Tage")
+        ef.addRow("Abrufen seit:", self._eqsl_days)
         layout.addWidget(eqsl_box)
         layout.addStretch()
         return w
@@ -197,60 +252,108 @@ class ConfigDialog(QDialog):
         w = QWidget()
         layout = QVBoxLayout(w)
 
-        # ADIF file output
-        adif_box = QGroupBox("ADIF File Output")
+        adif_box = QGroupBox("ADIF-Ausgabedatei")
         af = QFormLayout(adif_box)
-        self._out_adif_enabled = QCheckBox("Enable")
+        self._out_adif_enabled = QCheckBox("Aktivieren")
         af.addRow(self._out_adif_enabled)
         self._out_adif_path = _PathEdit()
-        af.addRow("File path:", self._out_adif_path)
+        af.addRow("Dateipfad:", self._out_adif_path)
         layout.addWidget(adif_box)
 
-        # UDP feed
-        udp_box = QGroupBox("UDP Real-time Feed")
+        udp_box = QGroupBox("UDP Echtzeit-Feed")
         uf = QFormLayout(udp_box)
-        self._out_udp_enabled = QCheckBox("Enable")
+        self._out_udp_enabled = QCheckBox("Aktivieren")
         uf.addRow(self._out_udp_enabled)
         self._out_udp_host = QLineEdit()
-        uf.addRow("Target host:", self._out_udp_host)
+        uf.addRow("Ziel-Host:", self._out_udp_host)
         self._out_udp_port = QSpinBox()
         self._out_udp_port.setRange(1024, 65535)
-        uf.addRow("Target port:", self._out_udp_port)
+        uf.addRow("Ziel-Port:", self._out_udp_port)
         layout.addWidget(udp_box)
 
-        # UAAC
         uaac_box = QGroupBox("UAAC Export")
         ua = QFormLayout(uaac_box)
-        self._out_uaac_enabled = QCheckBox("Enable")
+        self._out_uaac_enabled = QCheckBox("Aktivieren")
         ua.addRow(self._out_uaac_enabled)
         self._out_uaac_path = _PathEdit()
-        ua.addRow("File path:", self._out_uaac_path)
+        ua.addRow("Dateipfad:", self._out_uaac_path)
         layout.addWidget(uaac_box)
 
-        # LoTW upload
         lotw_box = QGroupBox("LoTW Upload (tqsl)")
         lu = QFormLayout(lotw_box)
-        self._out_lotw_enabled = QCheckBox("Enable")
+        self._out_lotw_enabled = QCheckBox("Aktivieren")
         lu.addRow(self._out_lotw_enabled)
         self._out_lotw_loc = QLineEdit()
         lu.addRow("Station location:", self._out_lotw_loc)
         self._out_tqsl_path = _PathEdit()
-        lu.addRow("tqsl binary:", self._out_tqsl_path)
+        lu.addRow("tqsl-Pfad:", self._out_tqsl_path)
         layout.addWidget(lotw_box)
-
         layout.addStretch()
         return w
 
     def _tab_logging(self) -> QWidget:
         w = QWidget()
         form = QFormLayout(w)
-        from PyQt6.QtWidgets import QComboBox
         self._log_level = QComboBox()
         self._log_level.addItems(["DEBUG", "INFO", "WARNING", "ERROR"])
-        form.addRow("Log level:", self._log_level)
+        form.addRow("Log-Level:", self._log_level)
         self._log_file = _PathEdit()
-        form.addRow("Log file:", self._log_file)
+        form.addRow("Log-Datei:", self._log_file)
         return w
+
+    # ------------------------------------------------------------------
+    # ADIF-Tabelle Helpers
+    # ------------------------------------------------------------------
+
+    def _adif_add_row(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "ADIF-Datei auswählen", str(Path.home()),
+            "ADIF files (*.adi *.adif);;All files (*)"
+        )
+        if not path:
+            return
+        self._adif_insert_row(enabled=True, path=path, one_shot=True)
+
+    def _adif_remove_row(self) -> None:
+        rows = {i.row() for i in self._adif_table.selectedItems()}
+        for row in sorted(rows, reverse=True):
+            self._adif_table.removeRow(row)
+
+    def _adif_insert_row(self, enabled: bool, path: str, one_shot: bool) -> None:
+        row = self._adif_table.rowCount()
+        self._adif_table.insertRow(row)
+
+        chk = QCheckBox()
+        chk.setChecked(enabled)
+        chk_widget = QWidget()
+        chk_layout = QHBoxLayout(chk_widget)
+        chk_layout.addWidget(chk)
+        chk_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        chk_layout.setContentsMargins(0, 0, 0, 0)
+        self._adif_table.setCellWidget(row, 0, chk_widget)
+
+        self._adif_table.setItem(row, 1, QTableWidgetItem(path))
+
+        mode_combo = QComboBox()
+        mode_combo.addItems(["Import (einmalig)", "Watch (laufend)"])
+        mode_combo.setCurrentIndex(0 if one_shot else 1)
+        self._adif_table.setCellWidget(row, 2, mode_combo)
+
+    def _adif_get_rows(self) -> list[dict]:
+        result = []
+        for row in range(self._adif_table.rowCount()):
+            chk_w = self._adif_table.cellWidget(row, 0)
+            chk = chk_w.findChild(QCheckBox)
+            path_item = self._adif_table.item(row, 1)
+            combo = self._adif_table.cellWidget(row, 2)
+            if not path_item or not path_item.text().strip():
+                continue
+            result.append({
+                "enabled": chk.isChecked() if chk else False,
+                "path": path_item.text().strip(),
+                "one_shot": combo.currentIndex() == 0 if combo else True,
+            })
+        return result
 
     # ------------------------------------------------------------------
     # Load / Save
@@ -259,19 +362,32 @@ class ConfigDialog(QDialog):
     def _load(self, cfg: dict) -> None:
         src = cfg.get("sources", {})
         out = cfg.get("outputs", {})
-        log = cfg.get("logging", {})
+        log_cfg = cfg.get("logging", {})
 
-        # WSJT-X
+        # WSJT-X UDP
         w = src.get("wsjtx", {})
         self._wsjtx_enabled.setChecked(w.get("enabled", True))
         self._wsjtx_host.setText(w.get("host", "0.0.0.0"))
         self._wsjtx_port.setValue(w.get("port", 2237))
+
+        # WSJT-X ADIF
+        wa = src.get("wsjtx_adif", {})
+        self._wsjtx_adif_enabled.setChecked(wa.get("enabled", False))
+        self._wsjtx_adif_path.setText(wa.get("path", _WSJTX_ADIF_DEFAULT))
 
         # FLdigi
         f = src.get("fldigi", {})
         self._fldigi_enabled.setChecked(f.get("enabled", False))
         self._fldigi_path.setText(f.get("log_path", "~/.fldigi/logs/fldigi.adif"))
         self._fldigi_interval.setValue(f.get("poll_interval", 1.0))
+
+        # ADIF files
+        for entry in src.get("adif_files", []):
+            self._adif_insert_row(
+                enabled=entry.get("enabled", True),
+                path=entry.get("path", ""),
+                one_shot=entry.get("one_shot", True),
+            )
 
         # CQRLOG
         c = src.get("cqrlog", {})
@@ -286,7 +402,8 @@ class ConfigDialog(QDialog):
         # QLog
         q = src.get("qlog", {})
         self._qlog_enabled.setChecked(q.get("enabled", False))
-        self._qlog_path.setText(q.get("db_path", "~/.local/share/hamradio/QLog/qlog.db"))
+        self._qlog_path.setText(q.get("db_path",
+                                      "~/.local/share/hamradio/QLog/qlog.db"))
         self._qlog_interval.setValue(q.get("poll_interval", 5.0))
 
         # LoTW / eQSL
@@ -325,14 +442,14 @@ class ConfigDialog(QDialog):
         self._out_tqsl_path.setText(ltu.get("tqsl_path", "tqsl"))
 
         # Logging
-        level = log.get("level", "INFO")
+        level = log_cfg.get("level", "INFO")
         idx = self._log_level.findText(level)
         if idx >= 0:
             self._log_level.setCurrentIndex(idx)
-        self._log_file.setText(log.get("file", "~/adif_hub.log"))
+        self._log_file.setText(log_cfg.get("file", "~/adif_hub.log"))
 
     def _save(self) -> dict:
-        cfg = dict(self._cfg)  # preserve unknown keys
+        cfg = dict(self._cfg)
 
         cfg["sources"] = {
             "wsjtx": {
@@ -340,11 +457,16 @@ class ConfigDialog(QDialog):
                 "host": self._wsjtx_host.text(),
                 "port": self._wsjtx_port.value(),
             },
+            "wsjtx_adif": {
+                "enabled": self._wsjtx_adif_enabled.isChecked(),
+                "path": self._wsjtx_adif_path.text(),
+            },
             "fldigi": {
                 "enabled": self._fldigi_enabled.isChecked(),
                 "log_path": self._fldigi_path.text(),
                 "poll_interval": self._fldigi_interval.value(),
             },
+            "adif_files": self._adif_get_rows(),
             "cqrlog": {
                 "enabled": self._cqrlog_enabled.isChecked(),
                 "host": self._cqrlog_host.text(),
@@ -359,7 +481,6 @@ class ConfigDialog(QDialog):
                 "db_path": self._qlog_path.text(),
                 "poll_interval": self._qlog_interval.value(),
             },
-            "adif_files": cfg.get("sources", {}).get("adif_files", []),
             "lotw": {
                 "enabled": self._lotw_enabled.isChecked(),
                 "username": self._lotw_user.text(),
@@ -399,8 +520,6 @@ class ConfigDialog(QDialog):
             "file": self._log_file.text(),
         }
         return cfg
-
-    # ------------------------------------------------------------------
 
     def _on_accept(self) -> None:
         self._cfg = self._save()
