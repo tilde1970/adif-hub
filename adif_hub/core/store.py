@@ -192,7 +192,7 @@ class QsoStore:
 
     def _init_schema(self) -> None:
         cols = ",\n    ".join(
-            f"{name} TEXT" if name not in ("freq",) else f"{name} REAL"
+            f"{name} REAL" if name in ("freq", "freq_rx") else f'"{name}" TEXT'
             for name in _QSO_FIELDS
         )
         with self._lock:
@@ -210,6 +210,18 @@ class QsoStore:
                     ON qsos (qso_date, time_on);
                 PRAGMA journal_mode=WAL;
             """)
+            # Add any columns missing due to QSO dataclass expansion
+            existing = {
+                row[1]
+                for row in self._conn.execute("PRAGMA table_info(qsos)").fetchall()
+            }
+            for name in _QSO_FIELDS:
+                if name not in existing:
+                    col_type = "REAL" if name in ("freq", "freq_rx") else "TEXT"
+                    self._conn.execute(
+                        f'ALTER TABLE qsos ADD COLUMN "{name}" {col_type}'
+                    )
+                    log.info("Store: added column %s", name)
             self._conn.commit()
 
     # ------------------------------------------------------------------
@@ -305,7 +317,7 @@ class QsoStore:
 
     def _insert(self, qso: QSO) -> None:
         row = _qso_to_row(qso)
-        cols = ", ".join(row.keys())
+        cols = ", ".join(f'"{k}"' for k in row.keys())
         placeholders = ", ".join("?" for _ in row)
         self._conn.execute(
             f"INSERT INTO qsos ({cols}) VALUES ({placeholders})",
@@ -314,10 +326,10 @@ class QsoStore:
         self._conn.commit()
 
     def _update(self, row_id: int, row: dict) -> None:
-        sets = ", ".join(f"{k}=?" for k in row if k != "id")
+        sets = ", ".join(f'"{k}"=?' for k in row if k != "id")
         vals = [v for k, v in row.items() if k != "id"]
         self._conn.execute(
-            f"UPDATE qsos SET {sets}, _merged=_merged+1 WHERE id=?",
+            f'UPDATE qsos SET {sets}, _merged=_merged+1 WHERE id=?',
             vals + [row_id],
         )
         self._conn.commit()

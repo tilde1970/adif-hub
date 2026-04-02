@@ -29,12 +29,31 @@ _QUERY = """
 """
 
 
+from dataclasses import fields as _dc_fields
+
+# QSO field names as a set for fast lookup
+_QSO_FIELD_NAMES: frozenset[str] = frozenset(
+    f.name for f in _dc_fields(QSO)
+    if not f.name.startswith("_") and f.name != "extra"
+)
+
+# QLog column → QSO field name (only where they differ)
+_QLOG_RENAME: dict[str, str] = {
+    "callsign":   "call",
+    "my_cq_zone": "my_cq_zone",   # same — kept for clarity
+    "my_itu_zone": "my_itu_zone",  # same
+    "class":      "class_",        # Python keyword
+}
+
+# Columns handled specially — skip in generic loop
+_QLOG_SKIP = frozenset({"id", "start_time", "end_time", "fields"})
+
+
 def _parse_iso(s: str | None):
-    """Parse QLog ISO-8601 timestamp → (date, time) tuple or (None, None)."""
+    """Parse QLog ISO-8601 timestamp → (date, time) or (None, None)."""
     if not s:
         return None, None
     try:
-        # e.g. "2018-10-23T18:07:16.000+00:00"
         dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
         dt = dt.astimezone(timezone.utc)
         return dt.date(), dt.time().replace(tzinfo=None)
@@ -44,62 +63,32 @@ def _parse_iso(s: str | None):
 
 def _row_to_qso(row: sqlite3.Row) -> QSO:
     d = dict(row)
+    qso = QSO(_source="QLog")
 
-    def _s(key: str) -> str:
-        v = d.get(key)
-        return str(v) if v is not None else ""
+    # Special timestamp columns
+    qso.qso_date, qso.time_on = _parse_iso(d.get("start_time"))
+    _, qso.time_off            = _parse_iso(d.get("end_time"))
 
-    def _f(key: str):
-        v = d.get(key)
-        try:
-            return float(v) if v is not None else None
-        except (ValueError, TypeError):
-            return None
+    for col, raw_val in d.items():
+        if col in _QLOG_SKIP or raw_val is None or raw_val == "":
+            continue
 
-    qso_date, time_on = _parse_iso(d.get("start_time"))
-    _, time_off       = _parse_iso(d.get("end_time"))
+        # Resolve field name
+        qso_field = _QLOG_RENAME.get(col, col)
+        val = str(raw_val)
 
-    return QSO(
-        call=_s("callsign"),
-        qso_date=qso_date,
-        time_on=time_on,
-        time_off=time_off,
-        band=_s("band"),
-        mode=_s("mode"),
-        submode=_s("submode"),
-        freq=_f("freq"),
-        rst_sent=_s("rst_sent"),
-        rst_rcvd=_s("rst_rcvd"),
-        gridsquare=_s("gridsquare"),
-        my_gridsquare=_s("my_gridsquare"),
-        name=_s("name"),
-        qth=_s("qth"),
-        comment=_s("comment"),
-        notes=_s("notes"),
-        operator=_s("operator"),
-        station_callsign=_s("station_callsign"),
-        tx_pwr=_s("tx_pwr"),
-        dxcc=_s("dxcc"),
-        country=_s("country"),
-        cont=_s("cont"),
-        cqz=_s("cqz"),
-        ituz=_s("ituz"),
-        prop_mode=_s("prop_mode"),
-        sat_name=_s("sat_name"),
-        sat_mode=_s("sat_mode"),
-        contest_id=_s("contest_id"),
-        srx=_s("srx"),
-        stx=_s("stx"),
-        srx_string=_s("srx_string"),
-        stx_string=_s("stx_string"),
-        lotw_qsl_sent=_s("lotw_qsl_sent"),
-        lotw_qsl_rcvd=_s("lotw_qsl_rcvd"),
-        eqsl_qsl_sent=_s("eqsl_qsl_sent"),
-        eqsl_qsl_rcvd=_s("eqsl_qsl_rcvd"),
-        qsl_sent=_s("qsl_sent"),
-        qsl_rcvd=_s("qsl_rcvd"),
-        _source="QLog",
-    )
+        if qso_field == "freq" or qso_field == "freq_rx":
+            try:
+                setattr(qso, qso_field, float(raw_val))
+            except (ValueError, TypeError):
+                qso.extra[col] = val
+        elif qso_field in _QSO_FIELD_NAMES:
+            setattr(qso, qso_field, val)
+        else:
+            # Unknown column → extra dict
+            qso.extra[col] = val
+
+    return qso
 
 
 class QlogSource(BaseSource):

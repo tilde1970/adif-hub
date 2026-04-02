@@ -1,79 +1,208 @@
-"""QSO data model — canonical in-memory representation of a contact."""
+"""QSO data model — canonical in-memory representation of a contact.
+
+Covers all standard ADIF 3.1.4 fields plus common logger extensions.
+Unknown fields are stored in `extra`.
+"""
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field, fields
 from datetime import date, time, datetime
-from typing import Any
-
-
-# ADIF field names that map to typed attributes; all others go into `extra`.
-_DATE_FIELDS = {"qso_date", "qso_date_off"}
-_TIME_FIELDS = {"time_on", "time_off"}
-_INT_FIELDS = {"rst_sent", "rst_rcvd", "freq_rx"}
-_FLOAT_FIELDS = {"freq"}
 
 
 @dataclass
 class QSO:
-    """Represents a single amateur radio contact.
+    """Single amateur radio contact, ADIF 3.1.4 field names (lower-case)."""
 
-    Core fields follow the ADIF 3.x field names (lower-case).
-    Any non-standard or unknown fields are stored in `extra`.
-    """
-
-    # Mandatory / most common fields
+    # --- Core ---
     call: str = ""
     band: str = ""
     mode: str = ""
-    freq: float | None = None          # MHz
+    submode: str = ""
+    freq: float | None = None        # MHz
+    freq_rx: float | None = None     # MHz (split)
+    band_rx: str = ""
     qso_date: date | None = None
     time_on: time | None = None
     time_off: time | None = None
+    qso_date_off: date | None = None
+
+    # --- Signal reports ---
     rst_sent: str = ""
     rst_rcvd: str = ""
-    gridsquare: str = ""
-    name: str = ""
-    qth: str = ""
-    comment: str = ""
-    notes: str = ""
-    tx_pwr: str = ""
+
+    # --- Station info ---
     operator: str = ""
     station_callsign: str = ""
+    owner_callsign: str = ""
+    tx_pwr: str = ""
+    rx_pwr: str = ""
+    rig: str = ""
+    ant_path: str = ""
+    ant_az: str = ""
+    ant_el: str = ""
+
+    # --- My station ---
     my_gridsquare: str = ""
+    my_gridsquare_ext: str = ""
+    my_city: str = ""
+    my_cnty: str = ""
+    my_country: str = ""
+    my_cq_zone: str = ""    # ADIF: MY_CQ_ZONE (= cqz for my station)
+    my_dxcc: str = ""
+    my_iota: str = ""
+    my_iota_island_id: str = ""
+    my_itu_zone: str = ""   # ADIF: MY_ITU_ZONE
+    my_lat: str = ""
+    my_lon: str = ""
+    my_name: str = ""
+    my_postal_code: str = ""
+    my_rig: str = ""
+    my_sig: str = ""
+    my_sig_info: str = ""
+    my_sota_ref: str = ""
+    my_state: str = ""
+    my_street: str = ""
+    my_usaca_counties: str = ""
+    my_vucc_grids: str = ""
+    my_arrl_sect: str = ""
+    my_wwff_ref: str = ""
+    my_pota_ref: str = ""
+    my_altitude: str = ""
+    my_fists: str = ""
+
+    # --- DX station info ---
+    name: str = ""
+    qth: str = ""
+    gridsquare: str = ""
+    gridsquare_ext: str = ""
+    lat: str = ""
+    lon: str = ""
+    altitude: str = ""
+    address: str = ""
+    email: str = ""
+    web: str = ""
+    age: str = ""
+    pfx: str = ""
+    state: str = ""
+    cnty: str = ""
+    cnty_alt: str = ""
+    region: str = ""
+    ve_prov: str = ""
+    arrl_sect: str = ""
     dxcc: str = ""
     country: str = ""
     cont: str = ""
     cqz: str = ""
     ituz: str = ""
+    iota: str = ""
+    iota_island_id: str = ""
+    distance: str = ""
+
+    # --- Propagation / mode details ---
     prop_mode: str = ""
     sat_name: str = ""
     sat_mode: str = ""
-    submode: str = ""
+    ms_shower: str = ""
+    max_bursts: str = ""
+    nr_bursts: str = ""
+    nr_pings: str = ""
+
+    # --- QSL ---
+    qsl_sent: str = ""
+    qsl_rcvd: str = ""
+    qsl_sent_via: str = ""
+    qsl_rcvd_via: str = ""
+    qsl_via: str = ""
+    qsl_sdate: str = ""
+    qsl_rdate: str = ""
+    qslmsg: str = ""
+    qslmsg_rcvd: str = ""
+    lotw_qsl_sent: str = ""
+    lotw_qsl_rcvd: str = ""
+    lotw_qslsdate: str = ""
+    lotw_qslrdate: str = ""
+    eqsl_qsl_sent: str = ""
+    eqsl_qsl_rcvd: str = ""
+    eqsl_qslsdate: str = ""
+    eqsl_qslrdate: str = ""
+    eqsl_ag: str = ""
+    dcl_qsl_sent: str = ""
+    dcl_qsl_rcvd: str = ""
+    dcl_qslsdate: str = ""
+    dcl_qslrdate: str = ""
+
+    # --- Upload status ---
+    clublog_qso_upload_status: str = ""
+    clublog_qso_upload_date: str = ""
+    hrdlog_qso_upload_status: str = ""
+    hrdlog_qso_upload_date: str = ""
+    qrzcom_qso_upload_status: str = ""
+    qrzcom_qso_upload_date: str = ""
+    qrzcom_qso_download_status: str = ""
+    qrzcom_qso_download_date: str = ""
+    hamlogeu_qso_upload_status: str = ""
+    hamlogeu_qso_upload_date: str = ""
+    hamqth_qso_upload_status: str = ""
+    hamqth_qso_upload_date: str = ""
+
+    # --- Contest ---
     contest_id: str = ""
     srx: str = ""
     stx: str = ""
     srx_string: str = ""
     stx_string: str = ""
-    lotw_qsl_sent: str = ""
-    lotw_qsl_rcvd: str = ""
-    eqsl_qsl_sent: str = ""
-    eqsl_qsl_rcvd: str = ""
-    qsl_sent: str = ""
-    qsl_rcvd: str = ""
+    check: str = ""        # contest check
+    precedence: str = ""
+    class_: str = ""       # 'class' is a Python keyword → stored as class_
+
+    # --- Awards / misc ---
+    credit_submitted: str = ""
+    credit_granted: str = ""
+    award_submitted: str = ""
+    award_granted: str = ""
+    sota_ref: str = ""
+    wwff_ref: str = ""
+    pota_ref: str = ""
+    sig: str = ""
+    sig_info: str = ""
+    darc_dok: str = ""
+    fists: str = ""
+    fists_cc: str = ""
+    skcc: str = ""
+    ten_ten: str = ""
+    uksmg: str = ""
+    usaca_counties: str = ""
+    vucc_grids: str = ""
+    swl: str = ""
+    silent_key: str = ""
+    force_init: str = ""
+    public_key: str = ""
+    eq_call: str = ""
+    contacted_op: str = ""
+    guest_op: str = ""
+    qso_complete: str = ""
+    qso_random: str = ""
+
+    # --- Indices ---
+    a_index: str = ""
+    k_index: str = ""
+    sfi: str = ""
+
+    # --- Logging comment ---
+    comment: str = ""
+    notes: str = ""
+
+    # --- App-specific ---
     app_lotw_mygrid: str = ""
 
-    # Source tag injected by the hub (not an ADIF field)
+    # --- Internal / meta (not ADIF fields) ---
     _source: str = field(default="", repr=False, compare=False)
-    # False during bulk/history imports — suppresses tray notifications
     _live: bool = field(default=True, repr=False, compare=False)
 
-    # Catch-all for any fields not listed above
+    # All non-standard / unknown fields
     extra: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
 
-    # ------------------------------------------------------------------
-    # Convenience helpers
     # ------------------------------------------------------------------
 
     @property
@@ -84,22 +213,24 @@ class QSO:
 
     @property
     def adif_fields(self) -> dict[str, str]:
-        """Return all non-empty fields as a flat {name: value} dict (ADIF names)."""
+        """All non-empty fields as {adif_name: value}."""
         result: dict[str, str] = {}
         for f in fields(self):
             if f.name.startswith("_") or f.name == "extra":
                 continue
             val = getattr(self, f.name)
-            if val is None or val == "" or val == {}:
+            if val is None or val == "":
                 continue
-            if isinstance(val, date):
-                result[f.name] = val.strftime("%Y%m%d")
+            # Map class_ back to 'class' for ADIF output
+            adif_name = "class" if f.name == "class_" else f.name
+            if isinstance(val, date) and not isinstance(val, datetime):
+                result[adif_name] = val.strftime("%Y%m%d")
             elif isinstance(val, time):
-                result[f.name] = val.strftime("%H%M%S")
+                result[adif_name] = val.strftime("%H%M%S")
             elif isinstance(val, float):
-                result[f.name] = f"{val:.6g}"
+                result[adif_name] = f"{val:.6g}"
             else:
-                result[f.name] = str(val)
+                result[adif_name] = str(val)
         result.update(self.extra)
         return result
 
