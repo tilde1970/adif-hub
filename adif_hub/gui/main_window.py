@@ -87,10 +87,10 @@ class MainWindow(QMainWindow):
 
         # Left: source status panel
         left = QGroupBox("Sources")
-        left_layout = QVBoxLayout(left)
+        self._left_layout = QVBoxLayout(left)
         self._status_panel = SourceStatusPanel()
-        left_layout.addWidget(self._status_panel)
-        left_layout.addStretch()
+        self._left_layout.addWidget(self._status_panel)
+        self._left_layout.addStretch()
         left.setFixedWidth(290)
         splitter.addWidget(left)
 
@@ -252,6 +252,7 @@ class MainWindow(QMainWindow):
         if dlg.exec():
             self._config = dlg.get_config()
             self._save_config()
+            self._apply_config(self._config)
 
     def _on_start_all_sources(self) -> None:
         for src in self.sources:
@@ -276,7 +277,7 @@ class MainWindow(QMainWindow):
             self.setVisible(not self.isVisible())
 
     # ------------------------------------------------------------------
-    # Config persistence
+    # Config persistence + live reload
     # ------------------------------------------------------------------
 
     def _save_config(self) -> None:
@@ -285,6 +286,31 @@ class MainWindow(QMainWindow):
             yaml.dump(self._config, fh, default_flow_style=False,
                       allow_unicode=True)
         log.info("Config saved to %s", self._config_path)
+
+    def _apply_config(self, cfg: dict) -> None:
+        """Stop all current sources, rebuild from new config, start them."""
+        from ..builder import build_sources
+
+        # Stop and remove existing sources
+        for src in self.sources:
+            src.stop()
+        self.sources = []
+
+        # Rebuild status panel in-place
+        self._left_layout.removeWidget(self._status_panel)
+        self._status_panel.deleteLater()
+        self._status_panel = SourceStatusPanel()
+        self._left_layout.insertWidget(0, self._status_panel)
+
+        # Build and start new sources
+        self.sources = build_sources(cfg, self.hub)
+        for src in self.sources:
+            self._status_panel.add_source(src.source_id, src.label)
+            status, detail = self.hub.get_source_status(src.source_id)
+            self._status_panel.update_source(src.source_id, status, detail)
+            src.start()
+
+        log.info("Sources reloaded: %s", [s.source_id for s in self.sources])
 
     # ------------------------------------------------------------------
     # Window behaviour

@@ -1,0 +1,125 @@
+"""Build sources and outputs from a config dict.
+
+Extracted from main.py so both the entry point and the GUI can call
+build_sources() / build_outputs() after a config change.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from .core.hub import AdifHub
+
+log = logging.getLogger(__name__)
+
+
+def build_sources(cfg: dict, hub: AdifHub) -> list:
+    from .sources.wsjtx import WsjtxSource
+    from .sources.fldigi import FldigiSource
+    from .sources.cqrlog import CqrlogSource
+    from .sources.qlog import QlogSource
+    from .sources.adif_file import AdifFileSource
+    from .sources.lotw_eqsl import LotwSource, EqslSource
+
+    sources = []
+    src = cfg.get("sources", {})
+
+    w = src.get("wsjtx", {})
+    if w.get("enabled", True):
+        sources.append(WsjtxSource(hub,
+                                   host=w.get("host", "0.0.0.0"),
+                                   port=w.get("port", 2237)))
+
+    f = src.get("fldigi", {})
+    if f.get("enabled", False):
+        sources.append(FldigiSource(hub,
+                                    log_path=Path(f.get("log_path",
+                                        "~/.fldigi/logs/fldigi.adif")).expanduser(),
+                                    poll_interval=f.get("poll_interval", 1.0)))
+
+    c = src.get("cqrlog", {})
+    if c.get("enabled", False):
+        sources.append(CqrlogSource(hub,
+                                    host=c.get("host", "127.0.0.1"),
+                                    port=c.get("port", 3306),
+                                    user=c.get("user", "cqrlog"),
+                                    password=c.get("password", ""),
+                                    database=c.get("database", "cqrlog"),
+                                    poll_interval=c.get("poll_interval", 5.0)))
+
+    q = src.get("qlog", {})
+    if q.get("enabled", False):
+        sources.append(QlogSource(hub,
+                                  db_path=Path(q.get("db_path",
+                                      "~/.local/share/qlog/qlog.db")).expanduser(),
+                                  poll_interval=q.get("poll_interval", 5.0)))
+
+    for af in src.get("adif_files", []):
+        if af.get("enabled", False) and af.get("path"):
+            sources.append(AdifFileSource(hub,
+                                          file_path=Path(af["path"]).expanduser(),
+                                          one_shot=af.get("one_shot", True)))
+
+    lt = src.get("lotw", {})
+    if lt.get("enabled", False):
+        sources.append(LotwSource(hub,
+                                  username=lt.get("username", ""),
+                                  password=lt.get("password", ""),
+                                  qsl_only=lt.get("qsl_only", True),
+                                  since_days=lt.get("since_days", 30),
+                                  poll_hours=lt.get("poll_hours", 6.0)))
+
+    eq = src.get("eqsl", {})
+    if eq.get("enabled", False):
+        sources.append(EqslSource(hub,
+                                  username=eq.get("username", ""),
+                                  password=eq.get("password", ""),
+                                  since_days=eq.get("since_days", 30),
+                                  poll_hours=eq.get("poll_hours", 6.0)))
+
+    return sources
+
+
+def build_outputs(cfg: dict, hub: AdifHub) -> list:
+    from .outputs.adif_writer import AdifFileOutput
+    from .outputs.udp_feed import UdpFeedOutput
+    from .outputs.uaac import UaacOutput
+    from .outputs.lotw_upload import LotwUploadOutput
+
+    outputs = []
+    out = cfg.get("outputs", {})
+
+    a = out.get("adif_file", {})
+    if a.get("enabled", True):
+        path = Path(a.get("path", "~/adif_hub_log.adi")).expanduser()
+        o = AdifFileOutput(path)
+        hub.add_output(o.handle)
+        outputs.append(o)
+
+    u = out.get("udp_feed", {})
+    if u.get("enabled", True):
+        targets = [(t["host"], t["port"])
+                   for t in u.get("targets", [{"host": "127.0.0.1", "port": 2238}])]
+        o = UdpFeedOutput(targets)
+        hub.add_output(o.handle)
+        outputs.append(o)
+
+    ua = out.get("uaac", {})
+    if ua.get("enabled", False):
+        path = Path(ua.get("path", "~/adif_hub_uaac.adi")).expanduser()
+        o = UaacOutput(path)
+        hub.add_output(o.handle)
+        outputs.append(o)
+
+    ltu = out.get("lotw_upload", {})
+    if ltu.get("enabled", False):
+        o = LotwUploadOutput(
+            station_location=ltu.get("station_location", "Home"),
+            tqsl_path=ltu.get("tqsl_path", "tqsl"),
+            batch_size=ltu.get("batch_size", 1),
+        )
+        hub.add_output(o.handle)
+        outputs.append(o)
+
+    return outputs
