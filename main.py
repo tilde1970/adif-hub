@@ -96,7 +96,9 @@ def main() -> None:
     app = QApplication(sys.argv)
     app.setApplicationName("ADIF Hub")
     app.setOrganizationName("Ham Radio")
-    app.setQuitOnLastWindowClosed(False)  # allow minimise-to-tray
+    from PyQt6.QtWidgets import QSystemTrayIcon
+    if QSystemTrayIcon.isSystemTrayAvailable():
+        app.setQuitOnLastWindowClosed(False)  # allow minimise-to-tray
 
     window = MainWindow(hub, sources, config=cfg, config_path=config_path)
     window.show()

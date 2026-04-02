@@ -354,7 +354,9 @@ class MainWindow(QMainWindow):
             event.accept()
 
     def _shutdown(self) -> None:
+        self._flush_timer.stop()
         self.hub.remove_output(self._bridge.qso_received.emit)
         for source in self.sources:
             source.stop()
         self.hub.stop()
+        QApplication.quit()
