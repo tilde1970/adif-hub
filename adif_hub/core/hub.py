@@ -125,16 +125,23 @@ class AdifHub:
             self._dispatch(item)
 
     def _dispatch(self, qso: QSO) -> None:
-        # Store first — dedup/merge, get canonical version back
         stored_qso, action = self.store.insert_or_merge(qso)
+
         if action == "skipped":
             return
-        if action in ("merged", "inserted"):
-            log.debug("Store %s: %s", action, stored_qso)
-        else:
-            log.debug("Store duplicate (no change): %s", stored_qso)
 
-        # Forward the canonical (possibly merged) QSO to all outputs
+        if action == "duplicate":
+            log.debug("Duplicate skipped: %s", qso)
+            return  # already in store and GUI — don't forward
+
+        if action == "merged":
+            log.debug("Merged into existing record: %s", stored_qso)
+            # Merged data is persisted; GUI reflects it after next restart.
+            # Don't add a second row to outputs/GUI.
+            return
+
+        # action == "inserted": genuinely new QSO — forward to all outputs
+        log.debug("Inserted new QSO: %s", stored_qso)
         for output in list(self._outputs):
             try:
                 output(stored_qso)

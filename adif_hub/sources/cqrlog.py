@@ -150,20 +150,26 @@ class CqrlogSource(BaseSource):
                     log.info("CQRLOG: connected to %s:%d/%s",
                              self.host, self.port, self.database)
 
-                # On first connect: load full history, then poll for new
+                # On first connect: load full history only on first-ever run
                 if self._last_id == 0:
-                    self._set_status(SourceStatus.CONNECTING, "Lade History...")
-                    with conn.cursor() as cur:
-                        cur.execute(_QUERY, (0,))
-                        rows = cur.fetchall()
-                    count = 0
-                    for row in rows:
-                        qso = _row_to_qso(row)
-                        qso._live = False
-                        self._last_id = max(self._last_id, int(row.get("id", 0)))
-                        self.hub.post(qso)
-                        count += 1
-                    log.info("CQRLOG: %d historische QSOs geladen", count)
+                    if self.hub.store.has_source("CQRLOG"):
+                        with conn.cursor() as cur:
+                            cur.execute("SELECT COALESCE(MAX(id),0) AS m FROM cqrlog_main")
+                            self._last_id = cur.fetchone()["m"]
+                        log.info("CQRLOG: Store bereits befüllt, überspringe History")
+                    else:
+                        self._set_status(SourceStatus.CONNECTING, "Lade History...")
+                        with conn.cursor() as cur:
+                            cur.execute(_QUERY, (0,))
+                            rows = cur.fetchall()
+                        count = 0
+                        for row in rows:
+                            qso = _row_to_qso(row)
+                            qso._live = False
+                            self._last_id = max(self._last_id, int(row.get("id", 0)))
+                            self.hub.post(qso)
+                            count += 1
+                        log.info("CQRLOG: %d historische QSOs geladen", count)
                     self._set_active()
 
                 with conn.cursor() as cur:

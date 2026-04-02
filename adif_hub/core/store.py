@@ -263,6 +263,14 @@ class QsoStore:
                 "SELECT COUNT(*) FROM qsos"
             ).fetchone()[0]
 
+    def has_source(self, source_id: str) -> bool:
+        """Return True if the store already has QSOs from this source."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM qsos WHERE _source=? LIMIT 1", (source_id,)
+            ).fetchone()
+            return row is not None
+
     def close(self) -> None:
         with self._lock:
             self._conn.close()

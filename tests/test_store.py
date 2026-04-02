@@ -109,6 +109,23 @@ class TestMerge:
         assert qsos[0].extra.get("app_other") == "val2"
 
 
+class TestHasSource:
+    def test_returns_false_for_unknown_source(self, store):
+        assert store.has_source("QLog") is False
+
+    def test_returns_true_after_insert(self, store):
+        q = _qso()
+        q._source = "QLog"
+        store.insert_or_merge(q)
+        assert store.has_source("QLog") is True
+
+    def test_does_not_confuse_sources(self, store):
+        q = _qso()
+        q._source = "WSJT-X"
+        store.insert_or_merge(q)
+        assert store.has_source("QLog") is False
+
+
 class TestPersistence:
     def test_qsos_survive_reopen(self, tmp_path):
         s1 = QsoStore(tmp_path / "p.db")

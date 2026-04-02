@@ -145,18 +145,27 @@ class QlogSource(BaseSource):
                     conn.row_factory = sqlite3.Row
                     log.info("QLog: connected to %s", self.db_path)
 
-                    # Load existing history first (marked as not live)
+                    # Load existing history only on first-ever run
+                    # (store already has them after that)
                     if self._last_id == 0:
-                        self._set_status(SourceStatus.CONNECTING, "Lade History...")
-                        cur = conn.execute(_QUERY, (0,))
-                        count = 0
-                        for row in cur:
-                            self._last_id = max(self._last_id, row["id"])
-                            qso = _row_to_qso(row)
-                            qso._live = False
-                            self.hub.post(qso)
-                            count += 1
-                        log.info("QLog: %d historische QSOs geladen", count)
+                        max_row = conn.execute(
+                            "SELECT COALESCE(MAX(id),0) FROM contacts"
+                        ).fetchone()[0]
+                        if self.hub.store.has_source("QLog"):
+                            # Store already has QLog data — just skip to current end
+                            self._last_id = max_row
+                            log.info("QLog: Store bereits befüllt, überspringe History")
+                        else:
+                            self._set_status(SourceStatus.CONNECTING, "Lade History...")
+                            cur = conn.execute(_QUERY, (0,))
+                            count = 0
+                            for row in cur:
+                                self._last_id = max(self._last_id, row["id"])
+                                qso = _row_to_qso(row)
+                                qso._live = False
+                                self.hub.post(qso)
+                                count += 1
+                            log.info("QLog: %d historische QSOs geladen", count)
 
                     self._set_active()
 
