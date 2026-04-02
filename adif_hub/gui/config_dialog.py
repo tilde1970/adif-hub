@@ -286,7 +286,7 @@ class ConfigDialog(QDialog):
         # QLog
         q = src.get("qlog", {})
         self._qlog_enabled.setChecked(q.get("enabled", False))
-        self._qlog_path.setText(q.get("db_path", "~/.local/share/qlog/qlog.db"))
+        self._qlog_path.setText(q.get("db_path", "~/.local/share/hamradio/QLog/qlog.db"))
         self._qlog_interval.setValue(q.get("poll_interval", 5.0))
 
         # LoTW / eQSL

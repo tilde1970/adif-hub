@@ -23,7 +23,7 @@ sources:
 
   qlog:
     enabled: false
-    db_path: "~/.local/share/qlog/qlog.db"
+    db_path: "~/.local/share/hamradio/QLog/qlog.db"
     poll_interval: 5.0
 
   adif_files:
