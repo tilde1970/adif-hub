@@ -14,8 +14,6 @@ from PyQt6.QtWidgets import (
     QAbstractItemView, QComboBox, QMessageBox,
 )
 
-_WSJTX_ADIF_DEFAULT = "~/.local/share/WSJT-X/wsjtx_log.adi"
-
 
 class _PathEdit(QWidget):
     """QLineEdit + Browse button for file paths."""
@@ -49,6 +47,9 @@ class _PathEdit(QWidget):
 
     def setText(self, t: str) -> None:
         self._edit.setText(t)
+
+    def setPlaceholderText(self, t: str) -> None:
+        self._edit.setPlaceholderText(t)
 
 
 # ---------------------------------------------------------------------------
@@ -104,11 +105,11 @@ class ConfigDialog(QDialog):
         self._wsjtx_enabled = QCheckBox("Aktivieren")
         form.addRow(self._wsjtx_enabled)
         self._wsjtx_host = QLineEdit()
+        self._wsjtx_host.setPlaceholderText("0.0.0.0")
         form.addRow("Listen host:", self._wsjtx_host)
         self._wsjtx_port = QSpinBox()
         self._wsjtx_port.setRange(1024, 65535)
         form.addRow("UDP port:", self._wsjtx_port)
-        form.addRow(QLabel("<small>Standard: 0.0.0.0:2237</small>"))
         layout.addWidget(udp_box)
 
         adif_box = QGroupBox("ADIF-Logdatei (wsjtx_log.adi)")
@@ -116,6 +117,8 @@ class ConfigDialog(QDialog):
         self._wsjtx_adif_enabled = QCheckBox("Aktivieren (Datei beobachten)")
         af.addRow(self._wsjtx_adif_enabled)
         self._wsjtx_adif_path = _PathEdit()
+        self._wsjtx_adif_path.setPlaceholderText(
+            "~/.local/share/WSJT-X/wsjtx_log.adi")
         af.addRow("Pfad:", self._wsjtx_adif_path)
         af.addRow(QLabel(
             "<small>Neue QSOs werden erkannt sobald WSJT-X sie anhängt.</small>"
@@ -130,6 +133,7 @@ class ConfigDialog(QDialog):
         self._fldigi_enabled = QCheckBox("FLdigi Datei-Watch aktivieren")
         form.addRow(self._fldigi_enabled)
         self._fldigi_path = _PathEdit()
+        self._fldigi_path.setPlaceholderText("~/.fldigi/logs/fldigi.adif")
         form.addRow("ADIF-Logpfad:", self._fldigi_path)
         self._fldigi_interval = QDoubleSpinBox()
         self._fldigi_interval.setRange(0.1, 60.0)
@@ -147,7 +151,6 @@ class ConfigDialog(QDialog):
             "Modus 'Watch': laufend auf neue Eintraege pruefen."
         ))
 
-        # Table: Enabled | Pfad | Modus
         self._adif_table = QTableWidget(0, 3)
         self._adif_table.setHorizontalHeaderLabels(["Aktiv", "Pfad", "Modus"])
         self._adif_table.horizontalHeader().setSectionResizeMode(
@@ -178,16 +181,20 @@ class ConfigDialog(QDialog):
         self._cqrlog_enabled = QCheckBox("CQRLOG MySQL-Quelle aktivieren")
         form.addRow(self._cqrlog_enabled)
         self._cqrlog_host = QLineEdit()
+        self._cqrlog_host.setPlaceholderText("127.0.0.1")
         form.addRow("Host:", self._cqrlog_host)
         self._cqrlog_port = QSpinBox()
         self._cqrlog_port.setRange(1, 65535)
         form.addRow("Port:", self._cqrlog_port)
         self._cqrlog_user = QLineEdit()
+        self._cqrlog_user.setPlaceholderText("cqrlog")
         form.addRow("User:", self._cqrlog_user)
         self._cqrlog_pass = QLineEdit()
         self._cqrlog_pass.setEchoMode(QLineEdit.EchoMode.Password)
+        self._cqrlog_pass.setPlaceholderText("Passwort")
         form.addRow("Passwort:", self._cqrlog_pass)
         self._cqrlog_db = QLineEdit()
+        self._cqrlog_db.setPlaceholderText("cqrlog")
         form.addRow("Datenbank:", self._cqrlog_db)
         self._cqrlog_interval = QDoubleSpinBox()
         self._cqrlog_interval.setRange(1.0, 300.0)
@@ -201,6 +208,8 @@ class ConfigDialog(QDialog):
         self._qlog_enabled = QCheckBox("QLog SQLite-Quelle aktivieren")
         form.addRow(self._qlog_enabled)
         self._qlog_path = _PathEdit()
+        self._qlog_path.setPlaceholderText(
+            "~/.local/share/hamradio/QLog/qlog.db")
         form.addRow("DB-Pfad:", self._qlog_path)
         self._qlog_interval = QDoubleSpinBox()
         self._qlog_interval.setRange(1.0, 300.0)
@@ -217,9 +226,11 @@ class ConfigDialog(QDialog):
         self._lotw_enabled = QCheckBox("LoTW-Abruf aktivieren")
         lf.addRow(self._lotw_enabled)
         self._lotw_user = QLineEdit()
+        self._lotw_user.setPlaceholderText("Rufzeichen / LoTW-Benutzername")
         lf.addRow("Benutzername:", self._lotw_user)
         self._lotw_pass = QLineEdit()
         self._lotw_pass.setEchoMode(QLineEdit.EchoMode.Password)
+        self._lotw_pass.setPlaceholderText("LoTW-Passwort")
         lf.addRow("Passwort:", self._lotw_pass)
         self._lotw_days = QSpinBox()
         self._lotw_days.setRange(1, 3650)
@@ -236,9 +247,11 @@ class ConfigDialog(QDialog):
         self._eqsl_enabled = QCheckBox("eQSL-Abruf aktivieren")
         ef.addRow(self._eqsl_enabled)
         self._eqsl_user = QLineEdit()
+        self._eqsl_user.setPlaceholderText("Rufzeichen / eQSL-Benutzername")
         ef.addRow("Benutzername:", self._eqsl_user)
         self._eqsl_pass = QLineEdit()
         self._eqsl_pass.setEchoMode(QLineEdit.EchoMode.Password)
+        self._eqsl_pass.setPlaceholderText("eQSL-Passwort")
         ef.addRow("Passwort:", self._eqsl_pass)
         self._eqsl_days = QSpinBox()
         self._eqsl_days.setRange(1, 3650)
@@ -257,6 +270,7 @@ class ConfigDialog(QDialog):
         self._out_adif_enabled = QCheckBox("Aktivieren")
         af.addRow(self._out_adif_enabled)
         self._out_adif_path = _PathEdit()
+        self._out_adif_path.setPlaceholderText("~/adif_hub_log.adi")
         af.addRow("Dateipfad:", self._out_adif_path)
         layout.addWidget(adif_box)
 
@@ -265,6 +279,7 @@ class ConfigDialog(QDialog):
         self._out_udp_enabled = QCheckBox("Aktivieren")
         uf.addRow(self._out_udp_enabled)
         self._out_udp_host = QLineEdit()
+        self._out_udp_host.setPlaceholderText("127.0.0.1")
         uf.addRow("Ziel-Host:", self._out_udp_host)
         self._out_udp_port = QSpinBox()
         self._out_udp_port.setRange(1024, 65535)
@@ -276,6 +291,7 @@ class ConfigDialog(QDialog):
         self._out_uaac_enabled = QCheckBox("Aktivieren")
         ua.addRow(self._out_uaac_enabled)
         self._out_uaac_path = _PathEdit()
+        self._out_uaac_path.setPlaceholderText("~/adif_hub_uaac.adi")
         ua.addRow("Dateipfad:", self._out_uaac_path)
         layout.addWidget(uaac_box)
 
@@ -284,8 +300,10 @@ class ConfigDialog(QDialog):
         self._out_lotw_enabled = QCheckBox("Aktivieren")
         lu.addRow(self._out_lotw_enabled)
         self._out_lotw_loc = QLineEdit()
+        self._out_lotw_loc.setPlaceholderText("Home")
         lu.addRow("Station location:", self._out_lotw_loc)
         self._out_tqsl_path = _PathEdit()
+        self._out_tqsl_path.setPlaceholderText("tqsl")
         lu.addRow("tqsl-Pfad:", self._out_tqsl_path)
         layout.addWidget(lotw_box)
         layout.addStretch()
@@ -298,6 +316,7 @@ class ConfigDialog(QDialog):
         self._log_level.addItems(["DEBUG", "INFO", "WARNING", "ERROR"])
         form.addRow("Log-Level:", self._log_level)
         self._log_file = _PathEdit()
+        self._log_file.setPlaceholderText("~/adif_hub.log")
         form.addRow("Log-Datei:", self._log_file)
         return w
 
@@ -359,6 +378,18 @@ class ConfigDialog(QDialog):
     # Load / Save
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _set(widget, value) -> None:
+        """Set widget text/value only when explicitly present in config."""
+        if value is None:
+            return
+        if hasattr(widget, "setValue"):
+            widget.setValue(value)
+        elif hasattr(widget, "setChecked"):
+            widget.setChecked(value)
+        elif hasattr(widget, "setText"):
+            widget.setText(str(value))
+
     def _load(self, cfg: dict) -> None:
         src = cfg.get("sources", {})
         out = cfg.get("outputs", {})
@@ -367,18 +398,18 @@ class ConfigDialog(QDialog):
         # WSJT-X UDP
         w = src.get("wsjtx", {})
         self._wsjtx_enabled.setChecked(w.get("enabled", True))
-        self._wsjtx_host.setText(w.get("host", "0.0.0.0"))
+        self._set(self._wsjtx_host, w.get("host"))
         self._wsjtx_port.setValue(w.get("port", 2237))
 
         # WSJT-X ADIF
         wa = src.get("wsjtx_adif", {})
         self._wsjtx_adif_enabled.setChecked(wa.get("enabled", False))
-        self._wsjtx_adif_path.setText(wa.get("path", _WSJTX_ADIF_DEFAULT))
+        self._set(self._wsjtx_adif_path, wa.get("path"))
 
         # FLdigi
         f = src.get("fldigi", {})
         self._fldigi_enabled.setChecked(f.get("enabled", False))
-        self._fldigi_path.setText(f.get("log_path", "~/.fldigi/logs/fldigi.adif"))
+        self._set(self._fldigi_path, f.get("log_path"))
         self._fldigi_interval.setValue(f.get("poll_interval", 1.0))
 
         # ADIF files
@@ -392,61 +423,68 @@ class ConfigDialog(QDialog):
         # CQRLOG
         c = src.get("cqrlog", {})
         self._cqrlog_enabled.setChecked(c.get("enabled", False))
-        self._cqrlog_host.setText(c.get("host", "127.0.0.1"))
+        self._set(self._cqrlog_host, c.get("host"))
         self._cqrlog_port.setValue(c.get("port", 3306))
-        self._cqrlog_user.setText(c.get("user", "cqrlog"))
-        self._cqrlog_pass.setText(c.get("password", ""))
-        self._cqrlog_db.setText(c.get("database", "cqrlog"))
+        self._set(self._cqrlog_user, c.get("user"))
+        self._set(self._cqrlog_pass, c.get("password"))
+        self._set(self._cqrlog_db,   c.get("database"))
         self._cqrlog_interval.setValue(c.get("poll_interval", 5.0))
 
         # QLog
         q = src.get("qlog", {})
         self._qlog_enabled.setChecked(q.get("enabled", False))
-        self._qlog_path.setText(q.get("db_path",
-                                      "~/.local/share/hamradio/QLog/qlog.db"))
+        self._set(self._qlog_path, q.get("db_path"))
         self._qlog_interval.setValue(q.get("poll_interval", 5.0))
 
-        # LoTW / eQSL
+        # LoTW
         lt = src.get("lotw", {})
         self._lotw_enabled.setChecked(lt.get("enabled", False))
-        self._lotw_user.setText(lt.get("username", ""))
-        self._lotw_pass.setText(lt.get("password", ""))
+        self._set(self._lotw_user, lt.get("username"))
+        self._set(self._lotw_pass, lt.get("password"))
         self._lotw_days.setValue(lt.get("since_days", 30))
         self._lotw_hours.setValue(lt.get("poll_hours", 6.0))
 
+        # eQSL
         eq = src.get("eqsl", {})
         self._eqsl_enabled.setChecked(eq.get("enabled", False))
-        self._eqsl_user.setText(eq.get("username", ""))
-        self._eqsl_pass.setText(eq.get("password", ""))
+        self._set(self._eqsl_user, eq.get("username"))
+        self._set(self._eqsl_pass, eq.get("password"))
         self._eqsl_days.setValue(eq.get("since_days", 30))
 
         # Outputs
         a = out.get("adif_file", {})
         self._out_adif_enabled.setChecked(a.get("enabled", True))
-        self._out_adif_path.setText(a.get("path", "~/adif_hub_log.adi"))
+        self._set(self._out_adif_path, a.get("path"))
 
         u = out.get("udp_feed", {})
         self._out_udp_enabled.setChecked(u.get("enabled", True))
-        targets = u.get("targets", [{"host": "127.0.0.1", "port": 2238}])
-        first = targets[0] if targets else {}
-        self._out_udp_host.setText(first.get("host", "127.0.0.1"))
-        self._out_udp_port.setValue(first.get("port", 2238))
+        targets = u.get("targets", [])
+        if targets:
+            self._set(self._out_udp_host, targets[0].get("host"))
+            self._out_udp_port.setValue(targets[0].get("port", 2238))
+        else:
+            self._out_udp_port.setValue(2238)
 
         ua = out.get("uaac", {})
         self._out_uaac_enabled.setChecked(ua.get("enabled", False))
-        self._out_uaac_path.setText(ua.get("path", "~/adif_hub_uaac.adi"))
+        self._set(self._out_uaac_path, ua.get("path"))
 
         ltu = out.get("lotw_upload", {})
         self._out_lotw_enabled.setChecked(ltu.get("enabled", False))
-        self._out_lotw_loc.setText(ltu.get("station_location", "Home"))
-        self._out_tqsl_path.setText(ltu.get("tqsl_path", "tqsl"))
+        self._set(self._out_lotw_loc,  ltu.get("station_location"))
+        self._set(self._out_tqsl_path, ltu.get("tqsl_path"))
 
         # Logging
         level = log_cfg.get("level", "INFO")
         idx = self._log_level.findText(level)
         if idx >= 0:
             self._log_level.setCurrentIndex(idx)
-        self._log_file.setText(log_cfg.get("file", "~/adif_hub.log"))
+        self._set(self._log_file, log_cfg.get("file"))
+
+    def _text(self, widget, placeholder_fallback: str) -> str:
+        """Return widget text, falling back to placeholder if empty."""
+        t = widget.text().strip()
+        return t if t else placeholder_fallback
 
     def _save(self) -> dict:
         cfg = dict(self._cfg)
@@ -454,70 +492,73 @@ class ConfigDialog(QDialog):
         cfg["sources"] = {
             "wsjtx": {
                 "enabled": self._wsjtx_enabled.isChecked(),
-                "host": self._wsjtx_host.text(),
+                "host": self._text(self._wsjtx_host, "0.0.0.0"),
                 "port": self._wsjtx_port.value(),
             },
             "wsjtx_adif": {
                 "enabled": self._wsjtx_adif_enabled.isChecked(),
-                "path": self._wsjtx_adif_path.text(),
+                "path": self._text(self._wsjtx_adif_path,
+                                   "~/.local/share/WSJT-X/wsjtx_log.adi"),
             },
             "fldigi": {
                 "enabled": self._fldigi_enabled.isChecked(),
-                "log_path": self._fldigi_path.text(),
+                "log_path": self._text(self._fldigi_path,
+                                       "~/.fldigi/logs/fldigi.adif"),
                 "poll_interval": self._fldigi_interval.value(),
             },
             "adif_files": self._adif_get_rows(),
             "cqrlog": {
                 "enabled": self._cqrlog_enabled.isChecked(),
-                "host": self._cqrlog_host.text(),
-                "port": self._cqrlog_port.value(),
-                "user": self._cqrlog_user.text(),
+                "host":     self._text(self._cqrlog_host, "127.0.0.1"),
+                "port":     self._cqrlog_port.value(),
+                "user":     self._text(self._cqrlog_user, "cqrlog"),
                 "password": self._cqrlog_pass.text(),
-                "database": self._cqrlog_db.text(),
+                "database": self._text(self._cqrlog_db,   "cqrlog"),
                 "poll_interval": self._cqrlog_interval.value(),
             },
             "qlog": {
                 "enabled": self._qlog_enabled.isChecked(),
-                "db_path": self._qlog_path.text(),
+                "db_path": self._text(self._qlog_path,
+                                      "~/.local/share/hamradio/QLog/qlog.db"),
                 "poll_interval": self._qlog_interval.value(),
             },
             "lotw": {
-                "enabled": self._lotw_enabled.isChecked(),
-                "username": self._lotw_user.text(),
-                "password": self._lotw_pass.text(),
+                "enabled":    self._lotw_enabled.isChecked(),
+                "username":   self._lotw_user.text(),
+                "password":   self._lotw_pass.text(),
                 "since_days": self._lotw_days.value(),
                 "poll_hours": self._lotw_hours.value(),
             },
             "eqsl": {
-                "enabled": self._eqsl_enabled.isChecked(),
-                "username": self._eqsl_user.text(),
-                "password": self._eqsl_pass.text(),
+                "enabled":    self._eqsl_enabled.isChecked(),
+                "username":   self._eqsl_user.text(),
+                "password":   self._eqsl_pass.text(),
                 "since_days": self._eqsl_days.value(),
             },
         }
         cfg["outputs"] = {
             "adif_file": {
                 "enabled": self._out_adif_enabled.isChecked(),
-                "path": self._out_adif_path.text(),
+                "path":    self._text(self._out_adif_path, "~/adif_hub_log.adi"),
             },
             "udp_feed": {
                 "enabled": self._out_udp_enabled.isChecked(),
-                "targets": [{"host": self._out_udp_host.text(),
+                "targets": [{"host": self._text(self._out_udp_host, "127.0.0.1"),
                               "port": self._out_udp_port.value()}],
             },
             "uaac": {
                 "enabled": self._out_uaac_enabled.isChecked(),
-                "path": self._out_uaac_path.text(),
+                "path":    self._text(self._out_uaac_path, "~/adif_hub_uaac.adi"),
             },
             "lotw_upload": {
-                "enabled": self._out_lotw_enabled.isChecked(),
-                "station_location": self._out_lotw_loc.text(),
-                "tqsl_path": self._out_tqsl_path.text(),
+                "enabled":          self._out_lotw_enabled.isChecked(),
+                "station_location": self._text(self._out_lotw_loc, "Home"),
+                "tqsl_path":        self._text(self._out_tqsl_path, "tqsl"),
             },
         }
         cfg["logging"] = {
             "level": self._log_level.currentText(),
-            "file": self._log_file.text(),
+            "file":  self._text(self._log_file, "~/adif_hub.log"),
         }
         return cfg
 
