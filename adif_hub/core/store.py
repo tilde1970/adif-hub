@@ -324,6 +324,14 @@ class QsoStore:
             ).fetchall()
         return [_row_to_qso(r) for r in rows]
 
+    def clear(self) -> None:
+        """Delete all QSOs from the store (irreversible)."""
+        with self._lock:
+            self._conn.execute("DELETE FROM qsos")
+            self._conn.execute("DELETE FROM sqlite_sequence WHERE name='qsos'")
+            self._conn.commit()
+        log.info("QsoStore cleared")
+
     def count(self) -> int:
         with self._lock:
             return self._conn.execute(

@@ -482,6 +482,9 @@ class MainWindow(QMainWindow):
         self._clear_btn = QPushButton("Clear log")
         self._clear_btn.clicked.connect(self._on_clear)
         toolbar.addWidget(self._clear_btn)
+        self._clear_db_btn = QPushButton("Datenbank leeren…")
+        self._clear_db_btn.clicked.connect(self._on_clear_db)
+        toolbar.addWidget(self._clear_db_btn)
         self._cols_btn = QPushButton("Spalten…")
         self._cols_btn.clicked.connect(self._on_select_columns)
         toolbar.addWidget(self._cols_btn)
@@ -677,6 +680,22 @@ class MainWindow(QMainWindow):
         self._count_label.setText("0 QSOs")
         self._all_qsos.clear()
         self._row_by_key.clear()
+
+    def _on_clear_db(self) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+        reply = QMessageBox.warning(
+            self, "Datenbank leeren",
+            "Alle QSOs unwiderruflich aus der Datenbank löschen?\n\n"
+            "Die Anzeige wird ebenfalls geleert. "
+            "Quellen-Dateien und ADIF-Exporte bleiben unberührt.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self.hub.store.clear()
+        self._on_clear()
+        log.info("Datenbank geleert")
 
     def _on_select_columns(self) -> None:
         current_attrs = [attr for _, attr in self._active_cols]
