@@ -98,6 +98,7 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
     from .outputs.udp_feed import UdpFeedOutput
     from .outputs.uaac import UaacOutput
     from .outputs.lotw_upload import LotwUploadOutput
+    from .outputs.wavelog import WavelogOutput
 
     outputs = []
     out = cfg.get("outputs", {})
@@ -131,6 +132,17 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
             station_location=ltu.get("station_location", "Home"),
             tqsl_path=ltu.get("tqsl_path", "tqsl"),
             batch_size=ltu.get("batch_size", 1),
+        )
+        hub.add_output(o.handle)
+        outputs.append(o)
+
+    wl = out.get("wavelog", {})
+    if wl.get("enabled", False):
+        o = WavelogOutput(
+            hub,
+            base_url=wl.get("base_url", ""),
+            api_key=wl.get("api_key", ""),
+            station_profile_id=wl.get("station_profile_id", 1),
         )
         hub.add_output(o.handle)
         outputs.append(o)

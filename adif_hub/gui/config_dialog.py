@@ -306,6 +306,22 @@ class ConfigDialog(QDialog):
         self._out_tqsl_path.setPlaceholderText("tqsl")
         lu.addRow("tqsl-Pfad:", self._out_tqsl_path)
         layout.addWidget(lotw_box)
+
+        wl_box = QGroupBox("Wavelog")
+        wl = QFormLayout(wl_box)
+        self._out_wl_enabled = QCheckBox("Aktivieren")
+        wl.addRow(self._out_wl_enabled)
+        self._out_wl_url = QLineEdit()
+        self._out_wl_url.setPlaceholderText("http://wavelog.local")
+        wl.addRow("URL:", self._out_wl_url)
+        self._out_wl_key = QLineEdit()
+        self._out_wl_key.setPlaceholderText("API-Key")
+        wl.addRow("API-Key:", self._out_wl_key)
+        self._out_wl_station = QSpinBox()
+        self._out_wl_station.setRange(1, 9999)
+        wl.addRow("Station Profile ID:", self._out_wl_station)
+        layout.addWidget(wl_box)
+
         layout.addStretch()
         return w
 
@@ -474,6 +490,12 @@ class ConfigDialog(QDialog):
         self._set(self._out_lotw_loc,  ltu.get("station_location"))
         self._set(self._out_tqsl_path, ltu.get("tqsl_path"))
 
+        wlcfg = out.get("wavelog", {})
+        self._out_wl_enabled.setChecked(wlcfg.get("enabled", False))
+        self._set(self._out_wl_url, wlcfg.get("base_url"))
+        self._set(self._out_wl_key, wlcfg.get("api_key"))
+        self._out_wl_station.setValue(wlcfg.get("station_profile_id", 1))
+
         # Logging
         level = log_cfg.get("level", "INFO")
         idx = self._log_level.findText(level)
@@ -554,6 +576,12 @@ class ConfigDialog(QDialog):
                 "enabled":          self._out_lotw_enabled.isChecked(),
                 "station_location": self._text(self._out_lotw_loc, "Home"),
                 "tqsl_path":        self._text(self._out_tqsl_path, "tqsl"),
+            },
+            "wavelog": {
+                "enabled":            self._out_wl_enabled.isChecked(),
+                "base_url":           self._out_wl_url.text().strip(),
+                "api_key":            self._out_wl_key.text().strip(),
+                "station_profile_id": self._out_wl_station.value(),
             },
         }
         cfg["logging"] = {
