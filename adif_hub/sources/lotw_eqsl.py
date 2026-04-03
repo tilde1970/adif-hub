@@ -53,6 +53,8 @@ def _save_since(state_file: Path) -> None:
 class LotwSource(BaseSource):
     """Periodically fetches confirmed QSLs from LoTW."""
 
+    remote = True
+
     def __init__(self, hub: AdifHub,
                  username: str,
                  password: str,
@@ -120,6 +122,8 @@ class LotwSource(BaseSource):
 
 class EqslSource(BaseSource):
     """Periodically fetches incoming QSLs from eQSL.cc."""
+
+    remote = True
 
     def __init__(self, hub: AdifHub,
                  username: str,

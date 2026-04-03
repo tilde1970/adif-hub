@@ -17,6 +17,10 @@ class BaseSource(ABC):
     QSOs to the hub via `self.hub.post(qso)`.
     """
 
+    #: True for internet/cloud services (LoTW, eQSL);
+    #: False for local logging software (WSJT-X, FLdigi, …)
+    remote: bool = False
+
     def __init__(self, hub: AdifHub, source_id: str) -> None:
         self.hub = hub
         self.source_id = source_id

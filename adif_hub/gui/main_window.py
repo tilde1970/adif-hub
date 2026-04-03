@@ -583,7 +583,8 @@ class MainWindow(QMainWindow):
         self.hub.add_status_listener(self._bridge.status_changed.emit)
 
         for source in self.sources:
-            self._status_panel.add_source(source.source_id, source.label)
+            self._status_panel.add_source(
+                source.source_id, source.label, remote=source.remote)
             status, detail = self.hub.get_source_status(source.source_id)
             self._status_panel.update_source(source.source_id, status, detail)
 
@@ -784,7 +785,8 @@ class MainWindow(QMainWindow):
 
         self.sources = build_sources(cfg, self.hub)
         for src in self.sources:
-            self._status_panel.add_source(src.source_id, src.label)
+            self._status_panel.add_source(
+                src.source_id, src.label, remote=src.remote)
             status, detail = self.hub.get_source_status(src.source_id)
             self._status_panel.update_source(src.source_id, status, detail)
             src.start()
