@@ -2,6 +2,10 @@
 
 LoTW:  HTTPS query to lotw.arrl.org/lotwuser/lotwreport.adi
 eQSL:  HTTPS query to www.eqsl.cc/qslcard/DownloadInBox.cfm
+
+The date of the last successful fetch is persisted so that each poll
+only requests QSLs confirmed since the previous run, rather than
+re-downloading the full history every time.
 """
 
 from __future__ import annotations
@@ -23,6 +27,27 @@ log = logging.getLogger(__name__)
 
 _LOTW_URL = "https://lotw.arrl.org/lotwuser/lotwreport.adi"
 _EQSL_URL = "https://www.eqsl.cc/qslcard/DownloadInBox.cfm"
+_STATE_DIR = Path.home() / ".local" / "share" / "adif_hub"
+
+
+def _load_since(state_file: Path, fallback_days: int) -> str:
+    """Return the saved since-date, or today minus fallback_days on first run."""
+    try:
+        text = state_file.read_text().strip()
+        if text:
+            return text
+    except OSError:
+        pass
+    return (datetime.utcnow() - timedelta(days=fallback_days)).strftime("%Y-%m-%d")
+
+
+def _save_since(state_file: Path) -> None:
+    """Persist today's UTC date as the new since-date."""
+    try:
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        state_file.write_text(datetime.utcnow().strftime("%Y-%m-%d"))
+    except OSError:
+        log.warning("Could not save state file %s", state_file)
 
 
 class LotwSource(BaseSource):
@@ -42,6 +67,7 @@ class LotwSource(BaseSource):
         self.qsl_only = qsl_only
         self.since_days = since_days
         self.poll_hours = poll_hours
+        self._state_file = _STATE_DIR / "lotw_since.txt"
         self._thread: threading.Thread | None = None
 
     @property
@@ -65,8 +91,7 @@ class LotwSource(BaseSource):
 
     def _fetch(self) -> None:
         self._set_status(SourceStatus.CONNECTING, "Fetching…")
-        since = (datetime.utcnow() - timedelta(days=self.since_days)
-                 ).strftime("%Y-%m-%d")
+        since = _load_since(self._state_file, self.since_days)
         params = {
             "login": self.username,
             "password": self.password,
@@ -85,7 +110,8 @@ class LotwSource(BaseSource):
                 qso.lotw_qsl_rcvd = "Y"
                 self.hub.post(qso)
                 count += 1
-            log.info("LoTW: fetched %d QSLs", count)
+            log.info("LoTW: %d QSLs abgerufen (seit %s)", count, since)
+            _save_since(self._state_file)
             self._set_active()
         except Exception as exc:
             log.exception("LoTW fetch error")
@@ -105,6 +131,7 @@ class EqslSource(BaseSource):
         self.password = password
         self.since_days = since_days
         self.poll_hours = poll_hours
+        self._state_file = _STATE_DIR / "eqsl_since.txt"
         self._thread: threading.Thread | None = None
 
     @property
@@ -128,8 +155,7 @@ class EqslSource(BaseSource):
 
     def _fetch(self) -> None:
         self._set_status(SourceStatus.CONNECTING, "Fetching…")
-        since = (datetime.utcnow() - timedelta(days=self.since_days)
-                 ).strftime("%Y-%m-%d")
+        since = _load_since(self._state_file, self.since_days)
         params = {
             "UserName": self.username,
             "Password": self.password,
@@ -144,7 +170,8 @@ class EqslSource(BaseSource):
                 qso.eqsl_qsl_rcvd = "Y"
                 self.hub.post(qso)
                 count += 1
-            log.info("eQSL: fetched %d QSLs", count)
+            log.info("eQSL: %d QSLs abgerufen (seit %s)", count, since)
+            _save_since(self._state_file)
             self._set_active()
         except Exception as exc:
             log.exception("eQSL fetch error")

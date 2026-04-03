@@ -136,8 +136,14 @@ class AdifHub:
 
         if action == "merged":
             log.debug("Merged into existing record: %s", stored_qso)
-            # Merged data is persisted; GUI reflects it after next restart.
-            # Don't add a second row to outputs/GUI.
+            # Mark as non-live so the GUI updates the existing row
+            # instead of scrolling to / inserting a new one.
+            stored_qso._live = False
+            for output in list(self._outputs):
+                try:
+                    output(stored_qso)
+                except Exception:
+                    log.exception("Output error for %s", stored_qso)
             return
 
         # action == "inserted": genuinely new QSO — forward to all outputs

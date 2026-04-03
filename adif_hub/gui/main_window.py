@@ -400,6 +400,7 @@ class MainWindow(QMainWindow):
         self._qso_count = 0
         self._pending: list[QSO] = []   # batch buffer for history imports
         self._all_qsos: list[QSO] = []  # full list mirroring table rows
+        self._row_by_key: dict[tuple, int] = {}  # (call,band,mode,date,time) → row index
 
         # Active column list derived from config (or defaults)
         visible_attrs = self._config.get("columns", _DEFAULT_VISIBLE_ATTRS)
@@ -421,6 +422,17 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _qso_key(qso: QSO) -> tuple:
+        """Stable dedup key matching the store's duplicate logic."""
+        return (
+            (qso.call or "").upper(),
+            (qso.band or "").upper(),
+            (qso.mode or "").upper(),
+            str(qso.qso_date),
+            str(qso.time_on),
+        )
 
     @staticmethod
     def _attrs_to_cols(attrs: list[str]) -> list[tuple[str, str]]:
@@ -596,7 +608,13 @@ class MainWindow(QMainWindow):
                     3000,
                 )
         else:
-            self._pending.append(qso)
+            key = self._qso_key(qso)
+            if key in self._row_by_key:
+                # Merged update — refresh the existing row in-place
+                self._update_row(key, qso)
+            else:
+                # Historical load — buffer for batch insert
+                self._pending.append(qso)
 
     def _flush_pending(self) -> None:
         if not self._pending:
@@ -605,6 +623,29 @@ class MainWindow(QMainWindow):
         self._insert_rows(batch)
         self.statusBar().showMessage(
             f"Lade History... {self._qso_count} QSOs", 0)
+
+    def _cell_text(self, qso: QSO, attr: str) -> str:
+        val = qso._source if attr == "_source" else (
+            getattr(qso, attr, "") or qso.extra.get(attr, ""))
+        if hasattr(val, "strftime"):
+            val = val.strftime("%H:%M:%S") if hasattr(val, "hour") \
+                else val.strftime("%Y-%m-%d")
+        elif isinstance(val, float):
+            val = f"{val:.4f}"
+        return str(val) if val else ""
+
+    def _update_row(self, key: tuple, qso: QSO) -> None:
+        """Refresh all cells of an existing row with updated QSO data."""
+        row = self._row_by_key[key]
+        if row < len(self._all_qsos):
+            self._all_qsos[row] = qso
+        for col, (_, attr) in enumerate(self._active_cols):
+            text = self._cell_text(qso, attr)
+            item = self._table.item(row, col)
+            if item:
+                item.setText(text)
+            else:
+                self._table.setItem(row, col, QTableWidgetItem(text))
 
     def _insert_rows(self, qsos: list) -> None:
         """Insert QSOs into the table efficiently (batch-safe)."""
@@ -617,16 +658,10 @@ class MainWindow(QMainWindow):
         self._table.setRowCount(start_row + len(qsos))
         for i, qso in enumerate(qsos):
             row = start_row + i
+            self._row_by_key[self._qso_key(qso)] = row
             for col, (_, attr) in enumerate(self._active_cols):
-                val = qso._source if attr == "_source" else (
-                    getattr(qso, attr, "") or qso.extra.get(attr, ""))
-                if hasattr(val, "strftime"):
-                    val = val.strftime("%H:%M:%S") if hasattr(val, "hour") \
-                        else val.strftime("%Y-%m-%d")
-                elif isinstance(val, float):
-                    val = f"{val:.4f}"
                 self._table.setItem(row, col,
-                                    QTableWidgetItem(str(val) if val else ""))
+                                    QTableWidgetItem(self._cell_text(qso, attr)))
         self._table.setUpdatesEnabled(True)
         self._table.setSortingEnabled(True)
         self._qso_count += len(qsos)
@@ -641,6 +676,7 @@ class MainWindow(QMainWindow):
         self._qso_count = 0
         self._count_label.setText("0 QSOs")
         self._all_qsos.clear()
+        self._row_by_key.clear()
 
     def _on_select_columns(self) -> None:
         current_attrs = [attr for _, attr in self._active_cols]
@@ -666,6 +702,7 @@ class MainWindow(QMainWindow):
         self._table.setRowCount(0)
         # Repopulate from buffered QSOs
         all_qsos, self._all_qsos = self._all_qsos, []
+        self._row_by_key.clear()
         self._qso_count = 0
         self._count_label.setText("0 QSOs")
         self._table.setUpdatesEnabled(True)
