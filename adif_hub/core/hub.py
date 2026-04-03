@@ -15,8 +15,22 @@ from pathlib import Path
 from typing import Callable
 
 from .qso import QSO
+from .store import _GENERIC_MODES
 
 log = logging.getLogger(__name__)
+
+
+def _normalize_mode(qso: QSO) -> None:
+    """Promote MODE=DATA/MFSK + SUBMODE=FT8 → MODE=FT8.
+
+    Some loggers (e.g. LoTW) export a generic parent mode with the
+    specific name in SUBMODE.  Promote SUBMODE to MODE so that
+    deduplication against WSJT-X records (which use MODE=FT8 directly)
+    works correctly.
+    """
+    if qso.mode.upper() in _GENERIC_MODES and qso.submode:
+        qso.mode = qso.submode
+        qso.submode = ""
 
 _DEFAULT_DB = Path.home() / ".local" / "share" / "adif_hub" / "qsos.db"
 
@@ -125,6 +139,7 @@ class AdifHub:
             self._dispatch(item)
 
     def _dispatch(self, qso: QSO) -> None:
+        _normalize_mode(qso)
         stored_qso, action = self.store.insert_or_merge(qso)
 
         if action == "skipped":

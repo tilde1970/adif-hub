@@ -25,6 +25,14 @@ log = logging.getLogger(__name__)
 
 _DB_VERSION = 1
 
+# Generic/parent MODE values that should be replaced by a more specific name
+# when a better one arrives from another source.
+# E.g. LoTW exports MODE=DATA or MODE=MFSK for FT4/FT8 QSOs;
+# WSJT-X exports MODE=FT4 / MODE=FT8 directly.
+_GENERIC_MODES = frozenset({
+    "DATA", "MFSK", "DIGI", "PKT",
+})
+
 # Fields where the latest non-empty value always wins (QSL confirmations etc.)
 _ALWAYS_UPDATE = frozenset({
     "lotw_qsl_sent", "lotw_qsl_rcvd", "lotw_qslsdate", "lotw_qslrdate",
@@ -161,6 +169,15 @@ def _merge_into(existing: dict, incoming: QSO) -> tuple[dict, bool]:
         elif name in _LONGER_WINS:
             # Prefer the more precise value (longer string)
             if not current or len(str_val) > len(str(current)):
+                existing[name] = str_val
+                changed = True
+
+        elif name == "mode":
+            # Prefer specific modes over generic parent modes.
+            # E.g. FT4 wins against DATA or MFSK.
+            current_generic = (not current or current.upper() in _GENERIC_MODES)
+            incoming_specific = str_val.upper() not in _GENERIC_MODES
+            if current_generic and incoming_specific and current != str_val:
                 existing[name] = str_val
                 changed = True
 
@@ -330,7 +347,13 @@ class QsoStore:
     # ------------------------------------------------------------------
 
     def _find_duplicate(self, qso: QSO) -> tuple[int, dict] | None:
-        """Return (id, row_dict) of a matching duplicate, or None."""
+        """Return (id, row_dict) of a matching duplicate, or None.
+
+        Mode matching is relaxed: a generic mode (DATA, MFSK …) in
+        either the stored or the incoming record matches any other mode
+        for the same call/band/time, so that LoTW (DATA) and WSJT-X
+        (FT8) records are correctly identified as the same QSO.
+        """
         if not qso.qso_date or not qso.time_on:
             return None
 
@@ -338,14 +361,19 @@ class QsoStore:
         lo = (dt - timedelta(seconds=self.time_window_s)).strftime("%Y%m%d%H%M%S")
         hi = (dt + timedelta(seconds=self.time_window_s)).strftime("%Y%m%d%H%M%S")
 
+        generic_list = ",".join(f"'{m}'" for m in _GENERIC_MODES)
         rows = self._conn.execute(
-            """SELECT * FROM qsos
+            f"""SELECT * FROM qsos
                WHERE UPPER(call) = UPPER(?)
                  AND UPPER(band) = UPPER(?)
-                 AND UPPER(mode) = UPPER(?)
+                 AND (
+                     UPPER(mode) = UPPER(?)
+                     OR UPPER(?) IN ({generic_list})
+                     OR UPPER(mode) IN ({generic_list})
+                 )
                  AND (qso_date || time_on) BETWEEN ? AND ?
             """,
-            (qso.call, qso.band, qso.mode, lo, hi),
+            (qso.call, qso.band, qso.mode, qso.mode, lo, hi),
         ).fetchall()
 
         if rows:
