@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
     QLabel, QStatusBar, QSplitter, QPushButton,
     QHeaderView, QAbstractItemView, QMenuBar, QMenu,
     QSystemTrayIcon, QApplication,
+    QDialog, QTreeWidget, QTreeWidgetItem, QDialogButtonBox,
 )
 
 from ..core.hub import AdifHub, SourceStatus
@@ -28,37 +29,360 @@ log = logging.getLogger(__name__)
 
 _CONFIG_PATH = Path.home() / ".config" / "adif_hub" / "config.yaml"
 
-_QSO_COLUMNS = [
-    ("Date",      "qso_date"),
-    ("Time",      "time_on"),
-    ("Call",      "call"),
-    ("Band",      "band"),
-    ("Mode",      "mode"),
-    ("Freq",      "freq"),
-    ("RST Sent",  "rst_sent"),
-    ("RST Rcvd",  "rst_rcvd"),
-    ("Grid",      "gridsquare"),
-    ("Name",      "name"),
-    ("Country",   "country"),
-    ("DXCC",      "dxcc"),
-    ("CQ",        "cqz"),
-    ("ITU",       "ituz"),
-    ("State",     "state"),
-    ("QTH",       "qth"),
-    ("IOTA",      "iota"),
-    ("SOTA",      "sota_ref"),
-    ("WWFF",      "wwff_ref"),
-    ("POTA",      "pota_ref"),
-    ("Comment",   "comment"),
-    ("Source",    "_source"),
+# ---------------------------------------------------------------------------
+# Column catalogue — all ADIF fields grouped by category.
+# Each entry: (category_label, [(column_label, qso_attr), ...])
+# ---------------------------------------------------------------------------
+_COLUMN_CATEGORIES: list[tuple[str, list[tuple[str, str]]]] = [
+    ("Core", [
+        ("Date",         "qso_date"),
+        ("Time On",      "time_on"),
+        ("Time Off",     "time_off"),
+        ("Date Off",     "qso_date_off"),
+        ("Call",         "call"),
+        ("Band",         "band"),
+        ("Mode",         "mode"),
+        ("Submode",      "submode"),
+        ("Freq (MHz)",   "freq"),
+        ("Freq RX",      "freq_rx"),
+        ("Band RX",      "band_rx"),
+        ("RST Sent",     "rst_sent"),
+        ("RST Rcvd",     "rst_rcvd"),
+    ]),
+    ("DX Station", [
+        ("Name",         "name"),
+        ("QTH",          "qth"),
+        ("Grid",         "gridsquare"),
+        ("Grid Ext",     "gridsquare_ext"),
+        ("Country",      "country"),
+        ("DXCC",         "dxcc"),
+        ("Continent",    "cont"),
+        ("CQ Zone",      "cqz"),
+        ("ITU Zone",     "ituz"),
+        ("State",        "state"),
+        ("County",       "cnty"),
+        ("County Alt",   "cnty_alt"),
+        ("Region",       "region"),
+        ("ARRL Sect",    "arrl_sect"),
+        ("VE Prov",      "ve_prov"),
+        ("IOTA",         "iota"),
+        ("IOTA Island",  "iota_island_id"),
+        ("Pfx",          "pfx"),
+        ("Lat",          "lat"),
+        ("Lon",          "lon"),
+        ("Altitude",     "altitude"),
+        ("Distance",     "distance"),
+        ("Age",          "age"),
+        ("Address",      "address"),
+        ("Email",        "email"),
+        ("Web",          "web"),
+    ]),
+    ("My Station", [
+        ("My Grid",      "my_gridsquare"),
+        ("My Grid Ext",  "my_gridsquare_ext"),
+        ("My City",      "my_city"),
+        ("My County",    "my_cnty"),
+        ("My Country",   "my_country"),
+        ("My DXCC",      "my_dxcc"),
+        ("My CQ Zone",   "my_cq_zone"),
+        ("My ITU Zone",  "my_itu_zone"),
+        ("My State",     "my_state"),
+        ("My IOTA",      "my_iota"),
+        ("My ARRL Sect", "my_arrl_sect"),
+        ("My POTA",      "my_pota_ref"),
+        ("My SOTA",      "my_sota_ref"),
+        ("My WWFF",      "my_wwff_ref"),
+        ("My SIG",       "my_sig"),
+        ("My SIG Info",  "my_sig_info"),
+        ("My Rig",       "my_rig"),
+        ("My Name",      "my_name"),
+        ("My Postal",    "my_postal_code"),
+        ("My Street",    "my_street"),
+        ("My Lat",       "my_lat"),
+        ("My Lon",       "my_lon"),
+        ("My Altitude",  "my_altitude"),
+        ("My FISTS",     "my_fists"),
+        ("My USACA",     "my_usaca_counties"),
+        ("My VUCC",      "my_vucc_grids"),
+    ]),
+    ("Station Info", [
+        ("Operator",     "operator"),
+        ("Station Call", "station_callsign"),
+        ("Owner Call",   "owner_callsign"),
+        ("TX Power",     "tx_pwr"),
+        ("RX Power",     "rx_pwr"),
+        ("Rig",          "rig"),
+        ("Ant Path",     "ant_path"),
+        ("Ant Az",       "ant_az"),
+        ("Ant El",       "ant_el"),
+    ]),
+    ("QSL", [
+        ("QSL Sent",     "qsl_sent"),
+        ("QSL Rcvd",     "qsl_rcvd"),
+        ("QSL Via",      "qsl_via"),
+        ("QSL Sent Via", "qsl_sent_via"),
+        ("QSL Rcvd Via", "qsl_rcvd_via"),
+        ("QSL S-Date",   "qsl_sdate"),
+        ("QSL R-Date",   "qsl_rdate"),
+        ("QSL Msg",      "qslmsg"),
+        ("QSL Msg Rcvd", "qslmsg_rcvd"),
+        ("LoTW Sent",    "lotw_qsl_sent"),
+        ("LoTW Rcvd",    "lotw_qsl_rcvd"),
+        ("LoTW S-Date",  "lotw_qslsdate"),
+        ("LoTW R-Date",  "lotw_qslrdate"),
+        ("eQSL Sent",    "eqsl_qsl_sent"),
+        ("eQSL Rcvd",    "eqsl_qsl_rcvd"),
+        ("eQSL S-Date",  "eqsl_qslsdate"),
+        ("eQSL R-Date",  "eqsl_qslrdate"),
+        ("eQSL AG",      "eqsl_ag"),
+        ("DCL Sent",     "dcl_qsl_sent"),
+        ("DCL Rcvd",     "dcl_qsl_rcvd"),
+        ("DCL S-Date",   "dcl_qslsdate"),
+        ("DCL R-Date",   "dcl_qslrdate"),
+    ]),
+    ("Upload Status", [
+        ("ClubLog",          "clublog_qso_upload_status"),
+        ("ClubLog Date",     "clublog_qso_upload_date"),
+        ("HRDLog",           "hrdlog_qso_upload_status"),
+        ("HRDLog Date",      "hrdlog_qso_upload_date"),
+        ("QRZ.com Up",       "qrzcom_qso_upload_status"),
+        ("QRZ.com Up-Date",  "qrzcom_qso_upload_date"),
+        ("QRZ.com Down",     "qrzcom_qso_download_status"),
+        ("QRZ.com Dl-Date",  "qrzcom_qso_download_date"),
+        ("HamLog.eu",        "hamlogeu_qso_upload_status"),
+        ("HamLog.eu Date",   "hamlogeu_qso_upload_date"),
+        ("HamQTH",           "hamqth_qso_upload_status"),
+        ("HamQTH Date",      "hamqth_qso_upload_date"),
+    ]),
+    ("Awards", [
+        ("SOTA",              "sota_ref"),
+        ("WWFF",              "wwff_ref"),
+        ("POTA",              "pota_ref"),
+        ("SIG",               "sig"),
+        ("SIG Info",          "sig_info"),
+        ("DARC DOK",          "darc_dok"),
+        ("FISTS",             "fists"),
+        ("FISTS CC",          "fists_cc"),
+        ("SKCC",              "skcc"),
+        ("10-10",             "ten_ten"),
+        ("UKSMG",             "uksmg"),
+        ("USACA",             "usaca_counties"),
+        ("VUCC Grids",        "vucc_grids"),
+        ("Credit Submitted",  "credit_submitted"),
+        ("Credit Granted",    "credit_granted"),
+        ("Award Submitted",   "award_submitted"),
+        ("Award Granted",     "award_granted"),
+    ]),
+    ("Propagation", [
+        ("Prop Mode",    "prop_mode"),
+        ("Sat Name",     "sat_name"),
+        ("Sat Mode",     "sat_mode"),
+        ("MS Shower",    "ms_shower"),
+        ("Max Bursts",   "max_bursts"),
+        ("Nr Bursts",    "nr_bursts"),
+        ("Nr Pings",     "nr_pings"),
+    ]),
+    ("Contest", [
+        ("Contest ID",   "contest_id"),
+        ("SRX",          "srx"),
+        ("STX",          "stx"),
+        ("SRX String",   "srx_string"),
+        ("STX String",   "stx_string"),
+        ("Check",        "check"),
+        ("Precedence",   "precedence"),
+        ("Class",        "class_"),
+    ]),
+    ("Space Weather", [
+        ("A-Index",      "a_index"),
+        ("K-Index",      "k_index"),
+        ("SFI",          "sfi"),
+    ]),
+    ("Logging", [
+        ("Comment",      "comment"),
+        ("Notes",        "notes"),
+        ("QSO Complete", "qso_complete"),
+        ("QSO Random",   "qso_random"),
+        ("SWL",          "swl"),
+        ("Silent Key",   "silent_key"),
+        ("Eq Call",      "eq_call"),
+        ("Contacted Op", "contacted_op"),
+        ("Guest Op",     "guest_op"),
+    ]),
+    ("Meta", [
+        ("Source",       "_source"),
+        ("LoTW Grid",    "app_lotw_mygrid"),
+    ]),
 ]
 
+# Flat lookup: attr -> display label
+_ATTR_TO_LABEL: dict[str, str] = {
+    attr: label
+    for _, cols in _COLUMN_CATEGORIES
+    for label, attr in cols
+}
+
+# Default columns shown on first start (attrs in order)
+_DEFAULT_VISIBLE_ATTRS: list[str] = [
+    "qso_date", "time_on", "call", "band", "mode", "freq",
+    "rst_sent", "rst_rcvd", "gridsquare", "name", "country",
+    "dxcc", "cqz", "ituz", "state", "qth", "iota",
+    "sota_ref", "wwff_ref", "pota_ref", "comment", "_source",
+]
+
+# Preferred pixel widths per attr (everything else gets 100 px)
+_COL_WIDTHS: dict[str, int] = {
+    "qso_date": 90,  "qso_date_off": 90,
+    "time_on": 75,   "time_off": 75,
+    "band": 55,      "band_rx": 55,
+    "mode": 60,      "submode": 60,
+    "cqz": 45,       "ituz": 45,
+    "dxcc": 55,      "cont": 45,
+    "freq": 75,      "freq_rx": 75,
+    "rst_sent": 65,  "rst_rcvd": 65,
+    "call": 85,
+    "gridsquare": 75,    "gridsquare_ext": 80,
+    "my_gridsquare": 75, "my_gridsquare_ext": 80,
+    "qsl_sent": 65,      "qsl_rcvd": 65,
+    "qsl_sdate": 80,     "qsl_rdate": 80,
+    "lotw_qsl_sent": 75, "lotw_qsl_rcvd": 75,
+    "lotw_qslsdate": 80, "lotw_qslrdate": 80,
+    "eqsl_qsl_sent": 75, "eqsl_qsl_rcvd": 75,
+    "eqsl_qslsdate": 80, "eqsl_qslrdate": 80,
+    "dcl_qsl_sent": 65,  "dcl_qsl_rcvd": 65,
+    "dcl_qslsdate": 80,  "dcl_qslrdate": 80,
+    "clublog_qso_upload_status": 70,
+    "clublog_qso_upload_date": 80,
+    "hrdlog_qso_upload_status": 65,
+    "hrdlog_qso_upload_date": 80,
+    "qrzcom_qso_upload_status": 70,
+    "qrzcom_qso_upload_date": 80,
+    "qrzcom_qso_download_status": 80,
+    "qrzcom_qso_download_date": 80,
+    "hamlogeu_qso_upload_status": 80,
+    "hamlogeu_qso_upload_date": 80,
+    "hamqth_qso_upload_status": 65,
+    "hamqth_qso_upload_date": 80,
+    "tx_pwr": 65,   "rx_pwr": 65,
+    "srx": 45,      "stx": 45,
+    "a_index": 55,  "k_index": 55,  "sfi": 45,
+    "_source": 120,
+}
+
+
+# ---------------------------------------------------------------------------
+# Column-picker dialog
+# ---------------------------------------------------------------------------
+
+class ColumnPickerDialog(QDialog):
+    """Tree-based dialog for selecting which QSO columns appear in the table."""
+
+    def __init__(self, active_attrs: list[str], parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Spalten auswählen")
+        self.setMinimumSize(380, 560)
+        self._active_set = set(active_attrs)
+
+        layout = QVBoxLayout(self)
+
+        self._tree = QTreeWidget()
+        self._tree.setHeaderHidden(True)
+        self._tree.setColumnCount(1)
+
+        for cat_label, cols in _COLUMN_CATEGORIES:
+            cat_item = QTreeWidgetItem([cat_label])
+            cat_item.setFlags(
+                cat_item.flags() | Qt.ItemFlag.ItemIsAutoTristate
+            )
+            font = cat_item.font(0)
+            font.setBold(True)
+            cat_item.setFont(0, font)
+            for col_label, attr in cols:
+                child = QTreeWidgetItem([col_label])
+                child.setFlags(child.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                child.setCheckState(
+                    0,
+                    Qt.CheckState.Checked if attr in self._active_set
+                    else Qt.CheckState.Unchecked,
+                )
+                child.setData(0, Qt.ItemDataRole.UserRole, attr)
+                cat_item.addChild(child)
+            self._tree.addTopLevelItem(cat_item)
+
+        self._tree.expandAll()
+        layout.addWidget(self._tree)
+
+        btn_row = QHBoxLayout()
+        for label, slot in [
+            ("Alle",      self._check_all),
+            ("Keine",     self._check_none),
+            ("Standard",  self._check_defaults),
+        ]:
+            b = QPushButton(label)
+            b.clicked.connect(slot)
+            btn_row.addWidget(b)
+        btn_row.addStretch()
+        layout.addLayout(btn_row)
+
+        bbox = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok |
+            QDialogButtonBox.StandardButton.Cancel
+        )
+        bbox.accepted.connect(self.accept)
+        bbox.rejected.connect(self.reject)
+        layout.addWidget(bbox)
+
+    # ------------------------------------------------------------------
+
+    def _set_all_checks(self, state: Qt.CheckState) -> None:
+        for i in range(self._tree.topLevelItemCount()):
+            cat = self._tree.topLevelItem(i)
+            for j in range(cat.childCount()):
+                cat.child(j).setCheckState(0, state)
+
+    def _check_all(self) -> None:
+        self._set_all_checks(Qt.CheckState.Checked)
+
+    def _check_none(self) -> None:
+        self._set_all_checks(Qt.CheckState.Unchecked)
+
+    def _check_defaults(self) -> None:
+        defaults = set(_DEFAULT_VISIBLE_ATTRS)
+        for i in range(self._tree.topLevelItemCount()):
+            cat = self._tree.topLevelItem(i)
+            for j in range(cat.childCount()):
+                child = cat.child(j)
+                attr = child.data(0, Qt.ItemDataRole.UserRole)
+                child.setCheckState(
+                    0,
+                    Qt.CheckState.Checked if attr in defaults
+                    else Qt.CheckState.Unchecked,
+                )
+
+    def selected_attrs(self) -> list[str]:
+        """Return checked attrs in category order."""
+        result: list[str] = []
+        for i in range(self._tree.topLevelItemCount()):
+            cat = self._tree.topLevelItem(i)
+            for j in range(cat.childCount()):
+                child = cat.child(j)
+                if child.checkState(0) == Qt.CheckState.Checked:
+                    result.append(child.data(0, Qt.ItemDataRole.UserRole))
+        return result
+
+
+# ---------------------------------------------------------------------------
+# Signal bridge
+# ---------------------------------------------------------------------------
 
 class _HubSignalBridge(QObject):
     """Bridges thread-safe hub callbacks to Qt signals."""
-    qso_received    = pyqtSignal(object)        # QSO
+    qso_received    = pyqtSignal(object)            # QSO
     status_changed  = pyqtSignal(str, object, str)  # source_id, SourceStatus, detail
 
+
+# ---------------------------------------------------------------------------
+# Main window
+# ---------------------------------------------------------------------------
 
 class MainWindow(QMainWindow):
     """ADIF Hub main window."""
@@ -75,8 +399,14 @@ class MainWindow(QMainWindow):
         self._bridge = _HubSignalBridge()
         self._qso_count = 0
         self._pending: list[QSO] = []   # batch buffer for history imports
+        self._all_qsos: list[QSO] = []  # full list mirroring table rows
+
+        # Active column list derived from config (or defaults)
+        visible_attrs = self._config.get("columns", _DEFAULT_VISIBLE_ATTRS)
+        self._active_cols: list[tuple[str, str]] = self._attrs_to_cols(visible_attrs)
+
         self._flush_timer = QTimer(self)
-        self._flush_timer.setInterval(100)  # flush every 100 ms
+        self._flush_timer.setInterval(100)
         self._flush_timer.timeout.connect(self._flush_pending)
         self._flush_timer.start()
 
@@ -87,6 +417,15 @@ class MainWindow(QMainWindow):
         self._build_tray()
         self._connect_signals()
         self._register_with_hub()
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _attrs_to_cols(attrs: list[str]) -> list[tuple[str, str]]:
+        """Convert a list of attr names to (label, attr) pairs."""
+        return [(_ATTR_TO_LABEL.get(a, a), a) for a in attrs]
 
     # ------------------------------------------------------------------
     # UI construction
@@ -115,27 +454,14 @@ class MainWindow(QMainWindow):
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
 
-        self._table = QTableWidget(0, len(_QSO_COLUMNS))
-        self._table.setHorizontalHeaderLabels([c[0] for c in _QSO_COLUMNS])
+        self._table = QTableWidget(0, len(self._active_cols))
+        self._table.setHorizontalHeaderLabels([c[0] for c in self._active_cols])
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Interactive)
         self._table.horizontalHeader().setStretchLastSection(False)
-        # Fixed-width columns for known-small fields
-        for _col_idx, (_col_hdr, _col_attr) in enumerate(_QSO_COLUMNS):
-            if _col_attr in ("qso_date", "time_on"):
-                self._table.setColumnWidth(_col_idx, 90)
-            elif _col_attr in ("band", "mode", "cqz", "ituz", "dxcc"):
-                self._table.setColumnWidth(_col_idx, 55)
-            elif _col_attr in ("freq", "rst_sent", "rst_rcvd"):
-                self._table.setColumnWidth(_col_idx, 70)
-            elif _col_attr in ("call", "gridsquare"):
-                self._table.setColumnWidth(_col_idx, 80)
-            elif _col_attr == "_source":
-                self._table.setColumnWidth(_col_idx, 120)
-            else:
-                self._table.setColumnWidth(_col_idx, 100)
+        self._apply_column_widths()
         self._table.verticalHeader().setVisible(False)
         self._table.setAlternatingRowColors(True)
         right_layout.addWidget(self._table)
@@ -144,6 +470,9 @@ class MainWindow(QMainWindow):
         self._clear_btn = QPushButton("Clear log")
         self._clear_btn.clicked.connect(self._on_clear)
         toolbar.addWidget(self._clear_btn)
+        self._cols_btn = QPushButton("Spalten…")
+        self._cols_btn.clicked.connect(self._on_select_columns)
+        toolbar.addWidget(self._cols_btn)
         toolbar.addStretch()
         self._count_label = QLabel("0 QSOs")
         toolbar.addWidget(self._count_label)
@@ -154,6 +483,10 @@ class MainWindow(QMainWindow):
 
         self.setStatusBar(QStatusBar())
 
+    def _apply_column_widths(self) -> None:
+        for col_idx, (_, attr) in enumerate(self._active_cols):
+            self._table.setColumnWidth(col_idx, _COL_WIDTHS.get(attr, 100))
+
     def _build_menu(self) -> None:
         bar = self.menuBar()
 
@@ -163,13 +496,18 @@ class MainWindow(QMainWindow):
         cfg_action.setShortcut("Ctrl+,")
         cfg_action.triggered.connect(self._on_configure)
         file_menu.addAction(cfg_action)
-
         file_menu.addSeparator()
-
         quit_action = QAction("&Quit", self)
         quit_action.setShortcut("Ctrl+Q")
         quit_action.triggered.connect(QApplication.quit)
         file_menu.addAction(quit_action)
+
+        # View menu
+        view_menu = bar.addMenu("&View")
+        cols_action = QAction("&Spalten auswählen…", self)
+        cols_action.setShortcut("Ctrl+Shift+C")
+        cols_action.triggered.connect(self._on_select_columns)
+        view_menu.addAction(cols_action)
 
         # Sources menu
         src_menu = bar.addMenu("&Sources")
@@ -192,7 +530,6 @@ class MainWindow(QMainWindow):
             return
 
         self._tray = QSystemTrayIcon(self)
-        # Generate a simple coloured icon programmatically
         from PyQt6.QtGui import QPixmap, QPainter, QBrush
         pix = QPixmap(22, 22)
         pix.fill(Qt.GlobalColor.transparent)
@@ -235,7 +572,6 @@ class MainWindow(QMainWindow):
             status, detail = self.hub.get_source_status(source.source_id)
             self._status_panel.update_source(source.source_id, status, detail)
 
-        # Pre-populate table from persistent store (non-blocking via timer)
         stored = self.hub.store.get_all()
         for qso in stored:
             qso._live = False
@@ -248,7 +584,6 @@ class MainWindow(QMainWindow):
 
     def _on_qso(self, qso: QSO) -> None:
         if qso._live:
-            # Live QSOs: flush any pending history first, then insert immediately
             self._flush_pending()
             self._insert_rows([qso])
             self._table.scrollToBottom()
@@ -261,7 +596,6 @@ class MainWindow(QMainWindow):
                     3000,
                 )
         else:
-            # Historical QSOs: buffer and flush in batches via timer
             self._pending.append(qso)
 
     def _flush_pending(self) -> None:
@@ -276,13 +610,14 @@ class MainWindow(QMainWindow):
         """Insert QSOs into the table efficiently (batch-safe)."""
         if not qsos:
             return
+        self._all_qsos.extend(qsos)
         self._table.setUpdatesEnabled(False)
         self._table.setSortingEnabled(False)
         start_row = self._table.rowCount()
         self._table.setRowCount(start_row + len(qsos))
         for i, qso in enumerate(qsos):
             row = start_row + i
-            for col, (_, attr) in enumerate(_QSO_COLUMNS):
+            for col, (_, attr) in enumerate(self._active_cols):
                 val = qso._source if attr == "_source" else (
                     getattr(qso, attr, "") or qso.extra.get(attr, ""))
                 if hasattr(val, "strftime"):
@@ -305,6 +640,37 @@ class MainWindow(QMainWindow):
         self._table.setRowCount(0)
         self._qso_count = 0
         self._count_label.setText("0 QSOs")
+        self._all_qsos.clear()
+
+    def _on_select_columns(self) -> None:
+        current_attrs = [attr for _, attr in self._active_cols]
+        dlg = ColumnPickerDialog(current_attrs, parent=self)
+        if not dlg.exec():
+            return
+        selected = dlg.selected_attrs()
+        if not selected:
+            return  # refuse empty selection
+        self._active_cols = self._attrs_to_cols(selected)
+        self._config["columns"] = selected
+        self._save_config()
+        self._rebuild_columns()
+
+    def _rebuild_columns(self) -> None:
+        """Rebuild table columns and repopulate from _all_qsos."""
+        self._table.setUpdatesEnabled(False)
+        self._table.setSortingEnabled(False)
+        self._table.clearContents()
+        self._table.setColumnCount(len(self._active_cols))
+        self._table.setHorizontalHeaderLabels([c[0] for c in self._active_cols])
+        self._apply_column_widths()
+        self._table.setRowCount(0)
+        # Repopulate from buffered QSOs
+        all_qsos, self._all_qsos = self._all_qsos, []
+        self._qso_count = 0
+        self._count_label.setText("0 QSOs")
+        self._table.setUpdatesEnabled(True)
+        self._table.setSortingEnabled(True)
+        self._insert_rows(all_qsos)
 
     def _on_configure(self) -> None:
         from .config_dialog import ConfigDialog
@@ -351,18 +717,15 @@ class MainWindow(QMainWindow):
         """Stop all current sources, rebuild from new config, start them."""
         from ..builder import build_sources
 
-        # Stop and remove existing sources
         for src in self.sources:
             src.stop()
         self.sources = []
 
-        # Rebuild status panel in-place
         self._left_layout.removeWidget(self._status_panel)
         self._status_panel.deleteLater()
         self._status_panel = SourceStatusPanel()
         self._left_layout.insertWidget(0, self._status_panel)
 
-        # Build and start new sources
         self.sources = build_sources(cfg, self.hub)
         for src in self.sources:
             self._status_panel.add_source(src.source_id, src.label)
