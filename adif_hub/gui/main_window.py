@@ -376,8 +376,9 @@ class ColumnPickerDialog(QDialog):
 
 class _HubSignalBridge(QObject):
     """Bridges thread-safe hub callbacks to Qt signals."""
-    qso_received    = pyqtSignal(object)            # QSO
-    status_changed  = pyqtSignal(str, object, str)  # source_id, SourceStatus, detail
+    qso_received           = pyqtSignal(object)            # QSO
+    status_changed         = pyqtSignal(str, object, str)  # source_id, SourceStatus, detail
+    output_status_changed  = pyqtSignal(str, object, str)  # output_id, SourceStatus, detail
 
 
 # ---------------------------------------------------------------------------
@@ -401,6 +402,7 @@ class MainWindow(QMainWindow):
         self._pending: list[QSO] = []   # batch buffer for history imports
         self._all_qsos: list[QSO] = []  # full list mirroring table rows
         self._row_by_key: dict[tuple, int] = {}  # (call,band,mode,date,time) → row index
+        self.outputs: list = []
 
         # Active column list derived from config (or defaults)
         visible_attrs = self._config.get("columns", _DEFAULT_VISIBLE_ATTRS)
@@ -452,13 +454,28 @@ class MainWindow(QMainWindow):
         splitter = QSplitter(Qt.Orientation.Horizontal)
         root.addWidget(splitter)
 
-        # Left: source status panel
-        left = QGroupBox("Sources")
+        # Left: sources + outputs status panels
+        left = QWidget()
         self._left_layout = QVBoxLayout(left)
+        self._left_layout.setContentsMargins(0, 0, 0, 0)
+        self._left_layout.setSpacing(4)
+
+        src_box = QGroupBox("Sources")
+        src_inner = QVBoxLayout(src_box)
+        src_inner.setContentsMargins(4, 4, 4, 4)
         self._status_panel = SourceStatusPanel()
-        self._left_layout.addWidget(self._status_panel)
+        src_inner.addWidget(self._status_panel)
+        self._left_layout.addWidget(src_box)
+
+        out_box = QGroupBox("Outputs")
+        out_inner = QVBoxLayout(out_box)
+        out_inner.setContentsMargins(4, 4, 4, 4)
+        self._output_panel = SourceStatusPanel()
+        out_inner.addWidget(self._output_panel)
+        self._left_layout.addWidget(out_box)
+
         self._left_layout.addStretch()
-        left.setFixedWidth(290)
+        left.setFixedWidth(300)
         splitter.addWidget(left)
 
         # Right: QSO table
@@ -577,16 +594,25 @@ class MainWindow(QMainWindow):
     def _connect_signals(self) -> None:
         self._bridge.qso_received.connect(self._on_qso)
         self._bridge.status_changed.connect(self._on_status_changed)
+        self._bridge.output_status_changed.connect(self._on_output_status_changed)
 
     def _register_with_hub(self) -> None:
         self.hub.add_output(self._bridge.qso_received.emit)
         self.hub.add_status_listener(self._bridge.status_changed.emit)
+        self.hub.add_output_status_listener(
+            self._bridge.output_status_changed.emit)
 
         for source in self.sources:
             self._status_panel.add_source(
                 source.source_id, source.label, remote=source.remote)
             status, detail = self.hub.get_source_status(source.source_id)
             self._status_panel.update_source(source.source_id, status, detail)
+
+        for output in self.outputs:
+            self._output_panel.add_source(
+                output.output_id, output.label, remote=output.remote)
+            status, detail = self.hub.get_output_status(output.output_id)
+            self._output_panel.update_source(output.output_id, status, detail)
 
         stored = self.hub.store.get_all()
         for qso in stored:
@@ -674,6 +700,10 @@ class MainWindow(QMainWindow):
     def _on_status_changed(self, source_id: str,
                            status: SourceStatus, detail: str) -> None:
         self._status_panel.update_source(source_id, status, detail)
+
+    def _on_output_status_changed(self, output_id: str,
+                                  status: SourceStatus, detail: str) -> None:
+        self._output_panel.update_source(output_id, status, detail)
 
     def _on_clear(self) -> None:
         self._table.setRowCount(0)
@@ -771,17 +801,28 @@ class MainWindow(QMainWindow):
         log.info("Config saved to %s", self._config_path)
 
     def _apply_config(self, cfg: dict) -> None:
-        """Stop all current sources, rebuild from new config, start them."""
-        from ..builder import build_sources
+        """Stop all current sources/outputs, rebuild from new config, start."""
+        from ..builder import build_sources, build_outputs
 
         for src in self.sources:
             src.stop()
         self.sources = []
 
-        self._left_layout.removeWidget(self._status_panel)
+        # Rebuild source panel
+        src_box = self._status_panel.parent()
+        src_inner = src_box.layout()
+        src_inner.removeWidget(self._status_panel)
         self._status_panel.deleteLater()
         self._status_panel = SourceStatusPanel()
-        self._left_layout.insertWidget(0, self._status_panel)
+        src_inner.addWidget(self._status_panel)
+
+        # Rebuild output panel
+        out_box = self._output_panel.parent()
+        out_inner = out_box.layout()
+        out_inner.removeWidget(self._output_panel)
+        self._output_panel.deleteLater()
+        self._output_panel = SourceStatusPanel()
+        out_inner.addWidget(self._output_panel)
 
         self.sources = build_sources(cfg, self.hub)
         for src in self.sources:
@@ -791,7 +832,15 @@ class MainWindow(QMainWindow):
             self._status_panel.update_source(src.source_id, status, detail)
             src.start()
 
+        self.outputs = build_outputs(cfg, self.hub)
+        for out in self.outputs:
+            self._output_panel.add_source(
+                out.output_id, out.label, remote=out.remote)
+            status, detail = self.hub.get_output_status(out.output_id)
+            self._output_panel.update_source(out.output_id, status, detail)
+
         log.info("Sources reloaded: %s", [s.source_id for s in self.sources])
+        log.info("Outputs reloaded: %s", [o.output_id for o in self.outputs])
 
     # ------------------------------------------------------------------
     # Window behaviour

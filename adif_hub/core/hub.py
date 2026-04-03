@@ -58,6 +58,8 @@ class AdifHub:
         self._queue: queue.Queue[QSO | None] = queue.Queue()
         self._outputs: list[QsoCallback] = []
         self._status_listeners: list[StatusCallback] = []
+        self._output_status: dict[str, tuple[SourceStatus, str]] = {}
+        self._output_status_listeners: list[StatusCallback] = []
         self._source_status: dict[str, tuple[SourceStatus, str]] = {}
         self._worker: threading.Thread | None = None
         self._running = False
@@ -103,6 +105,10 @@ class AdifHub:
         """Register a function to be called whenever a source status changes."""
         self._status_listeners.append(callback)
 
+    def add_output_status_listener(self, callback: StatusCallback) -> None:
+        """Register a function to be called whenever an output status changes."""
+        self._output_status_listeners.append(callback)
+
     # ------------------------------------------------------------------
     # Public API used by sources
     # ------------------------------------------------------------------
@@ -126,6 +132,20 @@ class AdifHub:
 
     def get_source_status(self, source_id: str) -> tuple[SourceStatus, str]:
         return self._source_status.get(source_id, (SourceStatus.INACTIVE, ""))
+
+    def set_output_status(self, output_id: str, status: SourceStatus,
+                          detail: str = "") -> None:
+        changed = self._output_status.get(output_id) != (status, detail)
+        self._output_status[output_id] = (status, detail)
+        if changed:
+            for cb in self._output_status_listeners:
+                try:
+                    cb(output_id, status, detail)
+                except Exception:
+                    log.exception("Output status listener error")
+
+    def get_output_status(self, output_id: str) -> tuple[SourceStatus, str]:
+        return self._output_status.get(output_id, (SourceStatus.INACTIVE, ""))
 
     # ------------------------------------------------------------------
     # Worker

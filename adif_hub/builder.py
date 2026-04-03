@@ -105,7 +105,7 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
     a = out.get("adif_file", {})
     if a.get("enabled", True):
         path = Path(a.get("path", "~/adif_hub_log.adi")).expanduser()
-        o = AdifFileOutput(path)
+        o = AdifFileOutput(hub, path)
         hub.add_output(o.handle)
         outputs.append(o)
 
@@ -113,20 +113,21 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
     if u.get("enabled", True):
         targets = [(t["host"], t["port"])
                    for t in u.get("targets", [{"host": "127.0.0.1", "port": 2238}])]
-        o = UdpFeedOutput(targets)
+        o = UdpFeedOutput(hub, targets)
         hub.add_output(o.handle)
         outputs.append(o)
 
     ua = out.get("uaac", {})
     if ua.get("enabled", False):
         path = Path(ua.get("path", "~/adif_hub_uaac.adi")).expanduser()
-        o = UaacOutput(path)
+        o = UaacOutput(hub, path)
         hub.add_output(o.handle)
         outputs.append(o)
 
     ltu = out.get("lotw_upload", {})
     if ltu.get("enabled", False):
         o = LotwUploadOutput(
+            hub,
             station_location=ltu.get("station_location", "Home"),
             tqsl_path=ltu.get("tqsl_path", "tqsl"),
             batch_size=ltu.get("batch_size", 1),
