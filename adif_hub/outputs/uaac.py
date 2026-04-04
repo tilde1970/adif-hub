@@ -28,7 +28,7 @@ class UaacOutput(BaseOutput):
         self._qsos: list[QSO] = []
         self._lock = threading.Lock()
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._set_status(SourceStatus.INACTIVE,
+        self._set_status(SourceStatus.ACTIVE,
                          str(self.path).replace(str(Path.home()), "~"))
 
     @property

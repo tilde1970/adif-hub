@@ -35,7 +35,7 @@ class AdifFileOutput(BaseOutput):
                 with self.path.open("w", encoding="utf-8") as fh:
                     fh.write(AdifWriter.header())
                 log.info("Created ADIF output file: %s", self.path)
-            self._set_status(SourceStatus.INACTIVE,
+            self._set_status(SourceStatus.ACTIVE,
                              str(self.path).replace(str(Path.home()), "~"))
         except OSError as exc:
             log.error("ADIF output init error: %s", exc)

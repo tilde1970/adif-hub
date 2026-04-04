@@ -50,7 +50,7 @@ class WavelogOutput(BaseOutput):
         self.timeout = timeout
         self._queue: queue.Queue[QSO] = queue.Queue()
         self._uploaded = 0
-        self._set_status(SourceStatus.INACTIVE,
+        self._set_status(SourceStatus.ACTIVE,
                          self.base_url.replace("https://", "").replace("http://", ""))
         self._thread = threading.Thread(
             target=self._worker, name="wavelog-uploader", daemon=True

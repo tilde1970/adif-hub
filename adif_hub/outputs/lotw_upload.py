@@ -38,7 +38,7 @@ class LotwUploadOutput(BaseOutput):
         self.batch_timeout = batch_timeout_s
         self._queue: queue.Queue[QSO] = queue.Queue()
         self._uploaded = 0
-        self._set_status(SourceStatus.INACTIVE, station_location)
+        self._set_status(SourceStatus.ACTIVE, station_location)
         self._thread = threading.Thread(
             target=self._worker, name="lotw-uploader", daemon=True
         )

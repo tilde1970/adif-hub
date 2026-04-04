@@ -461,7 +461,7 @@ class MainWindow(QMainWindow):
         self._left_layout.setContentsMargins(0, 0, 0, 0)
         self._left_layout.setSpacing(4)
 
-        src_box = QGroupBox("Sources")
+        src_box = QGroupBox("Inputs")
         src_inner = QVBoxLayout(src_box)
         src_inner.setContentsMargins(4, 4, 4, 4)
         self._status_panel = SourceStatusPanel()
@@ -488,12 +488,15 @@ class MainWindow(QMainWindow):
         self._table.setHorizontalHeaderLabels([c[0] for c in self._active_cols])
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Interactive)
         self._table.horizontalHeader().setStretchLastSection(False)
         self._apply_column_widths()
         self._table.verticalHeader().setVisible(False)
         self._table.setAlternatingRowColors(True)
+        self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._table.customContextMenuRequested.connect(self._on_table_context_menu)
         right_layout.addWidget(self._table)
 
         toolbar = QHBoxLayout()
@@ -604,14 +607,23 @@ class MainWindow(QMainWindow):
             self._bridge.output_status_changed.emit)
 
         for source in self.sources:
+            def _src_toggle(enabled: bool, src=source) -> None:
+                src.start() if enabled else src.stop()
             self._status_panel.add_source(
-                source.source_id, source.label, remote=source.remote)
+                source.source_id, source.label, remote=source.remote,
+                on_toggle=_src_toggle)
             status, detail = self.hub.get_source_status(source.source_id)
             self._status_panel.update_source(source.source_id, status, detail)
 
         for output in self.outputs:
+            def _out_toggle(enabled: bool, out=output) -> None:
+                if enabled:
+                    self.hub.add_output(out.handle)
+                else:
+                    self.hub.remove_output(out.handle)
             self._output_panel.add_source(
-                output.output_id, output.label, remote=output.remote)
+                output.output_id, output.label, remote=output.remote,
+                on_toggle=_out_toggle)
             status, detail = self.hub.get_output_status(output.output_id)
             self._output_panel.update_source(output.output_id, status, detail)
 
@@ -691,12 +703,37 @@ class MainWindow(QMainWindow):
             row = start_row + i
             self._row_by_key[self._qso_key(qso)] = row
             for col, (_, attr) in enumerate(self._active_cols):
-                self._table.setItem(row, col,
-                                    QTableWidgetItem(self._cell_text(qso, attr)))
+                item = QTableWidgetItem(self._cell_text(qso, attr))
+                if col == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, qso)
+                self._table.setItem(row, col, item)
         self._table.setUpdatesEnabled(True)
         self._table.setSortingEnabled(True)
         self._qso_count += len(qsos)
         self._count_label.setText(f"{self._qso_count} QSOs")
+
+    def _on_table_context_menu(self, pos) -> None:
+        """Right-click context menu on the QSO table."""
+        rows = sorted({idx.row() for idx in self._table.selectedIndexes()})
+        if not rows:
+            return
+
+        udp = next(
+            (o for o in self.outputs if o.output_id == "udp_feed"), None)
+        if udp is None:
+            return
+
+        menu = QMenu(self)
+        n = len(rows)
+        action = menu.addAction(
+            f"Via UDP senden  ({n} QSO{'s' if n != 1 else ''})")
+        if menu.exec(self._table.viewport().mapToGlobal(pos)) == action:
+            for row in rows:
+                item = self._table.item(row, 0)
+                if item:
+                    qso = item.data(Qt.ItemDataRole.UserRole)
+                    if qso:
+                        udp.handle(qso)
 
     def _on_status_changed(self, source_id: str,
                            status: SourceStatus, detail: str) -> None:
@@ -827,16 +864,25 @@ class MainWindow(QMainWindow):
 
         self.sources = build_sources(cfg, self.hub)
         for src in self.sources:
+            def _src_toggle(enabled: bool, s=src) -> None:
+                s.start() if enabled else s.stop()
             self._status_panel.add_source(
-                src.source_id, src.label, remote=src.remote)
+                src.source_id, src.label, remote=src.remote,
+                on_toggle=_src_toggle)
             status, detail = self.hub.get_source_status(src.source_id)
             self._status_panel.update_source(src.source_id, status, detail)
             src.start()
 
         self.outputs = build_outputs(cfg, self.hub)
         for out in self.outputs:
+            def _out_toggle(enabled: bool, o=out) -> None:
+                if enabled:
+                    self.hub.add_output(o.handle)
+                else:
+                    self.hub.remove_output(o.handle)
             self._output_panel.add_source(
-                out.output_id, out.label, remote=out.remote)
+                out.output_id, out.label, remote=out.remote,
+                on_toggle=_out_toggle)
             status, detail = self.hub.get_output_status(out.output_id)
             self._output_panel.update_source(out.output_id, status, detail)
 

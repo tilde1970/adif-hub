@@ -37,7 +37,7 @@ class UdpFeedOutput(BaseOutput):
         self._count = 0
         t = self._targets[0] if self._targets else None
         detail = f"{t.host}:{t.port}" if t else ""
-        self._set_status(SourceStatus.INACTIVE, detail)
+        self._set_status(SourceStatus.ACTIVE, detail)
 
     @property
     def label(self) -> str:
