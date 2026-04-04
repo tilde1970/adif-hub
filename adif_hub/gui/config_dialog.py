@@ -15,6 +15,79 @@ from PyQt6.QtWidgets import (
 )
 
 
+def _test_wavelog_connection(base_url: str, api_key: str,
+                             station_profile_id: int,
+                             verify_ssl: bool) -> tuple[bool, str]:
+    """Try to reach Wavelog and authenticate. Returns (success, message)."""
+    import json
+    import ssl
+    import urllib.error
+    import urllib.request
+
+    url = base_url.rstrip("/") + "/index.php/api/qso"
+    # Minimal valid ADIF — Wavelog will reject the callsign but confirm auth
+    test_adif = ("<CALL:6>TEST00<BAND:3>20m<MODE:3>SSB"
+                 "<QSO_DATE:8>20000101<TIME_ON:6>000000<EOR>")
+    payload = json.dumps({
+        "key": api_key,
+        "station_profile_id": str(station_profile_id),
+        "type": "adif",
+        "string": test_adif,
+    }).encode("utf-8")
+
+    ctx = ssl.create_default_context()
+    if not verify_ssl:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/json",
+                 "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+            http_status = resp.status
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        http_status = exc.code
+    except ssl.SSLCertVerificationError as exc:
+        return False, (
+            f"SSL-Zertifikat ungültig:\n{exc}\n\n"
+            "Tipp: 'SSL-Zertifikat prüfen' deaktivieren für selbstsignierte Zertifikate."
+        )
+    except ssl.SSLError as exc:
+        return False, f"SSL-Fehler: {exc}"
+    except OSError as exc:
+        return False, f"Verbindungsfehler: {exc}"
+
+    try:
+        data = json.loads(body)
+        status_str = str(data.get("status", "")).lower()
+    except (json.JSONDecodeError, AttributeError):
+        data = {}
+        status_str = ""
+
+    if http_status in (401, 403):
+        return False, f"Authentifizierung fehlgeschlagen (HTTP {http_status}) — API-Key prüfen."
+    if http_status == 404:
+        return False, "Endpoint nicht gefunden (HTTP 404) — URL prüfen."
+    if http_status >= 500:
+        return False, f"Serverfehler (HTTP {http_status}): {body[:200]}"
+    # Any 2xx with a recognisable Wavelog response → success
+    if http_status in (200, 201) and status_str not in ("failed", "error"):
+        detail = data.get("reason") or status_str or "OK"
+        return True, (
+            f"Verbindung erfolgreich (HTTP {http_status}).\n"
+            f"Wavelog antwortet: {detail}"
+        )
+    reason = data.get("reason") or data.get("message") or body[:200]
+    return False, f"Unerwartete Antwort (HTTP {http_status}): {reason}"
+
+
 class _PathEdit(QWidget):
     """QLineEdit + Browse button for file paths."""
 
@@ -312,7 +385,7 @@ class ConfigDialog(QDialog):
         self._out_wl_enabled = QCheckBox("Aktivieren")
         wl.addRow(self._out_wl_enabled)
         self._out_wl_url = QLineEdit()
-        self._out_wl_url.setPlaceholderText("http://wavelog.local")
+        self._out_wl_url.setPlaceholderText("https://wavelog.example.com")
         wl.addRow("URL:", self._out_wl_url)
         self._out_wl_key = QLineEdit()
         self._out_wl_key.setPlaceholderText("API-Key")
@@ -320,6 +393,13 @@ class ConfigDialog(QDialog):
         self._out_wl_station = QSpinBox()
         self._out_wl_station.setRange(1, 9999)
         wl.addRow("Station Profile ID:", self._out_wl_station)
+        self._out_wl_verify_ssl = QCheckBox(
+            "SSL-Zertifikat prüfen  (deaktivieren bei selbstsignierten Zertifikaten)")
+        self._out_wl_verify_ssl.setChecked(True)
+        wl.addRow(self._out_wl_verify_ssl)
+        self._wl_test_btn = QPushButton("Verbindung testen")
+        self._wl_test_btn.clicked.connect(self._on_test_wavelog)
+        wl.addRow(self._wl_test_btn)
         layout.addWidget(wl_box)
 
         layout.addStretch()
@@ -495,6 +575,7 @@ class ConfigDialog(QDialog):
         self._set(self._out_wl_url, wlcfg.get("base_url"))
         self._set(self._out_wl_key, wlcfg.get("api_key"))
         self._out_wl_station.setValue(wlcfg.get("station_profile_id", 1))
+        self._out_wl_verify_ssl.setChecked(wlcfg.get("verify_ssl", True))
 
         # Logging
         level = log_cfg.get("level", "INFO")
@@ -582,6 +663,7 @@ class ConfigDialog(QDialog):
                 "base_url":           self._out_wl_url.text().strip(),
                 "api_key":            self._out_wl_key.text().strip(),
                 "station_profile_id": self._out_wl_station.value(),
+                "verify_ssl":         self._out_wl_verify_ssl.isChecked(),
             },
         }
         cfg["logging"] = {
@@ -589,6 +671,37 @@ class ConfigDialog(QDialog):
             "file":  self._text(self._log_file, "~/adif_hub.log"),
         }
         return cfg
+
+    def _on_test_wavelog(self) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtGui import QCursor
+
+        url = self._out_wl_url.text().strip()
+        key = self._out_wl_key.text().strip()
+        station_id = self._out_wl_station.value()
+        verify_ssl = self._out_wl_verify_ssl.isChecked()
+
+        if not url or not key:
+            QMessageBox.warning(self, "Wavelog Test",
+                                "URL und API-Key müssen ausgefüllt sein.")
+            return
+
+        self._wl_test_btn.setEnabled(False)
+        self._wl_test_btn.setText("Teste…")
+        self.setCursor(QCursor(Qt.CursorShape.WaitCursor))
+        try:
+            success, message = _test_wavelog_connection(
+                url, key, station_id, verify_ssl)
+        finally:
+            self.unsetCursor()
+            self._wl_test_btn.setEnabled(True)
+            self._wl_test_btn.setText("Verbindung testen")
+
+        if success:
+            QMessageBox.information(self, "Wavelog Test — Erfolg", message)
+        else:
+            QMessageBox.critical(self, "Wavelog Test — Fehler", message)
 
     def _on_accept(self) -> None:
         self._cfg = self._save()

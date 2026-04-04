@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import ssl
 import threading
 import urllib.error
 import urllib.request
@@ -21,6 +22,14 @@ from .base import BaseOutput
 log = logging.getLogger(__name__)
 
 
+def _make_ssl_context(verify: bool) -> ssl.SSLContext:
+    ctx = ssl.create_default_context()
+    if not verify:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
 class WavelogOutput(BaseOutput):
     """Posts each incoming QSO to a Wavelog REST API."""
 
@@ -31,11 +40,13 @@ class WavelogOutput(BaseOutput):
                  base_url: str,
                  api_key: str,
                  station_profile_id: int = 1,
+                 verify_ssl: bool = True,
                  timeout: float = 15.0) -> None:
         super().__init__(hub, "wavelog")
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.station_profile_id = station_profile_id
+        self.verify_ssl = verify_ssl
         self.timeout = timeout
         self._queue: queue.Queue[QSO] = queue.Queue()
         self._uploaded = 0
@@ -79,19 +90,27 @@ class WavelogOutput(BaseOutput):
             },
             method="POST",
         )
+        ctx = _make_ssl_context(self.verify_ssl)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(req, timeout=self.timeout,
+                                        context=ctx) as resp:
                 body = resp.read().decode("utf-8", errors="replace")
                 http_status = resp.status
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
             http_status = exc.code
+        except ssl.SSLError as exc:
+            log.error("Wavelog SSL error: %s", exc)
+            self._set_error(f"SSL: {exc}")
+            return
+        except OSError as exc:
+            log.error("Wavelog connection error: %s", exc)
+            self._set_error(str(exc))
+            return
 
         self._handle_response(http_status, body, qso)
 
     def _handle_response(self, http_status: int, body: str, qso: QSO) -> None:
-        # Wavelog returns 201 on success.  Try to parse the JSON body for
-        # more detail; fall back to the HTTP status alone.
         try:
             data = json.loads(body)
             status_str = str(data.get("status", "")).lower()
@@ -100,11 +119,10 @@ class WavelogOutput(BaseOutput):
             status_str = ""
 
         if http_status in (200, 201) and status_str not in ("failed", "error"):
+            self._uploaded += 1
             if status_str == "duplicate":
                 log.debug("Wavelog: duplicate skipped: %s", qso)
-                self._uploaded += 1          # count as handled
             else:
-                self._uploaded += 1
                 log.debug("Wavelog: logged %s", qso)
             self._set_active(f"{self._uploaded} hochgeladen")
         else:
