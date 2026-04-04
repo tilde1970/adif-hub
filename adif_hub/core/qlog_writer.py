@@ -7,6 +7,7 @@ at https://github.com/foldynl/QLog
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 from pathlib import Path
 
@@ -174,6 +175,15 @@ def write_qsos_to_qlog(qsos: list[QSO],
     skipped = 0
 
     with sqlite3.connect(str(path)) as conn:
+        # QLog registers REGEXP as a custom SQLite function; Python's sqlite3
+        # doesn't provide it by default, but INSERT triggers may call it.
+        conn.create_function(
+            "REGEXP", 2,
+            lambda pattern, string: (
+                bool(re.search(pattern, string)) if string is not None else False
+            ),
+        )
+
         for qso in qsos:
             row = qso_to_contacts_row(qso)
             start_time = row.get("start_time")
