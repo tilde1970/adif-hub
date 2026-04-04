@@ -62,19 +62,19 @@ def _read_utf8(data: bytes, pos: int) -> tuple[str, int]:
     return value, pos + length
 
 
-def _read_qdatetime(data: bytes, pos: int) -> tuple[date | None, int]:
-    """Read Qt QDateTime (Julian day uint64 + ms-since-midnight uint32 + timezone byte)."""
+def _read_qdatetime(data: bytes, pos: int) -> tuple[tuple[date | None, time | None], int]:
+    """Read Qt QDateTime → (date, time).
+
+    Wire format: Julian day (uint64) + ms-since-midnight (uint32) + tz-spec (uint8).
+    """
     julian_day = struct.unpack_from(">Q", data, pos)[0]
     pos += 8
-    _ms = struct.unpack_from(">I", data, pos)[0]
+    ms = struct.unpack_from(">I", data, pos)[0]
     pos += 4
     _tz = data[pos]
     pos += 1
-    # Convert Julian Day to date
     try:
-        from datetime import date as _date
-        import math
-        # Algorithm from https://en.wikipedia.org/wiki/Julian_day
+        # Julian day → Gregorian calendar (algorithm from Wikipedia)
         l = julian_day + 68569
         n = (4 * l) // 146097
         l = l - (146097 * n + 3) // 4
@@ -85,22 +85,13 @@ def _read_qdatetime(data: bytes, pos: int) -> tuple[date | None, int]:
         l = j // 11
         month = j + 2 - 12 * l
         year = 100 * (n - 49) + i + l
-        return _date(year, month, day), pos
-    except Exception:
-        return None, pos
-
-
-def _read_qtime(data: bytes, pos: int) -> tuple[time | None, int]:
-    """Read Qt QTime: ms since midnight (uint32)."""
-    ms, pos = _read_uint32(data, pos)
-    try:
+        d = date(year, month, day)
+        # ms since midnight → time
         total_s = ms // 1000
-        h = total_s // 3600
-        m = (total_s % 3600) // 60
-        s = total_s % 60
-        return time(h, m, s), pos
+        t = time(total_s // 3600, (total_s % 3600) // 60, total_s % 60)
+        return (d, t), pos
     except Exception:
-        return None, pos
+        return (None, None), pos
 
 
 def _decode_qso_logged(data: bytes) -> QSO | None:
@@ -110,22 +101,23 @@ def _decode_qso_logged(data: bytes) -> QSO | None:
         magic, pos = _read_uint32(data, pos)
         if magic != _MAGIC:
             return None
-        schema, pos = _read_uint32(data, pos)
+        _schema, pos = _read_uint32(data, pos)
         msg_type, pos = _read_uint32(data, pos)
         if msg_type != _MSG_QSO_LOGGED:
             return None
-        _id, pos = _read_utf8(data, pos)          # client id
+        _id, pos = _read_utf8(data, pos)           # client id
 
-        dt_off, pos = _read_qdatetime(data, pos)  # DateTimeOff (QDateTime)
-        dx_call, pos = _read_utf8(data, pos)
-        dx_grid, pos = _read_utf8(data, pos)
-        freq_hz = struct.unpack_from(">Q", data, pos)[0]; pos += 8   # uint64 Hz
-        mode, pos = _read_utf8(data, pos)
-        rst_sent, pos = _read_utf8(data, pos)
-        rst_rcvd, pos = _read_utf8(data, pos)
-        tx_pwr, pos = _read_utf8(data, pos)
-        comments, pos = _read_utf8(data, pos)
-        name, pos = _read_utf8(data, pos)
+        # Required fields (NetworkMessage.hpp QSO Logged schema 2)
+        (date_off, time_off), pos = _read_qdatetime(data, pos)  # DateTimeOff
+        dx_call,   pos = _read_utf8(data, pos)
+        dx_grid,   pos = _read_utf8(data, pos)
+        freq_hz        = struct.unpack_from(">Q", data, pos)[0]; pos += 8
+        mode,      pos = _read_utf8(data, pos)
+        rst_sent,  pos = _read_utf8(data, pos)
+        rst_rcvd,  pos = _read_utf8(data, pos)
+        tx_pwr,    pos = _read_utf8(data, pos)
+        comments,  pos = _read_utf8(data, pos)
+        name,      pos = _read_utf8(data, pos)
 
         qso = QSO(
             call=dx_call,
@@ -137,12 +129,21 @@ def _decode_qso_logged(data: bytes) -> QSO | None:
             tx_pwr=tx_pwr,
             comment=comments,
             name=name,
-            qso_date=dt_off,
-            time_off=None,
+            qso_date=date_off,   # overwritten below if DateTimeOn present
+            time_off=time_off,
             _source="WSJT-X",
         )
 
-        # Try to read remaining optional fields (schema >= 2)
+        # Optional fields — exact order from NetworkMessage.hpp:
+        #   DateTimeOn, OperatorCall, MyCall, MyGrid, ExchangeSent,
+        #   ExchangeRcvd, ADIFPropMode
+        if pos < len(data):
+            (date_on, time_on), pos = _read_qdatetime(data, pos)  # DateTimeOn
+            if date_on:
+                qso.qso_date = date_on   # prefer start time for dedup
+                qso.time_on  = time_on
+        if pos < len(data):
+            _operator, pos = _read_utf8(data, pos)               # OperatorCall
         if pos < len(data):
             my_call, pos = _read_utf8(data, pos)
             qso.station_callsign = my_call
@@ -155,6 +156,9 @@ def _decode_qso_logged(data: bytes) -> QSO | None:
         if pos < len(data):
             exchange_rcvd, pos = _read_utf8(data, pos)
             qso.srx_string = exchange_rcvd
+        if pos < len(data):
+            prop_mode, pos = _read_utf8(data, pos)
+            qso.prop_mode = prop_mode
 
         # Derive band from frequency
         if qso.freq:

@@ -359,17 +359,30 @@ class QsoStore:
 
         Mode matching is relaxed: a generic mode (DATA, MFSK …) in
         either the stored or the incoming record matches any other mode
-        for the same call/band/time, so that LoTW (DATA) and WSJT-X
-        (FT8) records are correctly identified as the same QSO.
+        for the same call/band/time.
+
+        Time matching:
+          - Both have time_on  → ±time_window_s window check
+          - Stored has no time_on → date-only match (fallback)
+          - Incoming has no time_on → date-only match (fallback)
         """
-        if not qso.qso_date or not qso.time_on:
+        if not qso.qso_date:
             return None
 
-        dt = datetime.combine(qso.qso_date, qso.time_on)
-        lo = (dt - timedelta(seconds=self.time_window_s)).strftime("%Y%m%d%H%M%S")
-        hi = (dt + timedelta(seconds=self.time_window_s)).strftime("%Y%m%d%H%M%S")
-
         generic_list = ",".join(f"'{m}'" for m in _GENERIC_MODES)
+        date_str = qso.qso_date.strftime("%Y%m%d")
+
+        if qso.time_on:
+            dt = datetime.combine(qso.qso_date, qso.time_on)
+            lo = (dt - timedelta(seconds=self.time_window_s)).strftime("%Y%m%d%H%M%S")
+            hi = (dt + timedelta(seconds=self.time_window_s)).strftime("%Y%m%d%H%M%S")
+            time_clause = "(time_on IS NOT NULL AND (qso_date || time_on) BETWEEN ? AND ?) OR (time_on IS NULL AND qso_date = ?)"
+            time_params = (lo, hi, date_str)
+        else:
+            # Incoming has no time — match any record on the same date
+            time_clause = "qso_date = ?"
+            time_params = (date_str,)
+
         rows = self._conn.execute(
             f"""SELECT * FROM qsos
                WHERE UPPER(call) = UPPER(?)
@@ -379,9 +392,9 @@ class QsoStore:
                      OR UPPER(?) IN ({generic_list})
                      OR UPPER(mode) IN ({generic_list})
                  )
-                 AND (qso_date || time_on) BETWEEN ? AND ?
+                 AND ({time_clause})
             """,
-            (qso.call, qso.band, qso.mode, qso.mode, lo, hi),
+            (qso.call, qso.band, qso.mode, qso.mode) + time_params,
         ).fetchall()
 
         if rows:
