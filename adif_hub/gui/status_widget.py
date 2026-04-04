@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QLabel, QFrame, QPushButton,
@@ -67,19 +66,19 @@ class _SectionHeader(QWidget):
 class SourceButton(QPushButton):
     """Checkable button for one source or output.
 
-    Checked (default) = enabled — background colour reflects live status.
+    Checked (default) = enabled.  Background colour reflects live status.
     Unchecked = manually disabled — dark grey.
+    The optional *on_toggle* callable is called with ``True``/``False``
+    when the button is clicked by the user.
     """
 
-    #: Emitted when the user toggles the button.
-    toggled_enabled = pyqtSignal(str, bool)  # (source_id, enabled)
-
     def __init__(self, source_id: str, label: str, remote: bool = False,
+                 on_toggle: Callable[[bool], None] | None = None,
                  parent: QWidget | None = None) -> None:
         super().__init__(label, parent)
         self.source_id = source_id
         self._status = SourceStatus.INACTIVE
-        self._detail = ""
+        self._on_toggle_cb = on_toggle
         self.setCheckable(True)
         self.setChecked(True)
         self.setMinimumWidth(160)
@@ -88,19 +87,21 @@ class SourceButton(QPushButton):
             font.setItalic(True)
             self.setFont(font)
         self._apply_style()
-        self.toggled.connect(self._on_toggled)
+        # Use clicked(checked) so only real user clicks fire the callback,
+        # not programmatic setChecked() calls.
+        self.clicked.connect(self._on_clicked)
 
     def set_status(self, status: SourceStatus, detail: str = "") -> None:
         self._status = status
-        self._detail = detail
         self._apply_style()
         self.setToolTip(detail if detail else status.name)
 
     # ------------------------------------------------------------------
 
-    def _on_toggled(self, checked: bool) -> None:
+    def _on_clicked(self, checked: bool) -> None:
         self._apply_style()
-        self.toggled_enabled.emit(self.source_id, checked)
+        if self._on_toggle_cb is not None:
+            self._on_toggle_cb(checked)
 
     def _apply_style(self) -> None:
         if self.isChecked():
@@ -110,10 +111,7 @@ class SourceButton(QPushButton):
 
 
 class SourceStatusPanel(QWidget):
-    """Panel with one toggle button per registered source/output.
-
-    Local entries get a 'Lokal' section header; remote ones get 'Online'.
-    """
+    """Panel with one toggle button per registered source/output."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -126,11 +124,6 @@ class SourceStatusPanel(QWidget):
 
     def add_source(self, source_id: str, label: str, remote: bool = False,
                    on_toggle: Callable[[bool], None] | None = None) -> None:
-        """Add a source/output button.
-
-        *on_toggle* is called with ``True`` when the button is checked
-        (enabled) and ``False`` when unchecked (disabled).
-        """
         if remote and not self._has_remote:
             self._has_remote = True
             self._layout.addWidget(_SectionHeader("Online"))
@@ -138,10 +131,7 @@ class SourceStatusPanel(QWidget):
             self._has_local = True
             self._layout.addWidget(_SectionHeader("Lokal"))
 
-        btn = SourceButton(source_id, label, remote=remote)
-        if on_toggle is not None:
-            btn.toggled_enabled.connect(
-                lambda sid, enabled, cb=on_toggle: cb(enabled))
+        btn = SourceButton(source_id, label, remote=remote, on_toggle=on_toggle)
         self._buttons[source_id] = btn
         self._layout.addWidget(btn)
 
