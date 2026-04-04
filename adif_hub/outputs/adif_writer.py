@@ -42,6 +42,8 @@ class AdifFileOutput(BaseOutput):
             self._set_error(str(exc))
 
     def handle(self, qso: QSO) -> None:
+        if not qso._live:
+            return
         record = AdifWriter.record(qso)
         try:
             with self._lock:

@@ -74,13 +74,14 @@ class SourceButton(QPushButton):
 
     def __init__(self, source_id: str, label: str, remote: bool = False,
                  on_toggle: Callable[[bool], None] | None = None,
+                 initially_enabled: bool = True,
                  parent: QWidget | None = None) -> None:
         super().__init__(label, parent)
         self.source_id = source_id
         self._status = SourceStatus.INACTIVE
         self._on_toggle_cb = on_toggle
         self.setCheckable(True)
-        self.setChecked(True)
+        self.setChecked(initially_enabled)
         self.setMinimumWidth(160)
         if remote:
             font = self.font()
@@ -123,7 +124,8 @@ class SourceStatusPanel(QWidget):
         self._has_remote = False
 
     def add_source(self, source_id: str, label: str, remote: bool = False,
-                   on_toggle: Callable[[bool], None] | None = None) -> None:
+                   on_toggle: Callable[[bool], None] | None = None,
+                   initially_enabled: bool = True) -> None:
         if remote and not self._has_remote:
             self._has_remote = True
             self._layout.addWidget(_SectionHeader("Online"))
@@ -131,7 +133,8 @@ class SourceStatusPanel(QWidget):
             self._has_local = True
             self._layout.addWidget(_SectionHeader("Lokal"))
 
-        btn = SourceButton(source_id, label, remote=remote, on_toggle=on_toggle)
+        btn = SourceButton(source_id, label, remote=remote, on_toggle=on_toggle,
+                           initially_enabled=initially_enabled)
         self._buttons[source_id] = btn
         self._layout.addWidget(btn)
 

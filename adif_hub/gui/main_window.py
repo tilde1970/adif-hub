@@ -633,26 +633,47 @@ class MainWindow(QMainWindow):
         self.hub.add_output_status_listener(
             self._bridge.output_status_changed.emit)
 
+        ui_cfg = self._config.get("ui", {})
+        disabled_sources = set(ui_cfg.get("disabled_sources", []))
+        disabled_outputs = set(ui_cfg.get("disabled_outputs", []))
+
         for source in self.sources:
+            initially_enabled = source.source_id not in disabled_sources
+
             def _src_toggle(enabled: bool, src=source) -> None:
                 src.start() if enabled else src.stop()
+                self._update_disabled_list("disabled_sources", src.source_id, not enabled)
+
             self._status_panel.add_source(
                 source.source_id, source.label, remote=source.remote,
-                on_toggle=_src_toggle)
+                on_toggle=_src_toggle, initially_enabled=initially_enabled)
             status, detail = self.hub.get_source_status(source.source_id)
             self._status_panel.update_source(source.source_id, status, detail)
 
+            if not initially_enabled:
+                source.stop()
+
         for output in self.outputs:
+            initially_enabled = output.output_id not in disabled_outputs
+
             def _out_toggle(enabled: bool, out=output) -> None:
                 if enabled:
                     self.hub.add_output(out.handle)
                 else:
                     self.hub.remove_output(out.handle)
+                self._update_disabled_list("disabled_outputs", out.output_id, not enabled)
+
             self._output_panel.add_source(
                 output.output_id, output.label, remote=output.remote,
-                on_toggle=_out_toggle)
+                on_toggle=_out_toggle, initially_enabled=initially_enabled)
             status, detail = self.hub.get_output_status(output.output_id)
             self._output_panel.update_source(output.output_id, status, detail)
+
+            if not initially_enabled:
+                try:
+                    self.hub.remove_output(output.handle)
+                except ValueError:
+                    pass
 
         stored = self.hub.store.get_all()
         for qso in stored:
@@ -938,6 +959,18 @@ class MainWindow(QMainWindow):
     # Config persistence + live reload
     # ------------------------------------------------------------------
 
+    def _update_disabled_list(self, key: str, item_id: str, disabled: bool) -> None:
+        """Add or remove *item_id* from the ui.<key> disabled list and save."""
+        ui = self._config.setdefault("ui", {})
+        lst = ui.setdefault(key, [])
+        if disabled:
+            if item_id not in lst:
+                lst.append(item_id)
+        else:
+            if item_id in lst:
+                lst.remove(item_id)
+        self._save_config()
+
     def _save_config(self) -> None:
         self._config_path.parent.mkdir(parents=True, exist_ok=True)
         with self._config_path.open("w", encoding="utf-8") as fh:
@@ -969,29 +1002,47 @@ class MainWindow(QMainWindow):
         self._output_panel = SourceStatusPanel()
         out_inner.addWidget(self._output_panel)
 
+        ui_cfg = cfg.get("ui", {})
+        disabled_sources = set(ui_cfg.get("disabled_sources", []))
+        disabled_outputs = set(ui_cfg.get("disabled_outputs", []))
+
         self.sources = build_sources(cfg, self.hub)
         for src in self.sources:
+            initially_enabled = src.source_id not in disabled_sources
+
             def _src_toggle(enabled: bool, s=src) -> None:
                 s.start() if enabled else s.stop()
+                self._update_disabled_list("disabled_sources", s.source_id, not enabled)
+
             self._status_panel.add_source(
                 src.source_id, src.label, remote=src.remote,
-                on_toggle=_src_toggle)
+                on_toggle=_src_toggle, initially_enabled=initially_enabled)
             status, detail = self.hub.get_source_status(src.source_id)
             self._status_panel.update_source(src.source_id, status, detail)
-            src.start()
+            if initially_enabled:
+                src.start()
 
         self.outputs = build_outputs(cfg, self.hub)
         for out in self.outputs:
+            initially_enabled = out.output_id not in disabled_outputs
+
             def _out_toggle(enabled: bool, o=out) -> None:
                 if enabled:
                     self.hub.add_output(o.handle)
                 else:
                     self.hub.remove_output(o.handle)
+                self._update_disabled_list("disabled_outputs", o.output_id, not enabled)
+
             self._output_panel.add_source(
                 out.output_id, out.label, remote=out.remote,
-                on_toggle=_out_toggle)
+                on_toggle=_out_toggle, initially_enabled=initially_enabled)
             status, detail = self.hub.get_output_status(out.output_id)
             self._output_panel.update_source(out.output_id, status, detail)
+            if not initially_enabled:
+                try:
+                    self.hub.remove_output(out.handle)
+                except ValueError:
+                    pass
 
         log.info("Sources reloaded: %s", [s.source_id for s in self.sources])
         log.info("Outputs reloaded: %s", [o.output_id for o in self.outputs])
