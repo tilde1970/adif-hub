@@ -548,7 +548,7 @@ class MainWindow(QMainWindow):
         date_col = next(
             (i for i, (_, a) in enumerate(self._active_cols) if a == "qso_date"), 0)
         self._table.horizontalHeader().setSortIndicator(
-            date_col, Qt.SortOrder.AscendingOrder)
+            date_col, Qt.SortOrder.DescendingOrder)
 
     def _build_menu(self) -> None:
         bar = self.menuBar()
