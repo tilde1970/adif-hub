@@ -100,6 +100,9 @@ def main() -> None:
     app = QApplication(sys.argv)
     app.setApplicationName("ADIF Hub")
     app.setOrganizationName("Ham Radio")
+
+    from adif_hub.resources.icon import make_icon
+    app.setWindowIcon(make_icon(256))
     from PyQt6.QtWidgets import QSystemTrayIcon
     if QSystemTrayIcon.isSystemTrayAvailable():
         app.setQuitOnLastWindowClosed(False)  # allow minimise-to-tray

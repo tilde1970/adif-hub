@@ -431,7 +431,11 @@ class MainWindow(QMainWindow):
         self._flush_timer.timeout.connect(self._flush_pending)
         self._flush_timer.start()
 
+        from ..resources.icon import make_icon
+        self._app_icon = make_icon(256)
+
         self.setWindowTitle("ADIF Hub")
+        self.setWindowIcon(self._app_icon)
         self.setMinimumSize(960, 620)
         self._build_ui()
         self._build_menu()
@@ -593,16 +597,7 @@ class MainWindow(QMainWindow):
             return
 
         self._tray = QSystemTrayIcon(self)
-        from PyQt6.QtGui import QPixmap, QPainter, QBrush
-        pix = QPixmap(22, 22)
-        pix.fill(Qt.GlobalColor.transparent)
-        p = QPainter(pix)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setBrush(QBrush(QColor("#00CC44")))
-        p.setPen(QColor("#008833"))
-        p.drawEllipse(2, 2, 18, 18)
-        p.end()
-        self._tray.setIcon(QIcon(pix))
+        self._tray.setIcon(self._app_icon)
         self._tray.setToolTip("ADIF Hub")
 
         tray_menu = QMenu()
