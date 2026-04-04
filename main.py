@@ -104,7 +104,7 @@ def main() -> None:
     if QSystemTrayIcon.isSystemTrayAvailable():
         app.setQuitOnLastWindowClosed(False)  # allow minimise-to-tray
 
-    window = MainWindow(hub, sources, config=cfg, config_path=config_path)
+    window = MainWindow(hub, sources, outputs=outputs, config=cfg, config_path=config_path)
     window.show()
 
     sys.exit(app.exec())

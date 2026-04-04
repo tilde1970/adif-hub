@@ -390,11 +390,13 @@ class MainWindow(QMainWindow):
 
     def __init__(self, hub: AdifHub,
                  sources: list["BaseSource"] | None = None,
+                 outputs: list | None = None,
                  config: dict | None = None,
                  config_path: Path = _CONFIG_PATH) -> None:
         super().__init__()
         self.hub = hub
         self.sources = sources or []
+        self.outputs = outputs or []
         self._config = config or {}
         self._config_path = config_path
         self._bridge = _HubSignalBridge()
@@ -402,7 +404,6 @@ class MainWindow(QMainWindow):
         self._pending: list[QSO] = []   # batch buffer for history imports
         self._all_qsos: list[QSO] = []  # full list mirroring table rows
         self._row_by_key: dict[tuple, int] = {}  # (call,band,mode,date,time) → row index
-        self.outputs: list = []
 
         # Active column list derived from config (or defaults)
         visible_attrs = self._config.get("columns", _DEFAULT_VISIBLE_ATTRS)
