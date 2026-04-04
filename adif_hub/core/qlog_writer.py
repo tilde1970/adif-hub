@@ -160,12 +160,13 @@ def qso_to_contacts_row(qso: QSO) -> dict:
 
 def write_qsos_to_qlog(qsos: list[QSO],
                        db_path: Path | str | None = None
-                       ) -> tuple[int, int]:
+                       ) -> tuple[int, int, int]:
     """Insert QSOs into a QLog SQLite database.
 
     Skips QSOs that already exist (same callsign + start_time).
 
-    Returns (inserted_count, skipped_count).
+    Returns (inserted_count, skipped_count, max_inserted_id).
+    max_inserted_id is the highest new contacts.id, or 0 if nothing was inserted.
     """
     path = Path(db_path) if db_path else _DEFAULT_DB
     if not path.exists():
@@ -173,6 +174,7 @@ def write_qsos_to_qlog(qsos: list[QSO],
 
     inserted = 0
     skipped = 0
+    max_id = 0
 
     with sqlite3.connect(str(path)) as conn:
         # QLog registers REGEXP as a custom SQLite function; Python's sqlite3
@@ -202,13 +204,14 @@ def write_qsos_to_qlog(qsos: list[QSO],
             # Quote column names — some are SQL keywords (class, check, operator, comment)
             cols = ", ".join(f'"{k}"' for k in row)
             placeholders = ", ".join("?" for _ in row)
-            conn.execute(
+            cur = conn.execute(
                 f"INSERT INTO contacts ({cols}) VALUES ({placeholders})",
                 list(row.values()),
             )
-            log.info("QLog: inserted %s @ %s", row["callsign"], start_time)
+            max_id = max(max_id, cur.lastrowid or 0)
+            log.info("QLog: inserted %s @ %s (id=%d)", row["callsign"], start_time, cur.lastrowid or 0)
             inserted += 1
 
         conn.commit()
 
-    return inserted, skipped
+    return inserted, skipped, max_id

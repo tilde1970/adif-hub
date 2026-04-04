@@ -767,13 +767,22 @@ class MainWindow(QMainWindow):
         db_path = Path(qlog_cfg.get("db_path", str(_DEFAULT_DB))).expanduser()
 
         try:
-            inserted, skipped = write_qsos_to_qlog(qsos, db_path)
+            inserted, skipped, max_id = write_qsos_to_qlog(qsos, db_path)
         except FileNotFoundError as exc:
             QMessageBox.warning(self, "QLog", str(exc))
             return
         except Exception as exc:
             QMessageBox.critical(self, "QLog – Fehler", str(exc))
             return
+
+        # Tell the QLog poller to skip the newly inserted rows so they don't
+        # come back through the hub as live QSOs and appear as duplicates.
+        if max_id:
+            from ..sources.qlog import QlogSource
+            for src in self.sources:
+                if isinstance(src, QlogSource):
+                    src.advance_past(max_id)
+                    break
 
         parts = []
         if inserted:

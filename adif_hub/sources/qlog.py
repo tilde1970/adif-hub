@@ -107,6 +107,16 @@ class QlogSource(BaseSource):
     def label(self) -> str:
         return f"QLog {self.db_path.name}"
 
+    def advance_past(self, contact_id: int) -> None:
+        """Tell the poller to skip contacts up to and including contact_id.
+
+        Call this after writing rows directly into QLog's DB so the poller
+        doesn't feed them back into the hub as live QSOs.
+        """
+        if contact_id > self._last_id:
+            self._last_id = contact_id
+            log.debug("QLog poller: _last_id advanced to %d", contact_id)
+
     def _start(self) -> None:
         self._thread = threading.Thread(
             target=self._poll, name="qlog-poller", daemon=True
