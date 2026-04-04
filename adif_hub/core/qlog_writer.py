@@ -1,0 +1,204 @@
+"""Write QSOs directly into a QLog SQLite contacts table.
+
+QLog schema documented in res/sql/migration_001.sql + subsequent migrations
+at https://github.com/foldynl/QLog
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from pathlib import Path
+
+from .qso import QSO
+
+log = logging.getLogger(__name__)
+
+_DEFAULT_DB = Path.home() / ".local" / "share" / "hamradio" / "QLog" / "qlog.db"
+
+# QSL status values accepted by QLog CHECK constraints
+_QSL_RCVD = frozenset({"N", "Y", "R", "I"})
+_QSL_SENT = frozenset({"N", "Y", "R", "Q", "I"})
+
+
+def _qsl_rcvd(val: str) -> str:
+    return val if val.upper() in _QSL_RCVD else "N"
+
+
+def _qsl_sent(val: str) -> str:
+    return val if val.upper() in _QSL_SENT else "N"
+
+
+def _int_or_none(val: str) -> int | None:
+    try:
+        return int(val) if val else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _float_or_none(val) -> float | None:
+    try:
+        return float(val) if val else None
+    except (ValueError, TypeError):
+        return None
+
+
+def qso_to_contacts_row(qso: QSO) -> dict:
+    """Convert a QSO object to a dict suitable for INSERT INTO contacts.
+
+    Only non-empty / non-None values are included so that QLog's column
+    defaults (e.g. qsl_rcvd = 'N') apply automatically where we have no data.
+    Exception: qsl_rcvd and qsl_sent are always included because they have
+    NOT NULL constraints.
+    """
+    def _ts(d, t) -> str | None:
+        if d and t:
+            return f"{d}T{str(t)[:8]}+00:00"
+        return None
+
+    row: dict = {
+        # NOT NULL → always present
+        "callsign":     qso.call or "",
+        "qsl_rcvd":     _qsl_rcvd(qso.qsl_rcvd),
+        "qsl_sent":     _qsl_sent(qso.qsl_sent),
+        "lotw_qsl_rcvd": _qsl_rcvd(qso.lotw_qsl_rcvd),
+        "lotw_qsl_sent": _qsl_sent(qso.lotw_qsl_sent),
+        "eqsl_qsl_rcvd": _qsl_rcvd(qso.eqsl_qsl_rcvd),
+        "eqsl_qsl_sent": _qsl_sent(qso.eqsl_qsl_sent),
+    }
+
+    # Nullable columns — only set when we have a value
+    optional: dict = {
+        "start_time":       _ts(qso.qso_date, qso.time_on),
+        "end_time":         _ts(qso.qso_date_off or qso.qso_date, qso.time_off),
+        "band":             qso.band or None,
+        "mode":             qso.mode or None,
+        "submode":          qso.submode or None,
+        "freq":             _float_or_none(qso.freq),
+        "freq_rx":          _float_or_none(qso.freq_rx),
+        "band_rx":          qso.band_rx or None,
+        "rst_sent":         qso.rst_sent or None,
+        "rst_rcvd":         qso.rst_rcvd or None,
+        "name":             qso.name or None,
+        "qth":              qso.qth or None,
+        "gridsquare":       qso.gridsquare or None,
+        "gridsquare_ext":   qso.gridsquare_ext or None,
+        "lat":              qso.lat or None,
+        "lon":              qso.lon or None,
+        "dxcc":             _int_or_none(qso.dxcc),
+        "country":          qso.country or None,
+        "cont":             qso.cont or None,
+        "cqz":              _int_or_none(qso.cqz),
+        "ituz":             _int_or_none(qso.ituz),
+        "pfx":              qso.pfx or None,
+        "state":            qso.state or None,
+        "cnty":             qso.cnty or None,
+        "iota":             qso.iota or None,
+        "tx_pwr":           _float_or_none(qso.tx_pwr),
+        "qsl_rdate":        qso.qsl_rdate or None,
+        "qsl_sdate":        qso.qsl_sdate or None,
+        "lotw_qslrdate":    qso.lotw_qslrdate or None,
+        "lotw_qslsdate":    qso.lotw_qslsdate or None,
+        "eqsl_qslrdate":    qso.eqsl_qslrdate or None,
+        "eqsl_qslsdate":    qso.eqsl_qslsdate or None,
+        "comment":          qso.comment or None,
+        "notes":            qso.notes or None,
+        "station_callsign": qso.station_callsign or None,
+        "operator":         qso.operator or None,
+        "owner_callsign":   qso.owner_callsign or None,
+        "rig":              qso.rig or None,
+        "my_gridsquare":    qso.my_gridsquare or None,
+        "my_gridsquare_ext":qso.my_gridsquare_ext or None,
+        "my_city":          qso.my_city or None,
+        "my_cnty":          qso.my_cnty or None,
+        "my_country":       qso.my_country or None,
+        "my_cq_zone":       _int_or_none(qso.my_cq_zone),
+        "my_itu_zone":      _int_or_none(qso.my_itu_zone),
+        "my_dxcc":          _int_or_none(qso.my_dxcc),
+        "my_iota":          qso.my_iota or None,
+        "my_lat":           qso.my_lat or None,
+        "my_lon":           qso.my_lon or None,
+        "my_name":          qso.my_name or None,
+        "my_rig":           qso.my_rig or None,
+        "my_sig":           qso.my_sig or None,
+        "my_sig_info":      qso.my_sig_info or None,
+        "my_sota_ref":      qso.my_sota_ref or None,
+        "my_state":         qso.my_state or None,
+        "my_arrl_sect":     qso.my_arrl_sect or None,
+        "my_wwff_ref":      qso.my_wwff_ref or None,
+        "my_pota_ref":      qso.my_pota_ref or None,
+        "sota_ref":         qso.sota_ref or None,
+        "wwff_ref":         qso.wwff_ref or None,
+        "pota_ref":         qso.pota_ref or None,
+        "sig":              qso.sig or None,
+        "sig_info":         qso.sig_info or None,
+        "prop_mode":        qso.prop_mode or None,
+        "sat_name":         qso.sat_name or None,
+        "sat_mode":         qso.sat_mode or None,
+        "contest_id":       qso.contest_id or None,
+        "srx":              _int_or_none(qso.srx),
+        "stx":              _int_or_none(qso.stx),
+        "srx_string":       qso.srx_string or None,
+        "stx_string":       qso.stx_string or None,
+        "class":            qso.class_ or None,
+        "check":            qso.check or None,
+        "precedence":       qso.precedence or None,
+        "email":            qso.email or None,
+        "web":              qso.web or None,
+        "k_index":          _int_or_none(qso.k_index),
+        "sfi":              _int_or_none(qso.sfi),
+        "usaca_counties":   qso.usaca_counties or None,
+        "vucc_grids":       qso.vucc_grids or None,
+        "eq_call":          qso.eq_call or None,
+        "contacted_op":     qso.contacted_op or None,
+        "qsl_via":          qso.qsl_via or None,
+    }
+    row.update({k: v for k, v in optional.items() if v is not None})
+    return row
+
+
+def write_qsos_to_qlog(qsos: list[QSO],
+                       db_path: Path | str | None = None
+                       ) -> tuple[int, int]:
+    """Insert QSOs into a QLog SQLite database.
+
+    Skips QSOs that already exist (same callsign + start_time).
+
+    Returns (inserted_count, skipped_count).
+    """
+    path = Path(db_path) if db_path else _DEFAULT_DB
+    if not path.exists():
+        raise FileNotFoundError(f"QLog-Datenbank nicht gefunden: {path}")
+
+    inserted = 0
+    skipped = 0
+
+    with sqlite3.connect(str(path)) as conn:
+        for qso in qsos:
+            row = qso_to_contacts_row(qso)
+            start_time = row.get("start_time")
+
+            # Duplicate check
+            if start_time:
+                dup = conn.execute(
+                    "SELECT id FROM contacts WHERE callsign = ? AND start_time = ?",
+                    (row["callsign"], start_time),
+                ).fetchone()
+                if dup:
+                    log.debug("QLog: skip duplicate %s @ %s", row["callsign"], start_time)
+                    skipped += 1
+                    continue
+
+            # Quote column names — some are SQL keywords (class, check, operator, comment)
+            cols = ", ".join(f'"{k}"' for k in row)
+            placeholders = ", ".join("?" for _ in row)
+            conn.execute(
+                f"INSERT INTO contacts ({cols}) VALUES ({placeholders})",
+                list(row.values()),
+            )
+            log.info("QLog: inserted %s @ %s", row["callsign"], start_time)
+            inserted += 1
+
+        conn.commit()
+
+    return inserted, skipped

@@ -720,20 +720,69 @@ class MainWindow(QMainWindow):
 
         udp = next(
             (o for o in self.outputs if o.output_id == "udp_feed"), None)
-        if udp is None:
+
+        qlog_cfg = self._config.get("sources", {}).get("qlog", {})
+        qlog_enabled = qlog_cfg.get("enabled", False)
+
+        if udp is None and not qlog_enabled:
             return
 
         menu = QMenu(self)
         n = len(rows)
-        action = menu.addAction(
-            f"Via UDP senden  ({n} QSO{'s' if n != 1 else ''})")
-        if menu.exec(self._table.viewport().mapToGlobal(pos)) == action:
-            for row in rows:
-                item = self._table.item(row, 0)
-                if item:
-                    qso = item.data(Qt.ItemDataRole.UserRole)
-                    if qso:
-                        udp.handle(qso)
+        suffix = f"  ({n} QSO{'s' if n != 1 else ''})"
+
+        udp_action = None
+        if udp is not None:
+            udp_action = menu.addAction("Via UDP senden" + suffix)
+
+        qlog_action = None
+        if qlog_enabled:
+            qlog_action = menu.addAction("In QLog schreiben" + suffix)
+
+        chosen = menu.exec(self._table.viewport().mapToGlobal(pos))
+        if chosen is None:
+            return
+
+        qsos = []
+        for row in rows:
+            item = self._table.item(row, 0)
+            if item:
+                qso = item.data(Qt.ItemDataRole.UserRole)
+                if qso:
+                    qsos.append(qso)
+
+        if chosen == udp_action and udp is not None:
+            for qso in qsos:
+                udp.handle(qso)
+
+        elif chosen == qlog_action:
+            self._write_to_qlog(qsos)
+
+    def _write_to_qlog(self, qsos: list) -> None:
+        """Write QSOs directly into QLog's SQLite contacts table."""
+        from PyQt6.QtWidgets import QMessageBox
+        from ..core.qlog_writer import write_qsos_to_qlog, _DEFAULT_DB
+
+        qlog_cfg = self._config.get("sources", {}).get("qlog", {})
+        db_path = Path(qlog_cfg.get("db_path", str(_DEFAULT_DB))).expanduser()
+
+        try:
+            inserted, skipped = write_qsos_to_qlog(qsos, db_path)
+        except FileNotFoundError as exc:
+            QMessageBox.warning(self, "QLog", str(exc))
+            return
+        except Exception as exc:
+            QMessageBox.critical(self, "QLog – Fehler", str(exc))
+            return
+
+        parts = []
+        if inserted:
+            parts.append(f"{inserted} QSO(s) eingefügt")
+        if skipped:
+            parts.append(f"{skipped} bereits vorhanden – übersprungen")
+        QMessageBox.information(
+            self, "In QLog geschrieben", "\n".join(parts) or "Keine QSOs."
+        )
 
     def _on_status_changed(self, source_id: str,
                            status: SourceStatus, detail: str) -> None:
