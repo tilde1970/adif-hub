@@ -27,6 +27,23 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+
+class _DateTimeItem(QTableWidgetItem):
+    """QTableWidgetItem for the Date column that sorts by date+time combined.
+
+    The sort key is ``YYYYMMDDHHMMSS`` so that secondary sort by time_on
+    is automatic whenever the user sorts by the Date column.
+    """
+
+    def __init__(self, text: str, sort_key: str) -> None:
+        super().__init__(text)
+        self._sort_key = sort_key
+
+    def __lt__(self, other: "QTableWidgetItem") -> bool:  # type: ignore[override]
+        if isinstance(other, _DateTimeItem):
+            return self._sort_key < other._sort_key
+        return self.text() < other.text()
+
 _CONFIG_PATH = Path.home() / ".config" / "adif_hub" / "config.yaml"
 
 # ---------------------------------------------------------------------------
@@ -499,6 +516,7 @@ class MainWindow(QMainWindow):
         self._table.setAlternatingRowColors(True)
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._on_table_context_menu)
+        self._apply_default_sort()
         right_layout.addWidget(self._table)
 
         toolbar = QHBoxLayout()
@@ -524,6 +542,13 @@ class MainWindow(QMainWindow):
     def _apply_column_widths(self) -> None:
         for col_idx, (_, attr) in enumerate(self._active_cols):
             self._table.setColumnWidth(col_idx, _COL_WIDTHS.get(attr, 100))
+
+    def _apply_default_sort(self) -> None:
+        """Set sort indicator to the Date column, ascending (date+time order)."""
+        date_col = next(
+            (i for i, (_, a) in enumerate(self._active_cols) if a == "qso_date"), 0)
+        self._table.horizontalHeader().setSortIndicator(
+            date_col, Qt.SortOrder.AscendingOrder)
 
     def _build_menu(self) -> None:
         bar = self.menuBar()
@@ -697,6 +722,9 @@ class MainWindow(QMainWindow):
         if not qsos:
             return
         self._all_qsos.extend(qsos)
+        # Logical column index for qso_date (used for combined date+time sort)
+        date_col = next(
+            (i for i, (_, a) in enumerate(self._active_cols) if a == "qso_date"), None)
         self._table.setUpdatesEnabled(False)
         self._table.setSortingEnabled(False)
         start_row = self._table.rowCount()
@@ -705,11 +733,19 @@ class MainWindow(QMainWindow):
             row = start_row + i
             self._row_by_key[self._qso_key(qso)] = row
             for col, (_, attr) in enumerate(self._active_cols):
-                item = QTableWidgetItem(self._cell_text(qso, attr))
+                text = self._cell_text(qso, attr)
+                if col == date_col:
+                    d = qso.qso_date.strftime("%Y%m%d") if qso.qso_date else "00000000"
+                    t = qso.time_on.strftime("%H%M%S") if qso.time_on else "000000"
+                    item = _DateTimeItem(text, d + t)
+                else:
+                    item = QTableWidgetItem(text)
                 if col == 0:
                     item.setData(Qt.ItemDataRole.UserRole, qso)
                 self._table.setItem(row, col, item)
         self._table.setUpdatesEnabled(True)
+        # Re-enabling sorting triggers Qt's internal re-sort using the
+        # current sort indicator (date column, ascending).
         self._table.setSortingEnabled(True)
         self._qso_count += len(qsos)
         self._count_label.setText(f"{self._qso_count} QSOs")
@@ -857,6 +893,7 @@ class MainWindow(QMainWindow):
         self._table.setColumnCount(len(self._active_cols))
         self._table.setHorizontalHeaderLabels([c[0] for c in self._active_cols])
         self._apply_column_widths()
+        self._apply_default_sort()
         self._table.setRowCount(0)
         # Repopulate from buffered QSOs
         all_qsos, self._all_qsos = self._all_qsos, []
