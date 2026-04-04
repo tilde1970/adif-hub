@@ -3,6 +3,11 @@
 QLog stores its log in ~/.local/share/hamradio/QLog/qlog.db.
 The main table is `contacts` with an `id` primary key and ISO-8601
 timestamps in `start_time` / `end_time`.
+
+When the table has an `updated_at` column the poller also detects edits
+to existing contacts (e.g. name / QTH filled in after the QSO) and
+forwards them to the hub as _from_update=True / _live=False QSOs so that
+the hub store is kept in sync with QLog.
 """
 
 from __future__ import annotations
@@ -22,10 +27,17 @@ log = logging.getLogger(__name__)
 
 _DEFAULT_DB = Path.home() / ".local" / "share" / "hamradio" / "QLog" / "qlog.db"
 
-_QUERY = """
+_QUERY_NEW = """
     SELECT * FROM contacts
     WHERE id > ?
     ORDER BY id ASC
+"""
+
+_QUERY_UPDATED = """
+    SELECT * FROM contacts
+    WHERE updated_at > ?
+      AND id <= ?
+    ORDER BY updated_at ASC
 """
 
 
@@ -92,7 +104,15 @@ def _row_to_qso(row: sqlite3.Row) -> QSO:
 
 
 class QlogSource(BaseSource):
-    """Polls a QLog SQLite database for new QSO records."""
+    """Polls a QLog SQLite database for new and updated QSO records.
+
+    New contacts (id > last_id) are posted as live QSOs.
+
+    If the ``contacts`` table has an ``updated_at`` column, edits to
+    existing contacts are also detected: they are posted with
+    ``_from_update=True`` and ``_live=False`` so the hub store merges
+    the changed fields without treating them as new QSOs.
+    """
 
     def __init__(self, hub: AdifHub,
                  db_path: str | Path = _DEFAULT_DB,
@@ -102,6 +122,8 @@ class QlogSource(BaseSource):
         self.poll_interval = poll_interval
         self._thread: threading.Thread | None = None
         self._last_id: int = 0
+        # Timestamp of the last update-detection poll (UTC ISO-8601 string)
+        self._last_update_dt: str = ""
 
     @property
     def label(self) -> str:
@@ -127,6 +149,11 @@ class QlogSource(BaseSource):
         if self._thread:
             self._thread.join(timeout=5)
 
+    @staticmethod
+    def _has_column(conn: sqlite3.Connection, table: str, column: str) -> bool:
+        rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+        return any(r[1] == column for r in rows)
+
     def _poll(self) -> None:
         while self._active:
             try:
@@ -144,19 +171,23 @@ class QlogSource(BaseSource):
                     conn.row_factory = sqlite3.Row
                     log.info("QLog: connected to %s", self.db_path)
 
-                    # Load existing history only on first-ever run
-                    # (store already has them after that)
+                    has_updated_at = self._has_column(conn, "contacts", "updated_at")
+                    if has_updated_at:
+                        log.info("QLog: updated_at column detected — update tracking enabled")
+                    else:
+                        log.info("QLog: no updated_at column — update tracking disabled")
+
+                    # ── First-run history load ────────────────────────────
                     if self._last_id == 0:
                         max_row = conn.execute(
                             "SELECT COALESCE(MAX(id),0) FROM contacts"
                         ).fetchone()[0]
                         if self.hub.store.has_source("QLog"):
-                            # Store already has QLog data — just skip to current end
                             self._last_id = max_row
                             log.info("QLog: Store bereits befüllt, überspringe History")
                         else:
                             self._set_status(SourceStatus.CONNECTING, "Lade History...")
-                            cur = conn.execute(_QUERY, (0,))
+                            cur = conn.execute(_QUERY_NEW, (0,))
                             count = 0
                             for row in cur:
                                 self._last_id = max(self._last_id, row["id"])
@@ -166,17 +197,45 @@ class QlogSource(BaseSource):
                                 count += 1
                             log.info("QLog: %d historische QSOs geladen", count)
 
+                    # Initialise update-tracking timestamp to now
+                    if has_updated_at and not self._last_update_dt:
+                        self._last_update_dt = datetime.now(
+                            timezone.utc
+                        ).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+
                     self._set_active()
 
-                    # Poll for new QSOs
+                    # ── Main poll loop ────────────────────────────────────
                     while self._active:
-                        cur = conn.execute(_QUERY, (self._last_id,))
-                        rows = cur.fetchall()
-                        for row in rows:
+                        poll_start = datetime.now(timezone.utc).strftime(
+                            "%Y-%m-%dT%H:%M:%S+00:00"
+                        )
+
+                        # New contacts
+                        cur = conn.execute(_QUERY_NEW, (self._last_id,))
+                        for row in cur.fetchall():
                             self._last_id = max(self._last_id, row["id"])
                             qso = _row_to_qso(row)
                             log.info("QLog QSO (live): %s", qso)
                             self.hub.post(qso)
+
+                        # Updated contacts (only if updated_at exists)
+                        if has_updated_at and self._last_update_dt:
+                            cur = conn.execute(
+                                _QUERY_UPDATED,
+                                (self._last_update_dt, self._last_id),
+                            )
+                            for row in cur.fetchall():
+                                qso = _row_to_qso(row)
+                                qso._live = False
+                                qso._from_update = True
+                                log.info("QLog update: %s", qso)
+                                self.hub.post(qso)
+
+                        # Advance the update-tracking timestamp
+                        if has_updated_at:
+                            self._last_update_dt = poll_start
+
                         time.sleep(self.poll_interval)
 
             except Exception as exc:

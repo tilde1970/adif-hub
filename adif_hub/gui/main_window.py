@@ -533,6 +533,9 @@ class MainWindow(QMainWindow):
         self._cols_btn = QPushButton("Spalten…")
         self._cols_btn.clicked.connect(self._on_select_columns)
         toolbar.addWidget(self._cols_btn)
+        self._export_btn = QPushButton("ADIF exportieren…")
+        self._export_btn.clicked.connect(self._on_export_adif)
+        toolbar.addWidget(self._export_btn)
         toolbar.addStretch()
         self._count_label = QLabel("0 QSOs")
         toolbar.addWidget(self._count_label)
@@ -877,6 +880,39 @@ class MainWindow(QMainWindow):
         self.hub.store.clear()
         self._on_clear()
         log.info("Datenbank geleert")
+
+    def _on_export_adif(self) -> None:
+        """Write every QSO from the hub store to a new ADIF file."""
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+        from ..core.adif_parser import AdifWriter
+
+        out_cfg = self._config.get("outputs", {}).get("adif_file", {})
+        default_path = str(Path(
+            out_cfg.get("path", "~/adif_hub_log.adi")
+        ).expanduser())
+
+        path, _ = QFileDialog.getSaveFileName(
+            self, "ADIF exportieren", default_path,
+            "ADIF files (*.adi *.adif);;All files (*)"
+        )
+        if not path:
+            return
+
+        qsos = self.hub.store.get_all()
+        try:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(AdifWriter.header())
+                for qso in qsos:
+                    fh.write(AdifWriter.record(qso))
+        except OSError as exc:
+            QMessageBox.critical(self, "Export fehlgeschlagen", str(exc))
+            return
+
+        QMessageBox.information(
+            self, "ADIF exportiert",
+            f"{len(qsos)} QSO(s) exportiert nach:\n{path}",
+        )
+        log.info("ADIF export: %d QSOs → %s", len(qsos), path)
 
     def _on_select_columns(self) -> None:
         current_attrs = [attr for _, attr in self._active_cols]

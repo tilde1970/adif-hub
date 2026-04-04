@@ -138,11 +138,21 @@ def _merge_into(existing: dict, incoming: QSO) -> tuple[dict, bool]:
     """Merge incoming QSO fields into existing row dict.
 
     Rules (in priority order):
-      1. _ALWAYS_UPDATE fields  → latest non-empty value wins
+      1. _ALWAYS_UPDATE fields  → latest non-empty value wins always
       2. _LONGER_WINS fields    → longer string wins (6-char grid > 4-char)
-      3. Everything else        → fill if existing is empty
+      3. Identity fields        → never overwritten (call, band, mode, dates)
+      4. incoming._from_update  → any non-empty value overwrites existing
+      5. Everything else        → fill if existing is empty
     """
     changed = False
+
+    # Fields that define the QSO identity — never overwritten by a merge
+    _IDENTITY = frozenset({
+        "call", "band", "mode", "qso_date", "time_on",
+        "qso_date_off", "time_off",
+    })
+
+    is_update = getattr(incoming, "_from_update", False)
 
     for name in _QSO_FIELDS:
         val = getattr(incoming, name)
@@ -178,6 +188,17 @@ def _merge_into(existing: dict, incoming: QSO) -> tuple[dict, bool]:
             current_generic = (not current or current.upper() in _GENERIC_MODES)
             incoming_specific = str_val.upper() not in _GENERIC_MODES
             if current_generic and incoming_specific and current != str_val:
+                existing[name] = str_val
+                changed = True
+
+        elif name in _IDENTITY:
+            # Identity fields: never overwrite with a merge/update
+            pass
+
+        elif is_update:
+            # Deliberate field update (e.g. user edited QLog record):
+            # overwrite with incoming value even if existing is non-empty.
+            if current != str_val:
                 existing[name] = str_val
                 changed = True
 
