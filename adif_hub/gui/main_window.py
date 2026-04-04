@@ -492,6 +492,8 @@ class MainWindow(QMainWindow):
         self._table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Interactive)
         self._table.horizontalHeader().setStretchLastSection(False)
+        self._table.horizontalHeader().setSectionsMovable(True)
+        self._table.horizontalHeader().sectionMoved.connect(self._on_column_moved)
         self._apply_column_widths()
         self._table.verticalHeader().setVisible(False)
         self._table.setAlternatingRowColors(True)
@@ -836,6 +838,16 @@ class MainWindow(QMainWindow):
         self._config["columns"] = selected
         self._save_config()
         self._rebuild_columns()
+
+    def _on_column_moved(self, _logical: int, _old: int, _new: int) -> None:
+        """Persist column order after a drag-and-drop reorder."""
+        hdr = self._table.horizontalHeader()
+        new_attrs = [
+            self._active_cols[hdr.logicalIndex(vis)][1]
+            for vis in range(hdr.count())
+        ]
+        self._config["columns"] = new_attrs
+        self._save_config()
 
     def _rebuild_columns(self) -> None:
         """Rebuild table columns and repopulate from _all_qsos."""
