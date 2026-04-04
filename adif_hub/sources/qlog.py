@@ -4,19 +4,28 @@ QLog stores its log in ~/.local/share/hamradio/QLog/qlog.db.
 The main table is `contacts` with an `id` primary key and ISO-8601
 timestamps in `start_time` / `end_time`.
 
-When the table has an `updated_at` column the poller also detects edits
-to existing contacts (e.g. name / QTH filled in after the QSO) and
-forwards them to the hub as _from_update=True / _live=False QSOs so that
-the hub store is kept in sync with QLog.
+Update detection strategy
+-------------------------
+QLog has no `updated_at` column (confirmed through migration_001–037).
+We therefore use a hash-based sliding-window approach:
+
+* On each poll we re-read the last RESCAN_WINDOW contacts (by id).
+* For each contact we compute a lightweight hash over all its columns.
+* If the hash differs from the previously stored one the contact was
+  edited in QLog; we post it as _from_update=True / _live=False so the
+  hub store merges the new field values.
+* The window is intentionally small (default 500) so the re-scan is fast
+  even for large logs.  Users typically enrich only recent QSOs.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import sqlite3
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import timezone, datetime
 from pathlib import Path
 
 from ..core.hub import AdifHub, SourceStatus
@@ -27,17 +36,19 @@ log = logging.getLogger(__name__)
 
 _DEFAULT_DB = Path.home() / ".local" / "share" / "hamradio" / "QLog" / "qlog.db"
 
+# Number of most-recent QLog contacts to re-check for edits on every poll
+RESCAN_WINDOW = 500
+
 _QUERY_NEW = """
     SELECT * FROM contacts
     WHERE id > ?
     ORDER BY id ASC
 """
 
-_QUERY_UPDATED = """
+_QUERY_RESCAN = """
     SELECT * FROM contacts
-    WHERE updated_at > ?
-      AND id <= ?
-    ORDER BY updated_at ASC
+    WHERE id > ? AND id <= ?
+    ORDER BY id ASC
 """
 
 
@@ -103,27 +114,37 @@ def _row_to_qso(row: sqlite3.Row) -> QSO:
     return qso
 
 
+def _row_hash(row: sqlite3.Row) -> str:
+    """Return a short hash of all column values in *row* (for change detection)."""
+    raw = "|".join("" if v is None else str(v) for v in row)
+    return hashlib.md5(raw.encode(), usedforsecurity=False).hexdigest()
+
+
 class QlogSource(BaseSource):
     """Polls a QLog SQLite database for new and updated QSO records.
 
     New contacts (id > last_id) are posted as live QSOs.
 
-    If the ``contacts`` table has an ``updated_at`` column, edits to
-    existing contacts are also detected: they are posted with
-    ``_from_update=True`` and ``_live=False`` so the hub store merges
-    the changed fields without treating them as new QSOs.
+    Because QLog has no ``updated_at`` column, edits to existing contacts
+    are detected via a hash-based sliding window: on every poll the last
+    RESCAN_WINDOW contacts are re-read and their column hashes are compared
+    against the values from the previous poll.  Changed rows are posted as
+    ``_from_update=True`` / ``_live=False`` so the hub store merges the
+    updated fields without creating duplicate rows in the GUI.
     """
 
     def __init__(self, hub: AdifHub,
                  db_path: str | Path = _DEFAULT_DB,
-                 poll_interval: float = 5.0) -> None:
+                 poll_interval: float = 5.0,
+                 rescan_window: int = RESCAN_WINDOW) -> None:
         super().__init__(hub, "qlog")
         self.db_path = Path(db_path)
         self.poll_interval = poll_interval
+        self.rescan_window = rescan_window
         self._thread: threading.Thread | None = None
         self._last_id: int = 0
-        # Timestamp of the last update-detection poll (UTC ISO-8601 string)
-        self._last_update_dt: str = ""
+        # contact_id → MD5 hash of all columns; used for change detection
+        self._hashes: dict[int, str] = {}
 
     @property
     def label(self) -> str:
@@ -149,11 +170,6 @@ class QlogSource(BaseSource):
         if self._thread:
             self._thread.join(timeout=5)
 
-    @staticmethod
-    def _has_column(conn: sqlite3.Connection, table: str, column: str) -> bool:
-        rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
-        return any(r[1] == column for r in rows)
-
     def _poll(self) -> None:
         while self._active:
             try:
@@ -171,12 +187,6 @@ class QlogSource(BaseSource):
                     conn.row_factory = sqlite3.Row
                     log.info("QLog: connected to %s", self.db_path)
 
-                    has_updated_at = self._has_column(conn, "contacts", "updated_at")
-                    if has_updated_at:
-                        log.info("QLog: updated_at column detected — update tracking enabled")
-                    else:
-                        log.info("QLog: no updated_at column — update tracking disabled")
-
                     # ── First-run history load ────────────────────────────
                     if self._last_id == 0:
                         max_row = conn.execute(
@@ -190,51 +200,49 @@ class QlogSource(BaseSource):
                             cur = conn.execute(_QUERY_NEW, (0,))
                             count = 0
                             for row in cur:
-                                self._last_id = max(self._last_id, row["id"])
+                                cid = row["id"]
+                                self._last_id = max(self._last_id, cid)
+                                self._hashes[cid] = _row_hash(row)
                                 qso = _row_to_qso(row)
                                 qso._live = False
                                 self.hub.post(qso)
                                 count += 1
                             log.info("QLog: %d historische QSOs geladen", count)
 
-                    # Initialise update-tracking timestamp to now
-                    if has_updated_at and not self._last_update_dt:
-                        self._last_update_dt = datetime.now(
-                            timezone.utc
-                        ).strftime("%Y-%m-%dT%H:%M:%S+00:00")
-
                     self._set_active()
 
                     # ── Main poll loop ────────────────────────────────────
                     while self._active:
-                        poll_start = datetime.now(timezone.utc).strftime(
-                            "%Y-%m-%dT%H:%M:%S+00:00"
-                        )
-
-                        # New contacts
+                        # 1. New contacts
                         cur = conn.execute(_QUERY_NEW, (self._last_id,))
                         for row in cur.fetchall():
-                            self._last_id = max(self._last_id, row["id"])
+                            cid = row["id"]
+                            self._last_id = max(self._last_id, cid)
+                            self._hashes[cid] = _row_hash(row)
                             qso = _row_to_qso(row)
                             log.info("QLog QSO (live): %s", qso)
                             self.hub.post(qso)
 
-                        # Updated contacts (only if updated_at exists)
-                        if has_updated_at and self._last_update_dt:
-                            cur = conn.execute(
-                                _QUERY_UPDATED,
-                                (self._last_update_dt, self._last_id),
-                            )
-                            for row in cur.fetchall():
-                                qso = _row_to_qso(row)
-                                qso._live = False
-                                qso._from_update = True
-                                log.info("QLog update: %s", qso)
-                                self.hub.post(qso)
+                        # 2. Re-scan recent contacts for edits
+                        rescan_from = max(0, self._last_id - self.rescan_window)
+                        cur = conn.execute(_QUERY_RESCAN, (rescan_from, self._last_id))
+                        for row in cur.fetchall():
+                            cid = row["id"]
+                            new_hash = _row_hash(row)
+                            if self._hashes.get(cid) == new_hash:
+                                continue  # unchanged
+                            self._hashes[cid] = new_hash
+                            qso = _row_to_qso(row)
+                            qso._live = False
+                            qso._from_update = True
+                            log.info("QLog update detected: %s", qso)
+                            self.hub.post(qso)
 
-                        # Advance the update-tracking timestamp
-                        if has_updated_at:
-                            self._last_update_dt = poll_start
+                        # Evict hashes outside the window to keep memory bounded
+                        cutoff = max(0, self._last_id - self.rescan_window * 2)
+                        self._hashes = {
+                            k: v for k, v in self._hashes.items() if k > cutoff
+                        }
 
                         time.sleep(self.poll_interval)
 
