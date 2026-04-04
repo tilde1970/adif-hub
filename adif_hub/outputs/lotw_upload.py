@@ -49,6 +49,9 @@ class LotwUploadOutput(BaseOutput):
         return f"LoTW Upload ({self.station_location})"
 
     def handle(self, qso: QSO) -> None:
+        # Only upload genuinely new QSOs, not merged updates or history loads.
+        if not qso._live:
+            return
         self._queue.put(qso)
 
     def _worker(self) -> None:

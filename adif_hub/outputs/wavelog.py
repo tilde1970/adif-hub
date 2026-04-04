@@ -63,6 +63,10 @@ class WavelogOutput(BaseOutput):
         return f"Wavelog ({host})"
 
     def handle(self, qso: QSO) -> None:
+        # Don't re-upload QSOs that were already uploaded (merged updates,
+        # history loads).  Only genuinely new live QSOs go to Wavelog.
+        if not qso._live:
+            return
         self._queue.put(qso)
 
     def _worker(self) -> None:
@@ -118,14 +122,20 @@ class WavelogOutput(BaseOutput):
             data = {}
             status_str = ""
 
-        if http_status in (200, 201) and status_str not in ("failed", "error"):
+        if http_status in (200, 201) and status_str not in ("failed", "error", "abort"):
             self._uploaded += 1
             if status_str == "duplicate":
                 log.debug("Wavelog: duplicate skipped: %s", qso)
             else:
-                log.debug("Wavelog: logged %s", qso)
+                log.info("Wavelog: logged %s", qso)
             self._set_active(f"{self._uploaded} hochgeladen")
         else:
-            reason = data.get("reason") or data.get("message") or body[:120]
+            messages = data.get("messages", [])
+            reason = (
+                data.get("reason")
+                or data.get("message")
+                or "; ".join(m for m in messages if m)
+                or body[:200]
+            )
             log.error("Wavelog upload failed (HTTP %d): %s", http_status, reason)
-            self._set_error(f"HTTP {http_status}: {reason}")
+            self._set_error(f"HTTP {http_status}: {reason[:100]}")
