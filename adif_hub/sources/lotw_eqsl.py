@@ -176,18 +176,30 @@ class EqslSource(BaseSource):
                 data = resp.read().decode("utf-8", errors="replace")
             log.debug("eQSL: HTTP %s, response length %d chars", http_status, len(data))
 
+            stripped = data.strip()
+            first_line = stripped.splitlines()[0] if stripped else ""
+
+            # Detect HTML response (wrong credentials / session expired)
+            if "<html" in stripped[:200].lower() or "<title>" in stripped[:200].lower():
+                log.warning("eQSL: Server returned HTML instead of ADIF — wrong credentials?")
+                log.warning("eQSL: Response preview: %.300s", stripped[:300])
+                self._set_error("Server returned HTML — check username/password")
+                return
+
             # eQSL returns a plain-text error line when credentials are wrong
-            # or no records exist, e.g. "Error - ..." or "No records found"
-            first_line = data.strip().splitlines()[0] if data.strip() else ""
+            # or no records exist, e.g. "Error - ..."
             if first_line.lower().startswith("error"):
                 log.warning("eQSL: Server returned error: %s", first_line)
                 self._set_error(first_line)
                 return
 
-            log.debug("eQSL: response preview: %.300s", data[:300])
+            log.debug("eQSL: response preview: %.300s", stripped[:300])
 
             count = 0
             for qso in AdifParser.stream_string(data, source="eQSL"):
+                if not qso.call:
+                    log.debug("eQSL: skipping QSO without callsign (malformed record)")
+                    continue
                 qso.eqsl_qsl_rcvd = "Y"
                 log.debug(
                     "eQSL QSO: call=%s date=%s time=%s band=%s mode=%s",
@@ -200,7 +212,7 @@ class EqslSource(BaseSource):
             if count > 0:
                 _save_since(self._state_file)
             else:
-                log.debug("eQSL: 0 QSOs geparst — state-Datei nicht aktualisiert")
+                log.debug("eQSL: 0 gültige QSOs — state-Datei nicht aktualisiert")
             self._set_active()
         except Exception as exc:
             log.exception("eQSL fetch error")
