@@ -29,6 +29,23 @@ def load_config(path: Path) -> dict:
     return {}
 
 
+def _bootstrap_config(user_path: Path, fallback_path: Path) -> dict:
+    """Return config dict and ensure the user config file exists.
+
+    If the user config file is missing, the fallback template is copied there
+    so that subsequent GUI saves (toggle buttons, column changes, …) have a
+    proper file to update.
+    """
+    cfg = load_config(user_path)
+    if not cfg:
+        cfg = load_config(fallback_path)
+        if cfg and fallback_path.exists():
+            user_path.parent.mkdir(parents=True, exist_ok=True)
+            import shutil
+            shutil.copy2(fallback_path, user_path)
+    return cfg
+
+
 def setup_logging(cfg: dict) -> None:
     log_cfg = cfg.get("logging", {})
     level = getattr(logging, log_cfg.get("level", "INFO").upper(), logging.INFO)
@@ -58,9 +75,10 @@ def main() -> None:
     args = parser.parse_args()
 
     config_path = args.config or _DEFAULT_CONFIG
-    cfg = load_config(config_path)
-    if not cfg:
-        cfg = load_config(_FALLBACK_CONFIG)
+    if args.config:
+        cfg = load_config(config_path)
+    else:
+        cfg = _bootstrap_config(config_path, _FALLBACK_CONFIG)
 
     setup_logging(cfg)
     log = logging.getLogger(__name__)
