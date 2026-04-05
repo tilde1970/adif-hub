@@ -124,34 +124,24 @@ def main() -> None:
 
     # Detect HTML response — eQSL returns the login/error page when credentials fail
     if "<html" in stripped[:200].lower() or "<title>" in stripped[:200].lower():
-        print("ERROR: eQSL returned an HTML page instead of ADIF.")
-        print("       This almost always means wrong username or password.")
-        print()
-        # Try to extract a useful error message from the HTML
         import re
-        error_matches = re.findall(
-            r'(?:Error|Invalid|incorrect|not found|failed)[^<]{0,120}',
-            stripped, re.IGNORECASE
-        )
-        if error_matches:
-            print("  Error text found in HTML:")
-            for m in error_matches[:5]:
-                print(f"    → {m.strip()}")
-        else:
-            # Show a slice that usually contains the eQSL error paragraph
-            body_start = stripped.lower().find("<body")
-            snippet = stripped[body_start:body_start + 1000] if body_start >= 0 else stripped[:1000]
-            # Strip tags for readability
-            readable = re.sub(r'<[^>]+>', ' ', snippet)
-            readable = re.sub(r'\s+', ' ', readable).strip()
-            print("  Page text snippet:")
-            print(f"  {readable[:400]}")
+        # Strip all tags and collapse whitespace for readability
+        body_text = re.sub(r'<[^>]+>', ' ', stripped)
+        body_text = re.sub(r'[ \t]+', ' ', body_text)
+        body_text = re.sub(r'\n\s*\n+', '\n', body_text).strip()
+
+        print("ERROR: eQSL returned HTML instead of ADIF.")
         print()
-        print("  → Check sources.eqsl.password in your config.yaml")
-        print("     (eQSL uses the website login password, not a callsign)")
+        print("=== Full page text (tags removed) ===")
+        print(body_text[:3000])
         print()
-        print(f"  → Also reset the state file after fixing credentials:")
-        print(f"       rm ~/.local/share/adif_hub/eqsl_since.txt")
+        print("  → If you see 'Login' or 'password' errors above,")
+        print("    check sources.eqsl.password in your config.yaml.")
+        print("  → If the page shows your inbox but no ADIF data,")
+        print("    eQSL may require AG (Authenticity Guaranteed) status")
+        print("    or a special 'download password' set in account settings.")
+        print()
+        print(f"  → After fixing: rm ~/.local/share/adif_hub/eqsl_since.txt")
         sys.exit(1)
 
     # Plain-text error line
