@@ -456,6 +456,7 @@ class QsoStore:
                 if row_id_a in to_delete:
                     continue
                 keep_row = to_update.get(row_id_a, dict(raw_a))
+                merged_into_this = 0  # how many rows were absorbed by THIS anchor
 
                 for raw_b in rows[i + 1 :]:
                     row_id_b = raw_b["id"]
@@ -471,8 +472,9 @@ class QsoStore:
                     keep_row, _ = _merge_into(keep_row, dup_qso)
                     to_delete.add(row_id_b)
                     removed += 1
+                    merged_into_this += 1
 
-                if removed and row_id_a not in to_delete:
+                if merged_into_this:
                     to_update[row_id_a] = keep_row
 
             for row_id in to_delete:

@@ -127,6 +127,9 @@ class LotwSource(BaseSource):
                 data = resp.read().decode("utf-8", errors="replace")
             count = 0
             for qso in AdifParser.stream_string(data, source="LoTW"):
+                if not qso.call:
+                    log.debug("LoTW: skipping record without callsign (malformed)")
+                    continue
                 qso.lotw_qsl_rcvd = "Y"
                 self.hub.post(qso)
                 count += 1
@@ -237,10 +240,7 @@ class EqslSource(BaseSource):
                 count += 1
 
             log.info("eQSL: %d QSL(s) abgerufen (seit %s)", count, since)
-            if count > 0:
-                _save_since(self._state_file)
-            else:
-                log.debug("eQSL: 0 gültige QSOs — state-Datei nicht aktualisiert")
+            _save_since(self._state_file)
             self._set_active()
         except Exception as exc:
             log.exception("eQSL fetch error")
