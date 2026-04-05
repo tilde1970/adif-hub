@@ -15,8 +15,22 @@ log = logging.getLogger(__name__)
 
 _QRZ_URL    = "https://xmldata.qrz.com/xml/current/"
 _HAMQTH_URL = "https://www.hamqth.com/xml.php"
-_NS_QRZ     = "urn:xmethods-qrz-com"
 _AGENT      = "ADIF-Hub"
+
+
+def _find_local(parent: ET.Element, local_name: str) -> ET.Element | None:
+    """Find first direct child whose local tag name matches, ignoring namespace."""
+    for child in parent:
+        tag = child.tag.split("}", 1)[-1] if "}" in child.tag else child.tag
+        if tag == local_name:
+            return child
+    return None
+
+
+def _text_local(parent: ET.Element, local_name: str) -> str:
+    """Get text of first direct child with matching local tag name."""
+    el = _find_local(parent, local_name)
+    return (el.text or "").strip() if el is not None else ""
 
 # QRZ.com XML element → QSO attribute name
 # fname + name are combined into qso.name (handled separately)
@@ -82,14 +96,13 @@ class QrzXmlLookup:
                 f"{_QRZ_URL}?{params}", timeout=self.timeout) as resp:
             body = resp.read().decode("latin-1", errors="replace")
         root = ET.fromstring(body)
-        ns = {"q": _NS_QRZ}
-        session = root.find("q:Session", ns)
+        session = _find_local(root, "Session")
         if session is None:
             raise RuntimeError("QRZ.com: Keine Session in Antwort")
-        error = session.findtext("q:Error", namespaces=ns)
+        error = _text_local(session, "Error")
         if error:
             raise PermissionError(f"QRZ.com Anmeldung: {error}")
-        key = session.findtext("q:Key", namespaces=ns)
+        key = _text_local(session, "Key")
         if not key:
             raise RuntimeError("QRZ.com: Kein Session-Key empfangen")
         log.debug("QRZ.com: neue Session erhalten")
@@ -114,10 +127,9 @@ class QrzXmlLookup:
                 f"{_QRZ_URL}?{params}", timeout=self.timeout) as resp:
             body = resp.read().decode("latin-1", errors="replace")
         root = ET.fromstring(body)
-        ns = {"q": _NS_QRZ}
 
-        session = root.find("q:Session", ns)
-        error = session.findtext("q:Error", namespaces=ns) if session else None
+        session = _find_local(root, "Session")
+        error = _text_local(session, "Error") if session is not None else None
         if error:
             if "timeout" in error.lower() and retry:
                 log.debug("QRZ.com: Session abgelaufen — erneuere")
@@ -126,14 +138,14 @@ class QrzXmlLookup:
             log.debug("QRZ.com lookup %s: %s", callsign, error)
             return {}
 
-        cs = root.find("q:Callsign", ns)
+        cs = _find_local(root, "Callsign")
         if cs is None:
             return {}
 
         data: dict[str, str] = {}
         # Combine first name + last name
-        fname = cs.findtext("q:fname", namespaces=ns) or ""
-        lname = cs.findtext("q:name",  namespaces=ns) or ""
+        fname = _text_local(cs, "fname")
+        lname = _text_local(cs, "name")
         full  = " ".join(p for p in [fname, lname] if p).strip()
         if full:
             data["name"] = full
@@ -141,9 +153,9 @@ class QrzXmlLookup:
         for xml_field, qso_attr in _QRZ_MAP.items():
             if qso_attr is None:
                 continue
-            val = cs.findtext(f"q:{xml_field}", namespaces=ns)
-            if val and val.strip():
-                data[qso_attr] = val.strip()
+            val = _text_local(cs, xml_field)
+            if val:
+                data[qso_attr] = val
 
         log.debug("QRZ.com %s: %d Felder gefunden", callsign, len(data))
         return data
