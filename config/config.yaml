@@ -50,6 +50,18 @@ sources:
     since_days: 30
     poll_hours: 6.0
 
+  qrz_logbook:
+    enabled: false
+    api_key: ""              # QRZ.com logbook API key
+    callsign: ""             # optional: your callsign (for display only)
+    poll_hours: 6.0          # how often to check for new/confirmed QSOs
+
+  log4om:
+    enabled: false
+    db_path: ""              # path to Log4OM 2 SQLite file, e.g. C:\Users\...\Log4OM-CALL-logfile.SQLite
+    poll_interval: 5.0       # seconds between polls
+    table_name: ""           # leave empty for auto-detection
+
 outputs:
   adif_file:
     enabled: true
@@ -70,6 +82,23 @@ outputs:
     station_location: "Home"
     tqsl_path: "tqsl"
     batch_size: 1
+
+  qrz_upload:
+    enabled: false
+    api_key: ""              # QRZ.com logbook API key (same key as qrz_logbook source)
+
+  clublog_upload:
+    enabled: false
+    api_key: ""              # Club Log API key
+    email: ""                # Club Log account email
+    password: ""             # Club Log account password
+    callsign: ""             # your callsign
+
+  hamqth_upload:
+    enabled: false
+    username: ""             # HamQTH.com username
+    password: ""             # HamQTH.com password
+    callsign: ""             # your callsign
 
 store:
   db_path: "~/.local/share/adif_hub/qsos.db"

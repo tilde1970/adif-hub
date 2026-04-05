@@ -21,6 +21,8 @@ def build_sources(cfg: dict, hub: AdifHub) -> list:
     from .sources.qlog import QlogSource
     from .sources.adif_file import AdifFileSource
     from .sources.lotw_eqsl import LotwSource, EqslSource
+    from .sources.qrz_logbook import QrzLogbookSource
+    from .sources.log4om import Log4omSource
 
     sources = []
     src = cfg.get("sources", {})
@@ -90,6 +92,20 @@ def build_sources(cfg: dict, hub: AdifHub) -> list:
                                   since_days=eq.get("since_days", 30),
                                   poll_hours=eq.get("poll_hours", 6.0)))
 
+    qrz_lb = src.get("qrz_logbook", {})
+    if qrz_lb.get("enabled", False) and qrz_lb.get("api_key"):
+        sources.append(QrzLogbookSource(hub,
+                                        api_key=qrz_lb["api_key"],
+                                        callsign=qrz_lb.get("callsign", ""),
+                                        poll_hours=qrz_lb.get("poll_hours", 6.0)))
+
+    l4om = src.get("log4om", {})
+    if l4om.get("enabled", False) and l4om.get("db_path"):
+        sources.append(Log4omSource(hub,
+                                    db_path=Path(l4om["db_path"]).expanduser(),
+                                    poll_interval=l4om.get("poll_interval", 5.0),
+                                    table_name=l4om.get("table_name", "")))
+
     return sources
 
 
@@ -99,6 +115,9 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
     from .outputs.uaac import UaacOutput
     from .outputs.lotw_upload import LotwUploadOutput
     from .outputs.wavelog import WavelogOutput
+    from .outputs.qrz_upload import QrzUploadOutput
+    from .outputs.clublog_upload import ClublogUploadOutput
+    from .outputs.hamqth_upload import HamqthUploadOutput
 
     outputs = []
     out = cfg.get("outputs", {})
@@ -144,6 +163,35 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
             api_key=wl.get("api_key", ""),
             station_profile_id=wl.get("station_profile_id", 1),
             verify_ssl=wl.get("verify_ssl", True),
+        )
+        hub.add_output(o.handle)
+        outputs.append(o)
+
+    qrzu = out.get("qrz_upload", {})
+    if qrzu.get("enabled", False) and qrzu.get("api_key"):
+        o = QrzUploadOutput(hub, api_key=qrzu["api_key"])
+        hub.add_output(o.handle)
+        outputs.append(o)
+
+    clu = out.get("clublog_upload", {})
+    if clu.get("enabled", False) and clu.get("api_key"):
+        o = ClublogUploadOutput(
+            hub,
+            api_key=clu["api_key"],
+            email=clu.get("email", ""),
+            password=clu.get("password", ""),
+            callsign=clu.get("callsign", ""),
+        )
+        hub.add_output(o.handle)
+        outputs.append(o)
+
+    hqth = out.get("hamqth_upload", {})
+    if hqth.get("enabled", False) and hqth.get("username"):
+        o = HamqthUploadOutput(
+            hub,
+            username=hqth["username"],
+            password=hqth.get("password", ""),
+            callsign=hqth.get("callsign", ""),
         )
         hub.add_output(o.handle)
         outputs.append(o)

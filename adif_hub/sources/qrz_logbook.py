@@ -1,0 +1,200 @@
+"""QRZ.com Logbook source — fetches QSOs via the QRZ Logbook API.
+
+API docs: https://www.qrz.com/docs/logbook/QRZLogbookAPI.html
+
+Uses ACTION=FETCH with AFTERLOGID for incremental pagination.
+Requires a QRZ.com logbook API key (QRZ.com account → Logbook → API Key).
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from ..core.adif_parser import AdifParser
+from ..core.hub import AdifHub, SourceStatus
+from .base import BaseSource
+
+log = logging.getLogger(__name__)
+
+_API_URL = "https://logbook.qrz.com/api"
+_USER_AGENT = "ADIF-Hub/0.1 (github.com/tilde1970/adif-hub)"
+_MAX_PER_PAGE = 250
+
+
+def _parse_response(body: str) -> dict[str, str]:
+    """Parse QRZ API response (URL-encoded name=value pairs)."""
+    result: dict[str, str] = {}
+    for part in body.strip().split("&"):
+        if "=" in part:
+            k, _, v = part.partition("=")
+            result[urllib.parse.unquote_plus(k).strip()] = \
+                urllib.parse.unquote_plus(v).strip()
+    return result
+
+
+class QrzLogbookSource(BaseSource):
+    """Polls the QRZ.com logbook API for new/confirmed QSOs.
+
+    On first run all QSOs are imported as history (``_live=False``).
+    Subsequent polls only fetch records with LOGID > last seen.
+    """
+
+    remote = True
+
+    def __init__(self, hub: AdifHub,
+                 api_key: str,
+                 callsign: str = "",
+                 poll_hours: float = 6.0) -> None:
+        super().__init__(hub, "qrz_logbook")
+        self.api_key = api_key
+        self.callsign = callsign.upper()
+        self.poll_hours = poll_hours
+        self._thread: threading.Thread | None = None
+        self._state_path = (
+            Path.home() / ".local" / "share" / "adif_hub" / "qrz_last_logid.txt"
+        )
+        self._last_logid: int = 0
+
+    @property
+    def label(self) -> str:
+        lbl = f"QRZ.com {self.callsign}" if self.callsign else "QRZ.com Logbook"
+        return lbl
+
+    # ------------------------------------------------------------------
+    # Lifecycle
+    # ------------------------------------------------------------------
+
+    def _start(self) -> None:
+        self._load_state()
+        self._thread = threading.Thread(
+            target=self._run, name="qrz-logbook", daemon=True
+        )
+        self._thread.start()
+
+    def _stop(self) -> None:
+        if self._thread:
+            self._thread.join(timeout=5)
+
+    # ------------------------------------------------------------------
+    # State persistence
+    # ------------------------------------------------------------------
+
+    def _load_state(self) -> None:
+        try:
+            if self._state_path.exists():
+                self._last_logid = int(self._state_path.read_text().strip())
+                log.debug("QRZ.com: state loaded, last_logid=%d", self._last_logid)
+        except Exception:
+            pass
+
+    def _save_state(self) -> None:
+        try:
+            self._state_path.parent.mkdir(parents=True, exist_ok=True)
+            self._state_path.write_text(str(self._last_logid))
+        except Exception as exc:
+            log.warning("QRZ.com: state save failed: %s", exc)
+
+    # ------------------------------------------------------------------
+    # Fetch
+    # ------------------------------------------------------------------
+
+    def _fetch_page(self, after_logid: int) -> tuple[int, int]:
+        """Fetch one page. Returns (qso_count, max_logid_seen)."""
+        option = f"TYPE:ADIF,MAX:{_MAX_PER_PAGE},AFTERLOGID:{after_logid}"
+        params = urllib.parse.urlencode({
+            "KEY": self.api_key,
+            "ACTION": "FETCH",
+            "OPTION": option,
+        })
+        req = urllib.request.Request(
+            _API_URL,
+            data=params.encode(),
+            method="POST",
+            headers={"User-Agent": _USER_AGENT},
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            body = resp.read().decode()
+
+        result = _parse_response(body)
+        status = result.get("RESULT", "").upper()
+
+        if status == "AUTH":
+            raise PermissionError("QRZ.com: Ungültiger API-Key")
+
+        if status == "FAIL":
+            reason = result.get("REASON", "")
+            # "no records found" is a normal end-of-pages indicator
+            if "no record" in reason.lower() or "no match" in reason.lower():
+                return 0, after_logid
+            log.debug("QRZ FETCH FAIL: %s", reason)
+            return 0, after_logid
+
+        adif_data = result.get("ADIF", "")
+        logids_str = result.get("LOGIDS", "")
+
+        if not adif_data:
+            return 0, after_logid
+
+        count = 0
+        for qso in AdifParser.stream_string(adif_data, source="QRZ.com"):
+            qso._live = False
+            self.hub.post(qso)
+            count += 1
+
+        max_logid = after_logid
+        if logids_str:
+            try:
+                ids = [int(x.strip()) for x in logids_str.split(",") if x.strip()]
+                if ids:
+                    max_logid = max(ids)
+            except ValueError:
+                pass
+
+        return count, max_logid
+
+    def _fetch_all_new(self) -> int:
+        """Page through all new records; return total fetched."""
+        total = 0
+        cursor = self._last_logid
+        while self._active:
+            n, new_cursor = self._fetch_page(cursor)
+            total += n
+            if new_cursor > self._last_logid:
+                self._last_logid = new_cursor
+                self._save_state()
+            if n < _MAX_PER_PAGE:
+                break   # last page
+            cursor = new_cursor
+        return total
+
+    # ------------------------------------------------------------------
+    # Poll loop
+    # ------------------------------------------------------------------
+
+    def _run(self) -> None:
+        self._set_status(SourceStatus.CONNECTING, "Verbinde mit QRZ.com…")
+        while self._active:
+            try:
+                total = self._fetch_all_new()
+                if total:
+                    log.info("QRZ.com: %d QSO(s) abgerufen", total)
+                self._set_active(f"Zuletzt: {total} QSO(s)")
+            except PermissionError as exc:
+                self._set_error(str(exc))
+                return          # no point retrying with wrong key
+            except Exception as exc:
+                log.exception("QRZ.com fetch error")
+                self._set_error(str(exc))
+
+            # Sleep until next poll, checking _active every 10 s
+            sleep_s = self.poll_hours * 3600
+            slept = 0.0
+            while self._active and slept < sleep_s:
+                time.sleep(min(10.0, sleep_s - slept))
+                slept += 10.0
