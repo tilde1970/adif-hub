@@ -166,11 +166,15 @@ class AdifHub:
             return
 
         if action == "duplicate":
-            log.debug("Duplicate skipped: %s", qso)
+            log.debug("Duplicate skipped: call=%s date=%s time=%s band=%s mode=%s src=%s",
+                      qso.call, qso.qso_date, qso.time_on, qso.band, qso.mode, qso._source)
             return  # already in store and GUI — don't forward
 
         if action == "merged":
-            log.debug("Merged into existing record: %s", stored_qso)
+            log.debug("Merged into existing record: call=%s date=%s time=%s band=%s mode=%s src=%s → eqsl_rcvd=%s",
+                      stored_qso.call, stored_qso.qso_date, stored_qso.time_on,
+                      stored_qso.band, stored_qso.mode, stored_qso._source,
+                      stored_qso.eqsl_qsl_rcvd)
             # Mark as non-live so the GUI updates the existing row
             # instead of scrolling to / inserting a new one.
             stored_qso._live = False
