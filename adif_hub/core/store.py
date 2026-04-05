@@ -131,6 +131,7 @@ def _row_to_qso(row: sqlite3.Row) -> QSO:
             k, _, v = part.partition("=")
             qso.extra[k] = v
     qso._source = d.get("_source") or ""
+    qso._db_id = d.get("id")
     return qso
 
 
@@ -344,6 +345,20 @@ class QsoStore:
                 f"SELECT * FROM qsos ORDER BY {order}"
             ).fetchall()
         return [_row_to_qso(r) for r in rows]
+
+    def delete(self, db_ids: list[int]) -> int:
+        """Delete QSOs by their primary key. Returns the number of rows removed."""
+        if not db_ids:
+            return 0
+        placeholders = ",".join("?" * len(db_ids))
+        with self._lock:
+            cur = self._conn.execute(
+                f"DELETE FROM qsos WHERE id IN ({placeholders})", db_ids
+            )
+            self._conn.commit()
+        removed = cur.rowcount
+        log.info("QsoStore: deleted %d QSO(s)", removed)
+        return removed
 
     def clear(self) -> None:
         """Delete all QSOs from the store (irreversible)."""

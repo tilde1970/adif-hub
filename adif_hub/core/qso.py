@@ -203,6 +203,8 @@ class QSO:
     # field enrichment).  Causes _merge_into to prefer the incoming value over
     # the existing one for all non-identity fields.
     _from_update: bool = field(default=False, repr=False, compare=False)
+    # Primary key of the corresponding row in QsoStore (None for unsaved QSOs)
+    _db_id: int | None = field(default=None, repr=False, compare=False)
 
     # All non-standard / unknown fields
     extra: dict[str, str] = field(default_factory=dict, repr=False, compare=False)

@@ -784,9 +784,6 @@ class MainWindow(QMainWindow):
         qlog_cfg = self._config.get("sources", {}).get("qlog", {})
         qlog_enabled = qlog_cfg.get("enabled", False)
 
-        if udp is None and not qlog_enabled:
-            return
-
         menu = QMenu(self)
         n = len(rows)
         suffix = f"  ({n} QSO{'s' if n != 1 else ''})"
@@ -799,6 +796,11 @@ class MainWindow(QMainWindow):
         if qlog_enabled:
             qlog_action = menu.addAction("In QLog schreiben" + suffix)
 
+        if udp_action or qlog_action:
+            menu.addSeparator()
+
+        delete_action = menu.addAction("Löschen" + suffix)
+
         chosen = menu.exec(self._table.viewport().mapToGlobal(pos))
         if chosen is None:
             return
@@ -809,14 +811,17 @@ class MainWindow(QMainWindow):
             if item:
                 qso = item.data(Qt.ItemDataRole.UserRole)
                 if qso:
-                    qsos.append(qso)
+                    qsos.append((row, qso))
 
         if chosen == udp_action and udp is not None:
-            for qso in qsos:
+            for _, qso in qsos:
                 udp.handle(qso)
 
         elif chosen == qlog_action:
-            self._write_to_qlog(qsos)
+            self._write_to_qlog([q for _, q in qsos])
+
+        elif chosen == delete_action:
+            self._delete_qsos(rows, [q for _, q in qsos])
 
     def _write_to_qlog(self, qsos: list) -> None:
         """Write QSOs directly into QLog's SQLite contacts table."""
@@ -852,6 +857,53 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self, "In QLog geschrieben", "\n".join(parts) or "Keine QSOs."
         )
+
+    def _delete_qsos(self, rows: list[int], qsos: list[QSO]) -> None:
+        """Remove QSOs from the store and from the table."""
+        from PyQt6.QtWidgets import QMessageBox
+
+        n = len(qsos)
+        answer = QMessageBox.question(
+            self,
+            "QSOs löschen",
+            f"{n} QSO{'s' if n != 1 else ''} unwiderruflich löschen?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        # Delete from DB (only QSOs that have a known db_id)
+        db_ids = [q._db_id for q in qsos if q._db_id is not None]
+        if db_ids:
+            self.hub.store.delete(db_ids)
+
+        # Remove from internal buffers
+        keys_to_remove = {self._qso_key(q) for q in qsos}
+        self._all_qsos = [q for q in self._all_qsos
+                         if self._qso_key(q) not in keys_to_remove]
+        for key in keys_to_remove:
+            self._row_by_key.pop(key, None)
+
+        # Remove rows from table (highest index first to keep indices stable)
+        self._table.setSortingEnabled(False)
+        for row in sorted(rows, reverse=True):
+            self._table.removeRow(row)
+        self._table.setSortingEnabled(True)
+
+        # Rebuild _row_by_key from current table state
+        self._row_by_key.clear()
+        for r in range(self._table.rowCount()):
+            item = self._table.item(r, 0)
+            if item:
+                qso = item.data(Qt.ItemDataRole.UserRole)
+                if qso:
+                    self._row_by_key[self._qso_key(qso)] = r
+
+        self._qso_count = self._table.rowCount()
+        self._count_label.setText(f"{self._qso_count} QSOs")
+        self.statusBar().showMessage(
+            f"{n} QSO{'s' if n != 1 else ''} gelöscht", 4000)
 
     def _on_status_changed(self, source_id: str,
                            status: SourceStatus, detail: str) -> None:
