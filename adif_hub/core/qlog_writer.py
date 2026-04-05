@@ -210,6 +210,11 @@ def write_qsos_to_qlog(qsos: list[QSO],
     max_id = 0
 
     with sqlite3.connect(str(path)) as conn:
+        # Enable WAL so concurrent readers (QLog poller) can read while we
+        # write.  busy_timeout lets us wait up to 5 s instead of failing
+        # immediately when QLog itself holds a write lock.
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=5000")
         # QLog registers REGEXP as a custom SQLite function; Python's sqlite3
         # doesn't provide it by default, but INSERT triggers may call it.
         conn.create_function(

@@ -242,11 +242,18 @@ class QlogSource(BaseSource):
                     continue
 
                 with sqlite3.connect(
-                    f"file:{self.db_path}?mode=ro",
-                    uri=True,
+                    str(self.db_path),
                     check_same_thread=False,
                 ) as conn:
                     conn.row_factory = sqlite3.Row
+                    # Read-only semantics without the URI mode=ro flag.
+                    # mode=ro prevents SQLite from reading WAL-committed pages
+                    # written by concurrent writers (e.g. our own QLog export),
+                    # causing spurious "database disk image is malformed" errors.
+                    # query_only=ON gives the same protection against accidental
+                    # writes while still allowing correct WAL reads.
+                    conn.execute("PRAGMA query_only = ON")
+                    conn.execute("PRAGMA busy_timeout = 5000")
                     log.info("QLog: verbunden mit %s", self.db_path)
 
                     # ── First-run / startup init ──────────────────────────
@@ -313,6 +320,13 @@ class QlogSource(BaseSource):
 
                         time.sleep(self.poll_interval)
 
+            except sqlite3.DatabaseError as exc:
+                # "database disk image is malformed" and similar SQLite errors
+                # are often transient (write contention, incomplete checkpoint).
+                # Log a warning instead of an exception and reconnect quickly.
+                log.warning("QLog DB-Fehler (wird neu verbunden): %s", exc)
+                self._set_status(SourceStatus.CONNECTING, str(exc))
+                time.sleep(self.poll_interval)
             except Exception as exc:
                 log.exception("QLog poll error")
                 self._set_error(str(exc))
