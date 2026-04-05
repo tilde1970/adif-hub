@@ -978,8 +978,10 @@ class MainWindow(QMainWindow):
             f"Rufzeichen-Lookup via {label} ({len(qsos)} QSO(s))…", 0)
 
         def _worker() -> None:
-            cache: dict[str, dict] = {}
+            cache: dict[str, dict | Exception] = {}
             results: list[tuple] = []
+            # summary: callsign → (n_fields_filled, error_msg or None)
+            summary: dict[str, tuple[int, str | None]] = {}
             for qso in qsos:
                 call = qso.call.upper()
                 if call not in cache:
@@ -987,37 +989,59 @@ class MainWindow(QMainWindow):
                         cache[call] = lookup.lookup(call)
                     except Exception as exc:
                         log.warning("Lookup %s fehlgeschlagen: %s", call, exc)
-                        cache[call] = {}
-                fields = cache[call]
+                        cache[call] = exc
+                raw = cache[call]
+                if isinstance(raw, Exception):
+                    summary[call] = (0, str(raw))
+                    continue
+                fields: dict = raw
                 if not fields:
+                    summary.setdefault(call, (0, None))
                     continue
                 changed = False
+                filled = 0
                 for attr, val in fields.items():
                     if val and not getattr(qso, attr, ""):
                         setattr(qso, attr, val)
                         changed = True
+                        filled += 1
+                prev_filled, prev_err = summary.get(call, (0, None))
+                summary[call] = (prev_filled + filled, prev_err)
                 if changed:
                     updated_qso, _ = self.hub.store.insert_or_merge(qso)
                     results.append((self._qso_key(qso), updated_qso))
-            self._bridge.lookup_results_ready.emit(results)
+            self._bridge.lookup_results_ready.emit((results, summary))
 
         threading.Thread(
             target=_worker, name="callsign-lookup", daemon=True).start()
 
-    def _on_lookup_results(self, results: list) -> None:
+    def _on_lookup_results(self, payload: tuple) -> None:
         """Called in the main thread after a callsign lookup completes."""
         from PyQt6.QtWidgets import QMessageBox
+        results, summary = payload
         for key, updated_qso in results:
             if key in self._row_by_key:
                 self._update_row(key, updated_qso)
-        n = len(results)
+
+        n_updated = len(results)
         self.statusBar().showMessage(
-            f"Lookup abgeschlossen: {n} QSO(s) aktualisiert", 5000)
-        if not results:
+            f"Lookup abgeschlossen: {n_updated} QSO(s) aktualisiert", 6000)
+
+        # Build a human-readable per-callsign summary
+        lines: list[str] = []
+        for call in sorted(summary):
+            filled, err = summary[call]
+            if err:
+                lines.append(f"  {call}: Fehler — {err}")
+            elif filled:
+                lines.append(f"  {call}: {filled} Feld(er) ergänzt")
+            else:
+                lines.append(f"  {call}: nicht gefunden / keine neuen Daten")
+
+        if lines:
             QMessageBox.information(
-                self, "Rufzeichen-Lookup",
-                "Keine neuen Daten gefunden\n"
-                "(Rufzeichen unbekannt oder alle Felder bereits befüllt).")
+                self, "Rufzeichen-Lookup — Ergebnis",
+                "\n".join(lines))
 
     def _on_status_changed(self, source_id: str,
                            status: SourceStatus, detail: str) -> None:
