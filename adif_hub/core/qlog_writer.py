@@ -231,6 +231,10 @@ def write_qsos_to_qlog(qsos: list[QSO],
         )
 
         for qso in qsos:
+            log.debug("QLog write QSO attrs — call=%r name=%r country=%r qth=%r "
+                      "extra_keys=%s",
+                      qso.call, qso.name, qso.country, qso.qth,
+                      list(qso.extra.keys()) if qso.extra else [])
             row = qso_to_contacts_row(qso)
             start_time = row.get("start_time")
 
@@ -244,15 +248,28 @@ def write_qsos_to_qlog(qsos: list[QSO],
 
             if existing is None:
                 # New contact — insert
+                log.debug("QLog INSERT %s @ %s — fields: %s",
+                          row["callsign"], start_time,
+                          {k: v for k, v in row.items() if v is not None})
                 cols = ", ".join(f'"{k}"' for k in row)
                 placeholders = ", ".join("?" for _ in row)
                 cur = conn.execute(
                     f"INSERT INTO contacts ({cols}) VALUES ({placeholders})",
                     list(row.values()),
                 )
-                max_id = max(max_id, cur.lastrowid or 0)
+                new_id = cur.lastrowid or 0
+                max_id = max(max_id, new_id)
+                # Read back the stored row to detect trigger overwrites
+                if new_id:
+                    stored = conn.execute(
+                        "SELECT name, country, qth FROM contacts WHERE id=?",
+                        (new_id,)
+                    ).fetchone()
+                    if stored:
+                        log.debug("QLog stored (id=%d): name=%r  country=%r  qth=%r",
+                                  new_id, stored["name"], stored["country"], stored["qth"])
                 log.info("QLog: inserted %s @ %s (id=%d)",
-                         row["callsign"], start_time, cur.lastrowid or 0)
+                         row["callsign"], start_time, new_id)
                 inserted += 1
             else:
                 # Contact exists — fill only NULL / empty fields (merge)
