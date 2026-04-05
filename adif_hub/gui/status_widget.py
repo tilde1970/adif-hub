@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Callable
 
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QLabel, QFrame, QPushButton,
@@ -43,18 +43,15 @@ def _enabled_style(status: SourceStatus) -> str:
 
 
 def _ago(ts: datetime) -> str:
-    """Return a human-readable German relative time string."""
+    """Return a compact German relative time string."""
     delta = int((datetime.now(timezone.utc) - ts).total_seconds())
     if delta < 60:
-        return "gerade eben"
+        return "eben"
     if delta < 3600:
-        m = delta // 60
-        return f"vor {m} Min."
+        return f"{delta // 60} Min."
     if delta < 86400:
-        h = delta // 3600
-        return f"vor {h} Std."
-    d = delta // 86400
-    return f"vor {d} Tag(en)"
+        return f"{delta // 3600} Std."
+    return f"{delta // 86400}d"
 
 
 class _SectionHeader(QWidget):
@@ -99,7 +96,7 @@ class SourceButton(QPushButton):
         self._on_toggle_cb = on_toggle
         self.setCheckable(True)
         self.setChecked(initially_enabled)
-        self.setMinimumWidth(160)
+        self.setMinimumWidth(120)
         if remote:
             font = self.font()
             font.setItalic(True)
@@ -127,7 +124,7 @@ class SourceButton(QPushButton):
 
 
 class _SourceRow(QWidget):
-    """Container that holds a SourceButton + a 'Last sync' timestamp label."""
+    """Button + compact 'last sync' timestamp in one horizontal row."""
 
     def __init__(self, source_id: str, label: str, remote: bool = False,
                  on_toggle: Callable[[bool], None] | None = None,
@@ -136,23 +133,28 @@ class _SourceRow(QWidget):
         super().__init__(parent)
         self._last_active: datetime | None = None
 
-        layout = QVBoxLayout(self)
+        layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(1)
+        layout.setSpacing(4)
 
         self.button = SourceButton(
             source_id, label, remote=remote,
             on_toggle=on_toggle,
             initially_enabled=initially_enabled,
         )
-        layout.addWidget(self.button)
+        layout.addWidget(self.button, stretch=1)
 
         self._sync_label = QLabel()
         self._sync_label.setVisible(False)
+        self._sync_label.setFixedWidth(44)
+        self._sync_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         font = self._sync_label.font()
         font.setPointSize(max(font.pointSize() - 2, 7))
         self._sync_label.setFont(font)
-        self._sync_label.setStyleSheet("color:#888; padding-left:4px;")
+        self._sync_label.setStyleSheet("color:#888;")
+        self._sync_label.setToolTip("Zuletzt aktiv")
         layout.addWidget(self._sync_label)
 
     def set_status(self, status: SourceStatus, detail: str = "") -> None:
@@ -169,7 +171,11 @@ class _SourceRow(QWidget):
         if self._last_active is None:
             self._sync_label.setVisible(False)
             return
-        self._sync_label.setText(f"Zuletzt aktiv: {_ago(self._last_active)}")
+        txt = _ago(self._last_active)
+        self._sync_label.setText(txt)
+        self._sync_label.setToolTip(
+            f"Zuletzt aktiv: {self._last_active.astimezone().strftime('%H:%M:%S')}"
+        )
         self._sync_label.setVisible(True)
 
 
