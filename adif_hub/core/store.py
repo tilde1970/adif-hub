@@ -252,14 +252,27 @@ class QsoStore:
         """
         self.db_path = Path(db_path)
         self.time_window_s = time_window_s
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()       # serialises all write operations
+        self._rlock = threading.Lock()      # serialises the read connection
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+
+        # Write connection — held by _lock during every mutation
         self._conn = sqlite3.connect(
             str(self.db_path),
             check_same_thread=False,
             detect_types=sqlite3.PARSE_DECLTYPES,
         )
         self._conn.row_factory = sqlite3.Row
+
+        # Separate read-only connection — WAL allows concurrent readers + writer
+        # without contention, so reads never block writes and vice-versa.
+        self._rconn = sqlite3.connect(
+            str(self.db_path),
+            check_same_thread=False,
+            detect_types=sqlite3.PARSE_DECLTYPES,
+        )
+        self._rconn.row_factory = sqlite3.Row
+
         self._init_schema()
         log.info("QsoStore opened: %s  (window=%ds)", self.db_path, time_window_s)
 
@@ -286,7 +299,20 @@ class QsoStore:
                 CREATE INDEX IF NOT EXISTS idx_date_time
                     ON qsos (qso_date, time_on);
                 PRAGMA journal_mode=WAL;
+                PRAGMA synchronous=NORMAL;
+                PRAGMA busy_timeout=5000;
+                PRAGMA cache_size=-64000;
             """)
+        # Apply performance / concurrency PRAGMAs to the read connection too.
+        # busy_timeout lets the reader retry for up to 5 s before giving up.
+        with self._rlock:
+            for stmt in (
+                "PRAGMA journal_mode=WAL",
+                "PRAGMA synchronous=NORMAL",
+                "PRAGMA busy_timeout=5000",
+                "PRAGMA cache_size=-64000",
+            ):
+                self._rconn.execute(stmt)
             # Add any columns missing due to QSO dataclass expansion
             existing = {
                 row[1]
@@ -340,8 +366,9 @@ class QsoStore:
             ), "duplicate"
 
     def get_all(self, order: str = "qso_date ASC, time_on ASC") -> list[QSO]:
-        with self._lock:
-            rows = self._conn.execute(
+        # Use the dedicated read connection so this never blocks writers.
+        with self._rlock:
+            rows = self._rconn.execute(
                 f"SELECT * FROM qsos ORDER BY {order}"
             ).fetchall()
         return [_row_to_qso(r) for r in rows]
@@ -369,8 +396,8 @@ class QsoStore:
         log.info("QsoStore cleared")
 
     def count(self) -> int:
-        with self._lock:
-            return self._conn.execute(
+        with self._rlock:
+            return self._rconn.execute(
                 "SELECT COUNT(*) FROM qsos"
             ).fetchone()[0]
 
@@ -380,8 +407,8 @@ class QsoStore:
         Matches both exact values (``"QLog"``) and composite values
         created by multi-source merges (``"WSJT-X+QLog"``, ``"QLog+LoTW"``).
         """
-        with self._lock:
-            row = self._conn.execute(
+        with self._rlock:
+            row = self._rconn.execute(
                 """SELECT 1 FROM qsos
                    WHERE _source = ?
                       OR _source LIKE ?
@@ -455,6 +482,8 @@ class QsoStore:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+        with self._rlock:
+            self._rconn.close()
 
     # ------------------------------------------------------------------
     # Internal helpers
