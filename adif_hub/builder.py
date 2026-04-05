@@ -151,6 +151,7 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
             station_location=ltu.get("station_location", "Home"),
             tqsl_path=ltu.get("tqsl_path", "tqsl"),
             batch_size=ltu.get("batch_size", 1),
+            passphrase=ltu.get("passphrase", ""),
         )
         hub.add_output(o.handle)
         outputs.append(o)

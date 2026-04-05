@@ -84,6 +84,9 @@ outputs:
     station_location: "Home"
     tqsl_path: "tqsl"
     batch_size: 1
+    # passphrase: ""   # Zertifikat-Passphrase für headless-Betrieb (tqsl -p).
+    #                  # Leer lassen wenn das Zertifikat kein Passwort hat.
+    #                  # Sicherheit: chmod 600 ~/.config/adif_hub/config.yaml
 
   qrz_upload:
     enabled: false

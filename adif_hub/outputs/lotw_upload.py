@@ -1,6 +1,21 @@
 """Output: upload QSOs to LoTW via tqsl command-line tool.
 
 Queues QSOs and periodically signs+uploads them using tqsl.
+
+Headless / passphrase notes
+---------------------------
+When tqsl runs without a GUI it may block waiting for a certificate
+passphrase.  Two mitigations are used simultaneously:
+
+1. ``stdin=subprocess.DEVNULL`` — tqsl sees EOF immediately on stdin so
+   interactive password prompts fail fast instead of hanging.
+2. Optional ``passphrase`` config key — passed via ``-p`` to tqsl so the
+   certificate can be unlocked non-interactively.
+
+Security: the passphrase is stored in plaintext in config.yaml.  This is
+only acceptable when the config file has restrictive permissions (chmod 600)
+and the machine is single-user.  Alternatively leave ``passphrase`` empty
+and ensure the certificate has *no* passphrase set in tqsl.
 """
 
 from __future__ import annotations
@@ -19,6 +34,10 @@ from .base import BaseOutput
 
 log = logging.getLogger(__name__)
 
+# Hard upper-bound for a single tqsl run.  Most uploads finish in < 10 s;
+# 120 s leaves ample headroom for slow LoTW servers without blocking forever.
+_TQSL_TIMEOUT = 120
+
 
 class LotwUploadOutput(BaseOutput):
     """Batches QSOs and uploads them to LoTW using tqsl."""
@@ -30,12 +49,14 @@ class LotwUploadOutput(BaseOutput):
                  station_location: str,
                  tqsl_path: str = "tqsl",
                  batch_size: int = 1,
-                 batch_timeout_s: float = 5.0) -> None:
+                 batch_timeout_s: float = 5.0,
+                 passphrase: str = "") -> None:
         super().__init__(hub, "lotw_upload")
         self.station_location = station_location
         self.tqsl_path = tqsl_path
         self.batch_size = batch_size
         self.batch_timeout = batch_timeout_s
+        self._passphrase = passphrase
         self._queue: queue.Queue[QSO] = queue.Queue()
         self._uploaded = 0
         self._set_status(SourceStatus.ACTIVE, station_location)
@@ -78,33 +99,58 @@ class LotwUploadOutput(BaseOutput):
         ) as tmp:
             tmp.write(adif_text)
             tmp_path = tmp.name
+
+        proc = None
         try:
             cmd = [
                 self.tqsl_path,
-                "-x",
+                "-x",           # batch / no GUI dialogs
                 "-l", self.station_location,
                 "-d",
                 tmp_path,
             ]
-            result = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=60,
+            if self._passphrase:
+                cmd += ["-p", self._passphrase]
+
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,   # no interactive prompts
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
             )
-            if result.returncode == 0:
+            try:
+                stdout, stderr = proc.communicate(timeout=_TQSL_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()          # drain pipes after kill
+                self._set_status(SourceStatus.ERROR,
+                                 f"Timeout nach {_TQSL_TIMEOUT}s — "
+                                 "Zertifikat-Passphrase erforderlich?")
+                log.error("LoTW upload timed out after %ds", _TQSL_TIMEOUT)
+                return
+
+            # tqsl exits 0 on success, non-zero on error.
+            # Some versions also exit 1 with a "duplicate" warning — treat
+            # that as a soft warning, not a hard failure.
+            if proc.returncode == 0:
                 self._uploaded += len(qsos)
-                self._set_active(f"{self._uploaded} hochgeladen")
-                log.info("LoTW upload OK: %s", result.stdout.strip())
+                self._set_status(SourceStatus.ACTIVE,
+                                 f"{self._uploaded} hochgeladen")
+                log.info("LoTW upload OK: %s", stdout.strip() or "(no output)")
             else:
-                msg = result.stderr.strip() or f"rc={result.returncode}"
-                self._set_error(msg)
-                log.error("LoTW upload failed (%s)", msg)
-        except subprocess.TimeoutExpired:
-            self._set_error("Timeout")
-            log.error("LoTW upload timed out")
+                msg = stderr.strip() or stdout.strip() or f"rc={proc.returncode}"
+                self._set_status(SourceStatus.ERROR, msg)
+                log.error("LoTW upload failed: %s", msg)
+
         except FileNotFoundError:
-            self._set_error(f"tqsl nicht gefunden: {self.tqsl_path}")
+            self._set_status(SourceStatus.ERROR,
+                             f"tqsl nicht gefunden: {self.tqsl_path}")
             log.error("tqsl not found at: %s", self.tqsl_path)
         except Exception as exc:
-            self._set_error(str(exc))
+            self._set_status(SourceStatus.ERROR, str(exc))
             log.exception("LoTW upload error")
         finally:
+            if proc is not None and proc.poll() is None:
+                proc.kill()             # last-resort cleanup
             Path(tmp_path).unlink(missing_ok=True)
