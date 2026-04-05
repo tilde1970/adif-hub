@@ -980,8 +980,8 @@ class MainWindow(QMainWindow):
         def _worker() -> None:
             cache: dict[str, dict | Exception] = {}
             results: list[tuple] = []
-            # summary: callsign → (n_fields_filled, error_msg or None)
-            summary: dict[str, tuple[int, str | None]] = {}
+            # summary: callsign → (filled_fields: list[str], error_msg | None)
+            summary: dict[str, tuple[list[str], str | None]] = {}
             for qso in qsos:
                 call = qso.call.upper()
                 if call not in cache:
@@ -992,21 +992,21 @@ class MainWindow(QMainWindow):
                         cache[call] = exc
                 raw = cache[call]
                 if isinstance(raw, Exception):
-                    summary[call] = (0, str(raw))
+                    summary[call] = ([], str(raw))
                     continue
                 fields: dict = raw
                 if not fields:
-                    summary.setdefault(call, (0, None))
+                    summary.setdefault(call, ([], None))
                     continue
                 changed = False
-                filled = 0
+                prev_fields, prev_err = summary.get(call, ([], None))
+                newly_filled: list[str] = list(prev_fields)
                 for attr, val in fields.items():
                     if val and not getattr(qso, attr, ""):
                         setattr(qso, attr, val)
                         changed = True
-                        filled += 1
-                prev_filled, prev_err = summary.get(call, (0, None))
-                summary[call] = (prev_filled + filled, prev_err)
+                        newly_filled.append(attr)
+                summary[call] = (newly_filled, prev_err)
                 if changed:
                     updated_qso, _ = self.hub.store.insert_or_merge(qso)
                     results.append((self._qso_key(qso), updated_qso))
@@ -1030,13 +1030,14 @@ class MainWindow(QMainWindow):
         # Build a human-readable per-callsign summary
         lines: list[str] = []
         for call in sorted(summary):
-            filled, err = summary[call]
+            filled_fields, err = summary[call]
             if err:
-                lines.append(f"  {call}: Fehler — {err}")
-            elif filled:
-                lines.append(f"  {call}: {filled} Feld(er) ergänzt")
+                lines.append(f"{call}: Fehler — {err}")
+            elif filled_fields:
+                fields_str = ", ".join(filled_fields)
+                lines.append(f"{call}: {fields_str}")
             else:
-                lines.append(f"  {call}: nicht gefunden / keine neuen Daten")
+                lines.append(f"{call}: nicht gefunden / keine neuen Daten")
 
         if lines:
             QMessageBox.information(
