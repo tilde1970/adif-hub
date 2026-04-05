@@ -76,11 +76,10 @@ def main() -> None:
     outputs = build_outputs(cfg, hub)
     sources = build_sources(cfg, hub)
 
-    for source in sources:
-        source.start()
-
     if args.no_gui:
         log.info("Running headless — press Ctrl+C to stop")
+        for source in sources:
+            source.start()
         try:
             import time
             while True:
