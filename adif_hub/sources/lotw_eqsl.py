@@ -229,12 +229,9 @@ class EqslSource(BaseSource):
                 self._set_error(first_line)
                 return
 
-            log.debug("eQSL: response preview: %.300s", stripped[:300])
-
             count = 0
             for qso in AdifParser.stream_string(data, source="eQSL"):
                 if not qso.call:
-                    log.debug("eQSL: skipping QSO without callsign (malformed record)")
                     continue
                 qso.eqsl_qsl_rcvd = "Y"
                 # eQSL ADIF exports QSL_RCVD/QSL_SENT as confirmation metadata,
@@ -242,10 +239,6 @@ class EqslSource(BaseSource):
                 # fields in the store are not overwritten by eQSL data.
                 qso.qsl_rcvd = ""
                 qso.qsl_sent = ""
-                log.debug(
-                    "eQSL QSO: call=%s date=%s time=%s band=%s mode=%s",
-                    qso.call, qso.qso_date, qso.time_on, qso.band, qso.mode,
-                )
                 self.hub.post(qso)
                 count += 1
 
