@@ -21,6 +21,7 @@ def build_sources(cfg: dict, hub: AdifHub) -> list:
     from .sources.qlog import QlogSource
     from .sources.adif_file import AdifFileSource
     from .sources.lotw_eqsl import LotwSource, EqslSource
+    from .sources.clublog import ClublogSource
     from .sources.qrz_logbook import QrzLogbookSource
     from .sources.log4om import Log4omSource
 
@@ -91,6 +92,16 @@ def build_sources(cfg: dict, hub: AdifHub) -> list:
                                   password=eq.get("password", ""),
                                   since_days=eq.get("since_days", 30),
                                   poll_hours=eq.get("poll_hours", 6.0)))
+
+    cl_src = src.get("clublog", {})
+    if cl_src.get("enabled", False) and cl_src.get("api_key"):
+        sources.append(ClublogSource(hub,
+                                     api_key=cl_src["api_key"],
+                                     email=cl_src.get("email", ""),
+                                     password=cl_src.get("password", ""),
+                                     callsign=cl_src.get("callsign", ""),
+                                     since_days=cl_src.get("since_days", 30),
+                                     poll_hours=cl_src.get("poll_hours", 6.0)))
 
     qrz_lb = src.get("qrz_logbook", {})
     if qrz_lb.get("enabled", False) and qrz_lb.get("api_key"):

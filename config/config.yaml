@@ -50,6 +50,15 @@ sources:
     since_days: 30
     poll_hours: 6.0
 
+  clublog:
+    enabled: false
+    api_key: ""              # Club Log API key (same as clublog_upload below)
+    email: ""                # Club Log account email
+    password: ""             # Club Log account password
+    callsign: ""             # your callsign
+    since_days: 30           # initial lookback window on first run
+    poll_hours: 6.0          # how often to check for newly uploaded QSOs
+
   qrz_logbook:
     enabled: false
     api_key: ""              # QRZ.com logbook API key
