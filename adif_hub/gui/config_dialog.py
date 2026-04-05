@@ -154,9 +154,13 @@ class ConfigDialog(QDialog):
         tabs.addTab(self._tab_cqrlog(),       "CQRLOG")
         tabs.addTab(self._tab_qlog(),         "QLog")
         tabs.addTab(self._tab_log4om(),       "Log4OM")
-        tabs.addTab(self._tab_lotw(),         "LoTW / eQSL")
+        tabs.addTab(self._tab_lotw(),         "LoTW")
+        tabs.addTab(self._tab_eqsl(),         "eQSL")
+        tabs.addTab(self._tab_clublog(),      "Club Log")
         tabs.addTab(self._tab_qrz_logbook(),  "QRZ.com")
-        tabs.addTab(self._tab_outputs(),      "Outputs")
+        tabs.addTab(self._tab_hamqth(),       "HamQTH")
+        tabs.addTab(self._tab_wavelog(),      "Wavelog")
+        tabs.addTab(self._tab_outputs(),      "Ausgaben")
         tabs.addTab(self._tab_logging(),      "Logging")
 
         buttons = QDialogButtonBox(
@@ -357,28 +361,15 @@ class ConfigDialog(QDialog):
             "<small>Nutzt denselben API-Key wie der Abruf oben.</small>"))
         layout.addWidget(up_box)
 
-        cl_box = QGroupBox("Club Log — Upload (Output)")
-        cf = QFormLayout(cl_box)
-        self._cl_enabled = QCheckBox("Club Log Upload aktivieren")
-        cf.addRow(self._cl_enabled)
-        self._cl_key = QLineEdit()
-        self._cl_key.setEchoMode(QLineEdit.EchoMode.Password)
-        self._cl_key.setPlaceholderText("Club Log API-Key")
-        cf.addRow("API-Key:", self._cl_key)
-        self._cl_email = QLineEdit()
-        self._cl_email.setPlaceholderText("E-Mail-Adresse")
-        cf.addRow("E-Mail:", self._cl_email)
-        self._cl_pass = QLineEdit()
-        self._cl_pass.setEchoMode(QLineEdit.EchoMode.Password)
-        self._cl_pass.setPlaceholderText("Club Log Passwort")
-        cf.addRow("Passwort:", self._cl_pass)
-        self._cl_call = QLineEdit()
-        self._cl_call.setPlaceholderText("Dein Rufzeichen")
-        cf.addRow("Rufzeichen:", self._cl_call)
-        layout.addWidget(cl_box)
+        layout.addStretch()
+        return w
 
-        hq_box = QGroupBox("HamQTH — Upload (Output)")
-        hf = QFormLayout(hq_box)
+    def _tab_hamqth(self) -> QWidget:
+        w = QWidget()
+        layout = QVBoxLayout(w)
+
+        ul_box = QGroupBox("HamQTH — Upload")
+        hf = QFormLayout(ul_box)
         self._hq_enabled = QCheckBox("HamQTH Upload aktivieren")
         hf.addRow(self._hq_enabled)
         self._hq_user = QLineEdit()
@@ -391,8 +382,39 @@ class ConfigDialog(QDialog):
         self._hq_call = QLineEdit()
         self._hq_call.setPlaceholderText("Dein Rufzeichen")
         hf.addRow("Rufzeichen:", self._hq_call)
-        layout.addWidget(hq_box)
+        hf.addRow(QLabel(
+            "<small>Dieselben Zugangsdaten werden auch für den "
+            "Rufzeichen-Lookup (Rechtsklickmenü) verwendet.</small>"
+        ))
+        layout.addWidget(ul_box)
+        layout.addStretch()
+        return w
 
+    def _tab_wavelog(self) -> QWidget:
+        w = QWidget()
+        layout = QVBoxLayout(w)
+
+        wl_box = QGroupBox("Wavelog — Upload")
+        wl = QFormLayout(wl_box)
+        self._out_wl_enabled = QCheckBox("Wavelog Upload aktivieren")
+        wl.addRow(self._out_wl_enabled)
+        self._out_wl_url = QLineEdit()
+        self._out_wl_url.setPlaceholderText("https://wavelog.example.com")
+        wl.addRow("URL:", self._out_wl_url)
+        self._out_wl_key = QLineEdit()
+        self._out_wl_key.setPlaceholderText("API-Key")
+        wl.addRow("API-Key:", self._out_wl_key)
+        self._out_wl_station = QSpinBox()
+        self._out_wl_station.setRange(1, 9999)
+        wl.addRow("Station Profile ID:", self._out_wl_station)
+        self._out_wl_verify_ssl = QCheckBox(
+            "SSL-Zertifikat prüfen  (deaktivieren bei selbstsignierten Zertifikaten)")
+        self._out_wl_verify_ssl.setChecked(True)
+        wl.addRow(self._out_wl_verify_ssl)
+        self._wl_test_btn = QPushButton("Verbindung testen")
+        self._wl_test_btn.clicked.connect(self._on_test_wavelog)
+        wl.addRow(self._wl_test_btn)
+        layout.addWidget(wl_box)
         layout.addStretch()
         return w
 
@@ -400,8 +422,8 @@ class ConfigDialog(QDialog):
         w = QWidget()
         layout = QVBoxLayout(w)
 
-        lotw_box = QGroupBox("LoTW")
-        lf = QFormLayout(lotw_box)
+        dl_box = QGroupBox("LoTW — Abruf (bestätigte QSLs)")
+        lf = QFormLayout(dl_box)
         self._lotw_enabled = QCheckBox("LoTW-Abruf aktivieren")
         lf.addRow(self._lotw_enabled)
         self._lotw_user = QLineEdit()
@@ -419,9 +441,28 @@ class ConfigDialog(QDialog):
         self._lotw_hours.setRange(0.5, 168.0)
         self._lotw_hours.setSuffix(" h")
         lf.addRow("Alle:", self._lotw_hours)
-        layout.addWidget(lotw_box)
+        layout.addWidget(dl_box)
 
-        eqsl_box = QGroupBox("eQSL")
+        ul_box = QGroupBox("LoTW — Upload (via tqsl)")
+        lu = QFormLayout(ul_box)
+        self._out_lotw_enabled = QCheckBox("LoTW-Upload aktivieren")
+        lu.addRow(self._out_lotw_enabled)
+        self._out_lotw_loc = QLineEdit()
+        self._out_lotw_loc.setPlaceholderText("Home")
+        lu.addRow("Station location:", self._out_lotw_loc)
+        self._out_tqsl_path = _PathEdit()
+        self._out_tqsl_path.setPlaceholderText("tqsl")
+        lu.addRow("tqsl-Pfad:", self._out_tqsl_path)
+        layout.addWidget(ul_box)
+
+        layout.addStretch()
+        return w
+
+    def _tab_eqsl(self) -> QWidget:
+        w = QWidget()
+        layout = QVBoxLayout(w)
+
+        eqsl_box = QGroupBox("eQSL — Abruf (bestätigte QSLs)")
         ef = QFormLayout(eqsl_box)
         self._eqsl_enabled = QCheckBox("eQSL-Abruf aktivieren")
         ef.addRow(self._eqsl_enabled)
@@ -436,7 +477,56 @@ class ConfigDialog(QDialog):
         self._eqsl_days.setRange(1, 3650)
         self._eqsl_days.setSuffix(" Tage")
         ef.addRow("Abrufen seit:", self._eqsl_days)
+        self._eqsl_hours = QDoubleSpinBox()
+        self._eqsl_hours.setRange(0.5, 168.0)
+        self._eqsl_hours.setSuffix(" h")
+        ef.addRow("Alle:", self._eqsl_hours)
         layout.addWidget(eqsl_box)
+        layout.addStretch()
+        return w
+
+    def _tab_clublog(self) -> QWidget:
+        w = QWidget()
+        layout = QVBoxLayout(w)
+
+        dl_box = QGroupBox("Club Log — Abruf (Upload-Status synchronisieren)")
+        cf = QFormLayout(dl_box)
+        self._cl_src_enabled = QCheckBox("Club Log Abruf aktivieren")
+        cf.addRow(self._cl_src_enabled)
+        cf.addRow(QLabel(
+            "<small>Holt hochgeladene QSOs von Club Log und setzt "
+            "clublog_qso_upload_status = Y für passende Einträge.</small>"
+        ))
+        self._cl_src_days = QSpinBox()
+        self._cl_src_days.setRange(1, 3650)
+        self._cl_src_days.setSuffix(" Tage")
+        cf.addRow("Abrufen seit:", self._cl_src_days)
+        self._cl_src_hours = QDoubleSpinBox()
+        self._cl_src_hours.setRange(0.5, 168.0)
+        self._cl_src_hours.setSuffix(" h")
+        cf.addRow("Alle:", self._cl_src_hours)
+        layout.addWidget(dl_box)
+
+        ul_box = QGroupBox("Club Log — Upload (Echtzeit)")
+        uf = QFormLayout(ul_box)
+        self._cl_enabled = QCheckBox("Club Log Upload aktivieren")
+        uf.addRow(self._cl_enabled)
+        self._cl_key = QLineEdit()
+        self._cl_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self._cl_key.setPlaceholderText("Club Log API-Key")
+        uf.addRow("API-Key:", self._cl_key)
+        self._cl_email = QLineEdit()
+        self._cl_email.setPlaceholderText("E-Mail-Adresse")
+        uf.addRow("E-Mail:", self._cl_email)
+        self._cl_pass = QLineEdit()
+        self._cl_pass.setEchoMode(QLineEdit.EchoMode.Password)
+        self._cl_pass.setPlaceholderText("Club Log Passwort")
+        uf.addRow("Passwort:", self._cl_pass)
+        self._cl_call = QLineEdit()
+        self._cl_call.setPlaceholderText("Dein Rufzeichen")
+        uf.addRow("Rufzeichen:", self._cl_call)
+        layout.addWidget(ul_box)
+
         layout.addStretch()
         return w
 
@@ -473,40 +563,6 @@ class ConfigDialog(QDialog):
         self._out_uaac_path.setPlaceholderText("~/adif_hub_uaac.adi")
         ua.addRow("Dateipfad:", self._out_uaac_path)
         layout.addWidget(uaac_box)
-
-        lotw_box = QGroupBox("LoTW Upload (tqsl)")
-        lu = QFormLayout(lotw_box)
-        self._out_lotw_enabled = QCheckBox("Aktivieren")
-        lu.addRow(self._out_lotw_enabled)
-        self._out_lotw_loc = QLineEdit()
-        self._out_lotw_loc.setPlaceholderText("Home")
-        lu.addRow("Station location:", self._out_lotw_loc)
-        self._out_tqsl_path = _PathEdit()
-        self._out_tqsl_path.setPlaceholderText("tqsl")
-        lu.addRow("tqsl-Pfad:", self._out_tqsl_path)
-        layout.addWidget(lotw_box)
-
-        wl_box = QGroupBox("Wavelog")
-        wl = QFormLayout(wl_box)
-        self._out_wl_enabled = QCheckBox("Aktivieren")
-        wl.addRow(self._out_wl_enabled)
-        self._out_wl_url = QLineEdit()
-        self._out_wl_url.setPlaceholderText("https://wavelog.example.com")
-        wl.addRow("URL:", self._out_wl_url)
-        self._out_wl_key = QLineEdit()
-        self._out_wl_key.setPlaceholderText("API-Key")
-        wl.addRow("API-Key:", self._out_wl_key)
-        self._out_wl_station = QSpinBox()
-        self._out_wl_station.setRange(1, 9999)
-        wl.addRow("Station Profile ID:", self._out_wl_station)
-        self._out_wl_verify_ssl = QCheckBox(
-            "SSL-Zertifikat prüfen  (deaktivieren bei selbstsignierten Zertifikaten)")
-        self._out_wl_verify_ssl.setChecked(True)
-        wl.addRow(self._out_wl_verify_ssl)
-        self._wl_test_btn = QPushButton("Verbindung testen")
-        self._wl_test_btn.clicked.connect(self._on_test_wavelog)
-        wl.addRow(self._wl_test_btn)
-        layout.addWidget(wl_box)
 
         layout.addStretch()
         return w
@@ -652,6 +708,13 @@ class ConfigDialog(QDialog):
         self._set(self._eqsl_user, eq.get("username"))
         self._set(self._eqsl_pass, eq.get("password"))
         self._eqsl_days.setValue(eq.get("since_days", 30))
+        self._eqsl_hours.setValue(eq.get("poll_hours", 6.0))
+
+        # Club Log source
+        cl_src = src.get("clublog", {})
+        self._cl_src_enabled.setChecked(cl_src.get("enabled", False))
+        self._cl_src_days.setValue(cl_src.get("since_days", 30))
+        self._cl_src_hours.setValue(cl_src.get("poll_hours", 6.0))
 
         # Log4OM
         l4 = src.get("log4om", {})
@@ -673,13 +736,13 @@ class ConfigDialog(QDialog):
         qrz_up = out.get("qrz_upload", {})
         self._qrz_up_enabled.setChecked(qrz_up.get("enabled", False))
 
-        # Club Log Upload (output)
+        # Club Log upload credentials (shared with source; prefer upload config)
         cl = out.get("clublog_upload", {})
         self._cl_enabled.setChecked(cl.get("enabled", False))
-        self._set(self._cl_key,   cl.get("api_key"))
-        self._set(self._cl_email, cl.get("email"))
-        self._set(self._cl_pass,  cl.get("password"))
-        self._set(self._cl_call,  cl.get("callsign"))
+        self._set(self._cl_key,   cl.get("api_key")   or cl_src.get("api_key"))
+        self._set(self._cl_email, cl.get("email")     or cl_src.get("email"))
+        self._set(self._cl_pass,  cl.get("password")  or cl_src.get("password"))
+        self._set(self._cl_call,  cl.get("callsign")  or cl_src.get("callsign"))
 
         # HamQTH Upload (output)
         hq = out.get("hamqth_upload", {})
@@ -778,6 +841,16 @@ class ConfigDialog(QDialog):
                 "username":   self._eqsl_user.text(),
                 "password":   self._eqsl_pass.text(),
                 "since_days": self._eqsl_days.value(),
+                "poll_hours": self._eqsl_hours.value(),
+            },
+            "clublog": {
+                "enabled":    self._cl_src_enabled.isChecked(),
+                "api_key":    self._cl_key.text().strip(),
+                "email":      self._cl_email.text().strip(),
+                "password":   self._cl_pass.text(),
+                "callsign":   self._cl_call.text().strip().upper(),
+                "since_days": self._cl_src_days.value(),
+                "poll_hours": self._cl_src_hours.value(),
             },
             "log4om": {
                 "enabled":       self._log4om_enabled.isChecked(),
