@@ -27,6 +27,23 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+# QSL status fields that get traffic-light background colours
+_QSL_STATUS_ATTRS = frozenset({
+    "qsl_sent", "qsl_rcvd",
+    "lotw_qsl_sent", "lotw_qsl_rcvd",
+    "eqsl_qsl_sent", "eqsl_qsl_rcvd",
+    "dcl_qsl_sent",  "dcl_qsl_rcvd",
+})
+
+# ADIF QSL status value → (background QColor, foreground QColor)
+_QSL_COLORS: dict[str, tuple] = {
+    "Y": (QColor(60,  140,  60), QColor(255, 255, 255)),  # green  — confirmed
+    "V": (QColor(20,   90,  20), QColor(255, 255, 255)),  # dark green — verified
+    "R": (QColor(200, 150,   0), QColor(  0,   0,   0)),  # amber  — requested
+    "N": (QColor( 90,  90,  90), QColor(210, 210, 210)),  # grey   — not sent/rcvd
+    "I": (QColor(160,  40,  40), QColor(255, 255, 255)),  # red    — invalid
+}
+
 
 class _DateTimeItem(QTableWidgetItem):
     """QTableWidgetItem for the Date column that sorts by date+time combined.
@@ -463,6 +480,16 @@ class MainWindow(QMainWindow):
         """Convert a list of attr names to (label, attr) pairs."""
         return [(_ATTR_TO_LABEL.get(a, a), a) for a in attrs]
 
+    @staticmethod
+    def _apply_qsl_color(item: QTableWidgetItem, attr: str, text: str) -> None:
+        """Apply traffic-light background to QSL status cells."""
+        if attr not in _QSL_STATUS_ATTRS:
+            return
+        colors = _QSL_COLORS.get(text.strip().upper())
+        if colors:
+            item.setBackground(colors[0])
+            item.setForeground(colors[1])
+
     # ------------------------------------------------------------------
     # UI construction
     # ------------------------------------------------------------------
@@ -736,8 +763,11 @@ class MainWindow(QMainWindow):
             item = self._table.item(row, col)
             if item:
                 item.setText(text)
+                self._apply_qsl_color(item, attr, text)
             else:
-                self._table.setItem(row, col, QTableWidgetItem(text))
+                new_item = QTableWidgetItem(text)
+                self._apply_qsl_color(new_item, attr, text)
+                self._table.setItem(row, col, new_item)
 
     def _insert_rows(self, qsos: list) -> None:
         """Insert QSOs into the table efficiently (batch-safe)."""
@@ -762,6 +792,7 @@ class MainWindow(QMainWindow):
                     item = _DateTimeItem(text, d + t)
                 else:
                     item = QTableWidgetItem(text)
+                    self._apply_qsl_color(item, attr, text)
                 if col == 0:
                     item.setData(Qt.ItemDataRole.UserRole, qso)
                 self._table.setItem(row, col, item)
