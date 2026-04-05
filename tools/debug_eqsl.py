@@ -15,6 +15,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import urllib.parse
 import urllib.request
@@ -25,6 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from adif_hub.core.adif_parser import AdifParser
+from adif_hub.sources.lotw_eqsl import _extract_adi_link
 
 _EQSL_URL = "https://www.eqsl.cc/qslcard/DownloadInBox.cfm"
 _DEFAULT_CONFIG = Path.home() / ".config" / "adif_hub" / "config.yaml"
@@ -122,27 +124,36 @@ def main() -> None:
     stripped = data.strip()
     first_line = stripped.splitlines()[0] if stripped else ""
 
-    # Detect HTML response — eQSL returns the login/error page when credentials fail
+    # eQSL changed their API: DownloadInBox.cfm returns an HTML page with
+    # a link to the actual .ADI file. Detect and follow automatically.
     if "<html" in stripped[:200].lower() or "<title>" in stripped[:200].lower():
-        import re
-        # Strip all tags and collapse whitespace for readability
-        body_text = re.sub(r'<[^>]+>', ' ', stripped)
-        body_text = re.sub(r'[ \t]+', ' ', body_text)
-        body_text = re.sub(r'\n\s*\n+', '\n', body_text).strip()
-
-        print("ERROR: eQSL returned HTML instead of ADIF.")
-        print()
-        print("=== Full page text (tags removed) ===")
-        print(body_text[:3000])
-        print()
-        print("  → If you see 'Login' or 'password' errors above,")
-        print("    check sources.eqsl.password in your config.yaml.")
-        print("  → If the page shows your inbox but no ADIF data,")
-        print("    eQSL may require AG (Authenticity Guaranteed) status")
-        print("    or a special 'download password' set in account settings.")
-        print()
-        print(f"  → After fixing: rm ~/.local/share/adif_hub/eqsl_since.txt")
-        sys.exit(1)
+        adif_url = _extract_adi_link(stripped)
+        if adif_url:
+            print(f"HTML index page detected — following ADI link:")
+            print(f"  {adif_url}")
+            print()
+            try:
+                with urllib.request.urlopen(adif_url, timeout=60) as resp2:
+                    data = resp2.read().decode("utf-8", errors="replace")
+                stripped = data.strip()
+                print(f"ADI file length: {len(data)} chars")
+                print()
+            except Exception as exc:
+                print(f"ERROR: Could not download ADI file: {exc}")
+                sys.exit(1)
+        else:
+            # No ADI link → show full page text for diagnosis
+            body_text = re.sub(r'<[^>]+>', ' ', stripped)
+            body_text = re.sub(r'[ \t]+', ' ', body_text)
+            body_text = re.sub(r'\n\s*\n+', '\n', body_text).strip()
+            print("ERROR: eQSL returned HTML but no .ADI download link found.")
+            print("       Credentials may be wrong.")
+            print()
+            print("=== Full page text (tags removed) ===")
+            print(body_text[:3000])
+            print()
+            print(f"  → After fixing: rm ~/.local/share/adif_hub/eqsl_since.txt")
+            sys.exit(1)
 
     # Plain-text error line
     if first_line.lower().startswith("error"):

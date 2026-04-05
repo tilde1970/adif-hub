@@ -11,6 +11,7 @@ re-downloading the full history every time.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 import urllib.parse
@@ -28,6 +29,25 @@ log = logging.getLogger(__name__)
 _LOTW_URL = "https://lotw.arrl.org/lotwuser/lotwreport.adi"
 _EQSL_URL = "https://www.eqsl.cc/qslcard/DownloadInBox.cfm"
 _STATE_DIR = Path.home() / ".local" / "share" / "adif_hub"
+
+
+_EQSL_BASE = "https://www.eqsl.cc"
+
+
+def _extract_adi_link(html: str) -> str | None:
+    """Extract the .ADI download URL from an eQSL HTML index page.
+
+    eQSL changed their API (Oct 2019 / Oct 2025): DownloadInBox.cfm now
+    returns an HTML page listing links to the actual ADIF file instead of
+    streaming it directly.  We pick the first href that ends with .adi or
+    .ADI (case-insensitive) and resolve it to an absolute URL.
+    """
+    for m in re.finditer(r'href=["\']([^"\']+\.adi)["\']', html, re.IGNORECASE):
+        href = m.group(1)
+        if href.startswith("http"):
+            return href
+        return _EQSL_BASE + ("" if href.startswith("/") else "/") + href
+    return None
 
 
 def _load_since(state_file: Path, fallback_days: int) -> str:
@@ -179,12 +199,22 @@ class EqslSource(BaseSource):
             stripped = data.strip()
             first_line = stripped.splitlines()[0] if stripped else ""
 
-            # Detect HTML response (wrong credentials / session expired)
+            # eQSL changed their API: DownloadInBox.cfm now returns an HTML
+            # page with a link to the actual .ADI file instead of raw ADIF.
+            # Detect this and follow the link automatically.
             if "<html" in stripped[:200].lower() or "<title>" in stripped[:200].lower():
-                log.warning("eQSL: Server returned HTML instead of ADIF — wrong credentials?")
-                log.warning("eQSL: Response preview: %.300s", stripped[:300])
-                self._set_error("Server returned HTML — check username/password")
-                return
+                adif_url = _extract_adi_link(stripped)
+                if adif_url:
+                    log.debug("eQSL: HTML index page detected, following ADI link: %s", adif_url)
+                    with urllib.request.urlopen(adif_url, timeout=60) as resp2:
+                        data = resp2.read().decode("utf-8", errors="replace")
+                    stripped = data.strip()
+                    log.debug("eQSL: ADI file length %d chars", len(data))
+                else:
+                    log.warning("eQSL: HTML response but no .ADI link found — wrong credentials?")
+                    log.warning("eQSL: Response preview: %.500s", stripped[:500])
+                    self._set_error("Server returned HTML, no ADI link found — check username/password")
+                    return
 
             # eQSL returns a plain-text error line when credentials are wrong
             # or no records exist, e.g. "Error - ..."
