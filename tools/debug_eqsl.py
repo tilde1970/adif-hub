@@ -19,7 +19,7 @@ import re
 import sys
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # Allow running from project root without installing the package
@@ -89,7 +89,7 @@ def main() -> None:
     else:
         if since_arg.endswith("d"):
             days = int(since_arg[:-1])
-            since = (datetime.utcnow() - timedelta(days=days)).strftime("%Y-%m-%d")
+            since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
         else:
             since = since_arg
         print(f"Since (calc) : {since}  ({since_arg})")
@@ -127,7 +127,7 @@ def main() -> None:
     # eQSL changed their API: DownloadInBox.cfm returns an HTML page with
     # a link to the actual .ADI file. Detect and follow automatically.
     if "<html" in stripped[:200].lower() or "<title>" in stripped[:200].lower():
-        adif_url = _extract_adi_link(stripped)
+        adif_url = _extract_adi_link(stripped, base_url=url)
         if adif_url:
             print(f"HTML index page detected — following ADI link:")
             print(f"  {adif_url}")

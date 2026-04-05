@@ -16,7 +16,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ..core.adif_parser import AdifParser
@@ -34,19 +34,17 @@ _STATE_DIR = Path.home() / ".local" / "share" / "adif_hub"
 _EQSL_BASE = "https://www.eqsl.cc"
 
 
-def _extract_adi_link(html: str) -> str | None:
+def _extract_adi_link(html: str, base_url: str = _EQSL_URL) -> str | None:
     """Extract the .ADI download URL from an eQSL HTML index page.
 
     eQSL changed their API (Oct 2019 / Oct 2025): DownloadInBox.cfm now
     returns an HTML page listing links to the actual ADIF file instead of
     streaming it directly.  We pick the first href that ends with .adi or
-    .ADI (case-insensitive) and resolve it to an absolute URL.
+    .ADI (case-insensitive) and resolve it relative to base_url.
     """
     for m in re.finditer(r'href=["\']([^"\']+\.adi)["\']', html, re.IGNORECASE):
         href = m.group(1)
-        if href.startswith("http"):
-            return href
-        return _EQSL_BASE + ("" if href.startswith("/") else "/") + href
+        return urllib.parse.urljoin(base_url, href)
     return None
 
 
@@ -58,14 +56,14 @@ def _load_since(state_file: Path, fallback_days: int) -> str:
             return text
     except OSError:
         pass
-    return (datetime.utcnow() - timedelta(days=fallback_days)).strftime("%Y-%m-%d")
+    return (datetime.now(timezone.utc) - timedelta(days=fallback_days)).strftime("%Y-%m-%d")
 
 
 def _save_since(state_file: Path) -> None:
     """Persist today's UTC date as the new since-date."""
     try:
         state_file.parent.mkdir(parents=True, exist_ok=True)
-        state_file.write_text(datetime.utcnow().strftime("%Y-%m-%d"))
+        state_file.write_text(datetime.now(timezone.utc).strftime("%Y-%m-%d"))
     except OSError:
         log.warning("Could not save state file %s", state_file)
 
@@ -203,7 +201,7 @@ class EqslSource(BaseSource):
             # page with a link to the actual .ADI file instead of raw ADIF.
             # Detect this and follow the link automatically.
             if "<html" in stripped[:200].lower() or "<title>" in stripped[:200].lower():
-                adif_url = _extract_adi_link(stripped)
+                adif_url = _extract_adi_link(stripped, base_url=url)
                 if adif_url:
                     log.debug("eQSL: HTML index page detected, following ADI link: %s", adif_url)
                     with urllib.request.urlopen(adif_url, timeout=60) as resp2:
