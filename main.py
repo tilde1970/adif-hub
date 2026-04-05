@@ -72,6 +72,10 @@ def main() -> None:
     parser.add_argument("--config", type=Path, default=None)
     parser.add_argument("--no-gui", action="store_true",
                         help="Run without GUI (headless mode)")
+    parser.add_argument("--log-level",
+                        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+                        default=None,
+                        help="Override log level from config")
     args = parser.parse_args()
 
     config_path = args.config or _DEFAULT_CONFIG
@@ -79,6 +83,9 @@ def main() -> None:
         cfg = load_config(config_path)
     else:
         cfg = _bootstrap_config(config_path, _FALLBACK_CONFIG)
+
+    if args.log_level:
+        cfg.setdefault("logging", {})["level"] = args.log_level
 
     setup_logging(cfg)
     log = logging.getLogger(__name__)
