@@ -536,6 +536,9 @@ class MainWindow(QMainWindow):
         self._export_btn = QPushButton("ADIF exportieren…")
         self._export_btn.clicked.connect(self._on_export_adif)
         toolbar.addWidget(self._export_btn)
+        self._dedup_btn = QPushButton("Duplikate bereinigen…")
+        self._dedup_btn.clicked.connect(self._on_deduplicate)
+        toolbar.addWidget(self._dedup_btn)
         toolbar.addStretch()
         self._count_label = QLabel("0 QSOs")
         toolbar.addWidget(self._count_label)
@@ -913,6 +916,39 @@ class MainWindow(QMainWindow):
             f"{len(qsos)} QSO(s) exportiert nach:\n{path}",
         )
         log.info("ADIF export: %d QSOs → %s", len(qsos), path)
+
+    def _on_deduplicate(self) -> None:
+        """Merge duplicate hub-DB rows and reload the table."""
+        from PyQt6.QtWidgets import QMessageBox
+        reply = QMessageBox.question(
+            self, "Duplikate bereinigen",
+            "Doppelte QSOs in der Hub-Datenbank suchen und zusammenführen?\n\n"
+            "Identische Einträge (gleicher Call + Band + Mode + Zeit) werden "
+            "zu einem einzigen Eintrag gemerged. Ältere Einträge bleiben "
+            "erhalten, neuere werden gelöscht. Die Ansicht wird danach "
+            "neu geladen.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        removed = self.hub.store.deduplicate()
+
+        # Reload display from the cleaned store
+        self._on_clear()
+        stored = self.hub.store.get_all()
+        for qso in stored:
+            qso._live = False
+            self._pending.append(qso)
+
+        QMessageBox.information(
+            self, "Bereinigung abgeschlossen",
+            f"{removed} Duplikat(e) entfernt und gemerged.\n"
+            f"{self.hub.store.count()} QSO(s) verbleiben in der Datenbank.",
+        )
+        log.info("Deduplicate: %d removed, %d remaining",
+                 removed, self.hub.store.count())
 
     def _on_select_columns(self) -> None:
         current_attrs = [attr for _, attr in self._active_cols]

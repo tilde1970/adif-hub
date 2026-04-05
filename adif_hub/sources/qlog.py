@@ -193,7 +193,13 @@ class QlogSource(BaseSource):
                           id_from: int, id_to: int) -> int:
         """Re-read contacts in (id_from, id_to] and post changed ones.
 
-        Returns the number of updates detected.
+        A contact is only posted as an update when it was *already known*
+        in ``self._hashes`` and its hash has since changed.  Contacts seen
+        for the first time (not yet in ``_hashes``) just get their hash
+        recorded silently — this avoids false-update floods for contacts
+        written via "In QLog schreiben" or after an app restart.
+
+        Returns the number of genuine updates detected.
         """
         if id_from >= id_to:
             return 0
@@ -202,8 +208,17 @@ class QlogSource(BaseSource):
         for row in cur.fetchall():
             cid = row["id"]
             new_hash = _row_hash(row)
-            if self._hashes.get(cid) == new_hash:
+            old_hash = self._hashes.get(cid)
+
+            if old_hash is None:
+                # First time seeing this contact — just record, don't post
+                self._hashes[cid] = new_hash
                 continue
+
+            if old_hash == new_hash:
+                continue  # unchanged
+
+            # Hash changed → genuine field edit in QLog
             self._hashes[cid] = new_hash
             qso = _row_to_qso(row)
             qso._live = False

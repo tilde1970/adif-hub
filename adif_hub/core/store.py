@@ -360,12 +360,82 @@ class QsoStore:
             ).fetchone()[0]
 
     def has_source(self, source_id: str) -> bool:
-        """Return True if the store already has QSOs from this source."""
+        """Return True if the store already has QSOs from this source.
+
+        Matches both exact values (``"QLog"``) and composite values
+        created by multi-source merges (``"WSJT-X+QLog"``, ``"QLog+LoTW"``).
+        """
         with self._lock:
             row = self._conn.execute(
-                "SELECT 1 FROM qsos WHERE _source=? LIMIT 1", (source_id,)
+                """SELECT 1 FROM qsos
+                   WHERE _source = ?
+                      OR _source LIKE ?
+                      OR _source LIKE ?
+                      OR _source LIKE ?
+                   LIMIT 1""",
+                (source_id,
+                 f"{source_id}+%",
+                 f"%+{source_id}",
+                 f"%+{source_id}+%"),
             ).fetchone()
             return row is not None
+
+    def deduplicate(self) -> int:
+        """Find and merge exact duplicate rows (same call+band+mode+date+time).
+
+        For each group of duplicates the oldest record (smallest id) is kept;
+        all field values from newer records are merged into it via
+        ``_merge_into``.  Newer rows are then deleted.
+
+        Returns the number of rows removed.
+        """
+        with self._lock:
+            groups = self._conn.execute("""
+                SELECT MIN(id) AS keep_id,
+                       UPPER(call) AS ucall,
+                       UPPER(COALESCE(band,'')) AS uband,
+                       UPPER(COALESCE(mode,'')) AS umode,
+                       COALESCE(qso_date,'') AS udate,
+                       COALESCE(time_on,'')  AS utime
+                FROM qsos
+                GROUP BY UPPER(call),
+                         UPPER(COALESCE(band,'')),
+                         UPPER(COALESCE(mode,'')),
+                         COALESCE(qso_date,''),
+                         COALESCE(time_on,'')
+                HAVING COUNT(*) > 1
+            """).fetchall()
+
+            removed = 0
+            for g in groups:
+                dups = self._conn.execute("""
+                    SELECT * FROM qsos
+                    WHERE UPPER(call)                     = ?
+                      AND UPPER(COALESCE(band,''))        = ?
+                      AND UPPER(COALESCE(mode,''))        = ?
+                      AND COALESCE(qso_date,'')           = ?
+                      AND COALESCE(time_on,'')            = ?
+                    ORDER BY id ASC
+                """, (g["ucall"], g["uband"], g["umode"],
+                      g["udate"], g["utime"])).fetchall()
+
+                if len(dups) <= 1:
+                    continue
+
+                keep_row = dict(dups[0])
+                for dup in dups[1:]:
+                    dup_qso = _row_to_qso(dup)
+                    keep_row, _ = _merge_into(keep_row, dup_qso)
+                    self._conn.execute(
+                        "DELETE FROM qsos WHERE id=?", (dup["id"],)
+                    )
+                    removed += 1
+
+                self._update(g["keep_id"], keep_row)
+
+            self._conn.commit()
+            log.info("Deduplicate: %d row(s) removed", removed)
+            return removed
 
     def close(self) -> None:
         with self._lock:
@@ -382,6 +452,10 @@ class QsoStore:
         either the stored or the incoming record matches any other mode
         for the same call/band/time.
 
+        Band matching is relaxed: if the incoming QSO has no band the
+        band condition is omitted entirely so that QLog contacts without
+        a band value can still match hub records that have band filled in.
+
         Time matching:
           - Both have time_on  → ±time_window_s window check
           - Stored has no time_on → date-only match (fallback)
@@ -392,6 +466,14 @@ class QsoStore:
 
         generic_list = ",".join(f"'{m}'" for m in _GENERIC_MODES)
         date_str = qso.qso_date.strftime("%Y%m%d")
+
+        # Band filter — skipped when incoming band is unknown
+        if qso.band:
+            band_clause = "AND UPPER(band) = UPPER(?)"
+            band_params: tuple = (qso.band,)
+        else:
+            band_clause = ""
+            band_params = ()
 
         if qso.time_on:
             dt = datetime.combine(qso.qso_date, qso.time_on)
@@ -407,7 +489,7 @@ class QsoStore:
         rows = self._conn.execute(
             f"""SELECT * FROM qsos
                WHERE UPPER(call) = UPPER(?)
-                 AND UPPER(band) = UPPER(?)
+                 {band_clause}
                  AND (
                      UPPER(mode) = UPPER(?)
                      OR UPPER(?) IN ({generic_list})
@@ -415,7 +497,7 @@ class QsoStore:
                  )
                  AND ({time_clause})
             """,
-            (qso.call, qso.band, qso.mode, qso.mode) + time_params,
+            (qso.call,) + band_params + (qso.mode, qso.mode) + time_params,
         ).fetchall()
 
         if rows:
