@@ -193,9 +193,13 @@ def write_qsos_to_qlog(qsos: list[QSO],
         backup:  When True, a timestamped backup is created before any write.
 
     Returns:
-        (inserted_count, skipped_count, max_inserted_id, backup_path)
-        backup_path is the Path of the backup file, or None when backup=False.
-        max_inserted_id is the highest new contacts.id, or 0 if nothing was inserted.
+        (inserted_count, merged_count, skipped_count, max_id, backup_path)
+
+        inserted  — new rows added
+        merged    — existing rows where at least one empty field was filled in
+        skipped   — existing rows where nothing was missing (no change needed)
+        max_id    — highest new contacts.id, or 0 if nothing was inserted
+        backup_path — Path of the backup file, or None when backup=False
     """
     path = Path(db_path) if db_path else _DEFAULT_DB
     if not path.exists():
@@ -206,10 +210,12 @@ def write_qsos_to_qlog(qsos: list[QSO],
         backup_path = backup_qlog_db(path)
 
     inserted = 0
-    skipped = 0
-    max_id = 0
+    merged   = 0
+    skipped  = 0
+    max_id   = 0
 
     with sqlite3.connect(str(path)) as conn:
+        conn.row_factory = sqlite3.Row
         # Enable WAL so concurrent readers (QLog poller) can read while we
         # write.  busy_timeout lets us wait up to 5 s instead of failing
         # immediately when QLog itself holds a write lock.
@@ -228,28 +234,51 @@ def write_qsos_to_qlog(qsos: list[QSO],
             row = qso_to_contacts_row(qso)
             start_time = row.get("start_time")
 
-            # Duplicate check
+            # Check whether this contact already exists in QLog
+            existing = None
             if start_time:
-                dup = conn.execute(
-                    "SELECT id FROM contacts WHERE callsign = ? AND start_time = ?",
+                existing = conn.execute(
+                    "SELECT * FROM contacts WHERE callsign = ? AND start_time = ?",
                     (row["callsign"], start_time),
                 ).fetchone()
-                if dup:
-                    log.debug("QLog: skip duplicate %s @ %s", row["callsign"], start_time)
-                    skipped += 1
-                    continue
 
-            # Quote column names — some are SQL keywords (class, check, operator, comment)
-            cols = ", ".join(f'"{k}"' for k in row)
-            placeholders = ", ".join("?" for _ in row)
-            cur = conn.execute(
-                f"INSERT INTO contacts ({cols}) VALUES ({placeholders})",
-                list(row.values()),
-            )
-            max_id = max(max_id, cur.lastrowid or 0)
-            log.info("QLog: inserted %s @ %s (id=%d)", row["callsign"], start_time, cur.lastrowid or 0)
-            inserted += 1
+            if existing is None:
+                # New contact — insert
+                cols = ", ".join(f'"{k}"' for k in row)
+                placeholders = ", ".join("?" for _ in row)
+                cur = conn.execute(
+                    f"INSERT INTO contacts ({cols}) VALUES ({placeholders})",
+                    list(row.values()),
+                )
+                max_id = max(max_id, cur.lastrowid or 0)
+                log.info("QLog: inserted %s @ %s (id=%d)",
+                         row["callsign"], start_time, cur.lastrowid or 0)
+                inserted += 1
+            else:
+                # Contact exists — fill only NULL / empty fields (merge)
+                updates: dict[str, object] = {}
+                for col, val in row.items():
+                    if val is None:
+                        continue
+                    existing_val = existing[col] if col in existing.keys() else None
+                    if existing_val is None or existing_val == "":
+                        updates[col] = val
+
+                if updates:
+                    set_clause = ", ".join(f'"{k}"=?' for k in updates)
+                    conn.execute(
+                        f"UPDATE contacts SET {set_clause} WHERE id=?",
+                        list(updates.values()) + [existing["id"]],
+                    )
+                    filled = ", ".join(updates.keys())
+                    log.info("QLog: merged %s @ %s — filled: %s",
+                             row["callsign"], start_time, filled)
+                    merged += 1
+                else:
+                    log.debug("QLog: no new data for %s @ %s — skipped",
+                              row["callsign"], start_time)
+                    skipped += 1
 
         conn.commit()
 
-    return inserted, skipped, max_id, backup_path
+    return inserted, merged, skipped, max_id, backup_path

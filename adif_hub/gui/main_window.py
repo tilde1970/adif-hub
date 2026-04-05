@@ -920,7 +920,7 @@ class MainWindow(QMainWindow):
         db_path = Path(qlog_cfg.get("db_path", str(_DEFAULT_DB))).expanduser()
 
         try:
-            inserted, skipped, max_id, backup_path = write_qsos_to_qlog(
+            inserted, merged, skipped, max_id, backup_path = write_qsos_to_qlog(
                 qsos, db_path, backup=do_backup)
         except FileNotFoundError as exc:
             QMessageBox.warning(self, "QLog", str(exc))
@@ -942,9 +942,11 @@ class MainWindow(QMainWindow):
         if backup_path:
             parts.append(f"Backup: {backup_path.name}")
         if inserted:
-            parts.append(f"{inserted} QSO(s) eingefügt")
+            parts.append(f"{inserted} QSO(s) neu eingefügt")
+        if merged:
+            parts.append(f"{merged} QSO(s) mit fehlenden Feldern ergänzt")
         if skipped:
-            parts.append(f"{skipped} bereits vorhanden – übersprungen")
+            parts.append(f"{skipped} QSO(s) bereits vollständig – übersprungen")
         QMessageBox.information(
             self, "In QLog geschrieben", "\n".join(parts) or "Keine QSOs."
         )
