@@ -423,61 +423,104 @@ class QsoStore:
             return row is not None
 
     def deduplicate(self) -> int:
-        """Find and merge exact duplicate rows (same call+band+mode+date+time).
+        """Find and merge near-duplicate rows using the same ±time_window_s
+        logic as insert_or_merge().
 
-        For each group of duplicates the oldest record (smallest id) is kept;
-        all field values from newer records are merged into it via
-        ``_merge_into``.  Newer rows are then deleted.
+        Two records are considered duplicates when they share the same
+        CALL + BAND + MODE (or one is a generic mode) + QSO_DATE and their
+        TIME_ON values are within ±time_window_s seconds of each other.
+
+        The oldest record (smallest id) is kept; all field values from newer
+        records are merged into it.  Newer rows are then deleted.
 
         Returns the number of rows removed.
         """
         with self._lock:
-            groups = self._conn.execute("""
-                SELECT MIN(id) AS keep_id,
-                       UPPER(call) AS ucall,
-                       UPPER(COALESCE(band,'')) AS uband,
-                       UPPER(COALESCE(mode,'')) AS umode,
-                       COALESCE(qso_date,'') AS udate,
-                       COALESCE(time_on,'')  AS utime
-                FROM qsos
-                GROUP BY UPPER(call),
-                         UPPER(COALESCE(band,'')),
-                         UPPER(COALESCE(mode,'')),
-                         COALESCE(qso_date,''),
-                         COALESCE(time_on,'')
-                HAVING COUNT(*) > 1
-            """).fetchall()
+            # Load all rows sorted so near-duplicates are adjacent.
+            rows = self._conn.execute(
+                """SELECT * FROM qsos
+                   ORDER BY UPPER(COALESCE(call,'')),
+                            UPPER(COALESCE(band,'')),
+                            UPPER(COALESCE(mode,'')),
+                            COALESCE(qso_date,''),
+                            COALESCE(time_on,'')"""
+            ).fetchall()
 
+            to_delete: set[int] = set()
+            # keep_id → merged row dict (will be written back once at the end)
+            to_update: dict[int, dict] = {}
             removed = 0
-            for g in groups:
-                dups = self._conn.execute("""
-                    SELECT * FROM qsos
-                    WHERE UPPER(call)                     = ?
-                      AND UPPER(COALESCE(band,''))        = ?
-                      AND UPPER(COALESCE(mode,''))        = ?
-                      AND COALESCE(qso_date,'')           = ?
-                      AND COALESCE(time_on,'')            = ?
-                    ORDER BY id ASC
-                """, (g["ucall"], g["uband"], g["umode"],
-                      g["udate"], g["utime"])).fetchall()
 
-                if len(dups) <= 1:
+            for i, raw_a in enumerate(rows):
+                row_id_a = raw_a["id"]
+                if row_id_a in to_delete:
                     continue
+                keep_row = to_update.get(row_id_a, dict(raw_a))
 
-                keep_row = dict(dups[0])
-                for dup in dups[1:]:
-                    dup_qso = _row_to_qso(dup)
+                for raw_b in rows[i + 1 :]:
+                    row_id_b = raw_b["id"]
+                    if row_id_b in to_delete:
+                        continue
+                    # Rows are sorted: once call/band/mode/date differ we stop.
+                    if not self._same_identity(keep_row, dict(raw_b)):
+                        break
+                    if not self._within_window(keep_row, dict(raw_b)):
+                        continue
+                    # Merge raw_b into keep_row
+                    dup_qso = _row_to_qso(raw_b)
                     keep_row, _ = _merge_into(keep_row, dup_qso)
-                    self._conn.execute(
-                        "DELETE FROM qsos WHERE id=?", (dup["id"],)
-                    )
+                    to_delete.add(row_id_b)
                     removed += 1
 
-                self._update(g["keep_id"], keep_row)
+                if removed and row_id_a not in to_delete:
+                    to_update[row_id_a] = keep_row
+
+            for row_id in to_delete:
+                self._conn.execute("DELETE FROM qsos WHERE id=?", (row_id,))
+            for row_id, row in to_update.items():
+                self._update(row_id, row)
 
             self._conn.commit()
             log.info("Deduplicate: %d row(s) removed", removed)
             return removed
+
+    # ------------------------------------------------------------------
+    # Duplicate-detection helpers (shared by insert_or_merge + deduplicate)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _same_identity(a: dict, b: dict) -> bool:
+        """True when two row dicts share call + band + mode (or generic) + date."""
+        if (a.get("call") or "").upper() != (b.get("call") or "").upper():
+            return False
+        if (a.get("qso_date") or "") != (b.get("qso_date") or ""):
+            return False
+        # Band: if either side is empty, skip the band check
+        ba, bb = (a.get("band") or "").upper(), (b.get("band") or "").upper()
+        if ba and bb and ba != bb:
+            return False
+        # Mode: generic modes match anything
+        ma, mb = (a.get("mode") or "").upper(), (b.get("mode") or "").upper()
+        if ma and mb and ma != mb:
+            if ma not in _GENERIC_MODES and mb not in _GENERIC_MODES:
+                return False
+        return True
+
+    def _within_window(self, a: dict, b: dict) -> bool:
+        """True when the time_on values of two rows are within time_window_s."""
+        ta, tb = a.get("time_on") or "", b.get("time_on") or ""
+        if not ta or not tb:
+            return True  # One has no time → match by date only
+        try:
+            def _secs(s: str) -> int:
+                s = s.ljust(6, "0")
+                return int(s[0:2]) * 3600 + int(s[2:4]) * 60 + int(s[4:6])
+            diff = abs(_secs(ta) - _secs(tb))
+            if diff > 43200:          # midnight crossing
+                diff = 86400 - diff
+            return diff <= self.time_window_s
+        except (ValueError, IndexError):
+            return False
 
     def close(self) -> None:
         with self._lock:

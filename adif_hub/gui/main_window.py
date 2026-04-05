@@ -1160,20 +1160,25 @@ class MainWindow(QMainWindow):
         if reply != QMessageBox.StandardButton.Yes:
             return
 
+        before = self.hub.store.count()
         removed = self.hub.store.deduplicate()
+        after = self.hub.store.count()
 
-        # Reload display from the cleaned store
+        # Reload display from the cleaned store.
+        # Clear _pending first so no in-flight QSOs double up during reload.
         self._on_clear()
+        self._pending.clear()
         stored = self.hub.store.get_all()
         for qso in stored:
             qso._live = False
             self._pending.append(qso)
 
-        QMessageBox.information(
-            self, "Bereinigung abgeschlossen",
-            f"{removed} Duplikat(e) entfernt und gemerged.\n"
-            f"{self.hub.store.count()} QSO(s) verbleiben in der Datenbank.",
-        )
+        if removed:
+            msg = (f"{removed} Duplikat(e) entfernt und zusammengeführt.\n"
+                   f"Vorher: {before}  →  Nachher: {after} QSO(s).")
+        else:
+            msg = f"Keine Duplikate gefunden.\n{after} QSO(s) in der Datenbank."
+        QMessageBox.information(self, "Bereinigung abgeschlossen", msg)
         log.info("Deduplicate: %d removed, %d remaining",
                  removed, self.hub.store.count())
 
