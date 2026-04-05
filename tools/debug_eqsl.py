@@ -2,11 +2,15 @@
 """Standalone eQSL debug tool.
 
 Fetches from eQSL.cc and prints what it receives, without touching the store.
+Reads credentials from config.yaml by default — no arguments needed if the
+config is already set up.
 
 Usage:
+    python tools/debug_eqsl.py
+    python tools/debug_eqsl.py --config /path/to/config.yaml
     python tools/debug_eqsl.py --username DL1ABC --password secret
-    python tools/debug_eqsl.py --username DL1ABC --password secret --since 2024-01-01
-    python tools/debug_eqsl.py --username DL1ABC --password secret --since 30d
+    python tools/debug_eqsl.py --since 2024-01-01
+    python tools/debug_eqsl.py --since 90d
 """
 from __future__ import annotations
 
@@ -23,36 +27,85 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from adif_hub.core.adif_parser import AdifParser
 
 _EQSL_URL = "https://www.eqsl.cc/qslcard/DownloadInBox.cfm"
+_DEFAULT_CONFIG = Path.home() / ".config" / "adif_hub" / "config.yaml"
+_FALLBACK_CONFIG = Path(__file__).resolve().parent.parent / "config" / "config.yaml"
+
+
+def _load_config(path: Path) -> dict:
+    try:
+        import yaml
+        with open(path) as fh:
+            return yaml.safe_load(fh) or {}
+    except FileNotFoundError:
+        return {}
+    except Exception as exc:
+        print(f"WARNING: could not load config {path}: {exc}")
+        return {}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Debug eQSL.cc inbox fetch")
-    parser.add_argument("--username", required=True)
-    parser.add_argument("--password", required=True)
+    parser.add_argument("--config", type=Path, default=None,
+                        help="Path to config.yaml (default: ~/.config/adif_hub/config.yaml)")
+    parser.add_argument("--username", default=None,
+                        help="eQSL username (overrides config)")
+    parser.add_argument("--password", default=None,
+                        help="eQSL password (overrides config)")
     parser.add_argument(
         "--since",
-        default="30d",
-        help="Date as YYYY-MM-DD or relative like '30d' (default: 30d)",
+        default=None,
+        help="Date as YYYY-MM-DD or relative like '30d' (default: from state file or config since_days)",
     )
     args = parser.parse_args()
 
+    # Load config
+    cfg_path = args.config or (_DEFAULT_CONFIG if _DEFAULT_CONFIG.exists() else _FALLBACK_CONFIG)
+    cfg = _load_config(cfg_path)
+    eqsl_cfg = cfg.get("sources", {}).get("eqsl", {})
+
+    username = args.username or eqsl_cfg.get("username", "")
+    password = args.password or eqsl_cfg.get("password", "")
+
+    if not username or not password:
+        print("ERROR: No eQSL credentials found.")
+        print(f"  Config checked: {cfg_path}")
+        print("  Set sources.eqsl.username / .password in the config,")
+        print("  or pass --username / --password on the command line.")
+        sys.exit(1)
+
     # Resolve --since
-    if args.since.endswith("d"):
-        days = int(args.since[:-1])
-        since = (datetime.utcnow() - timedelta(days=days)).strftime("%Y-%m-%d")
+    if args.since:
+        since_arg = args.since
     else:
-        since = args.since
+        since_arg = f"{eqsl_cfg.get('since_days', 30)}d"
+
+    state_file = Path.home() / ".local" / "share" / "adif_hub" / "eqsl_since.txt"
+    if state_file.exists() and not args.since:
+        since = state_file.read_text().strip()
+        print(f"State file   : {state_file}")
+        print(f"Since (saved): {since}")
+    else:
+        if since_arg.endswith("d"):
+            days = int(since_arg[:-1])
+            since = (datetime.utcnow() - timedelta(days=days)).strftime("%Y-%m-%d")
+        else:
+            since = since_arg
+        print(f"Since (calc) : {since}  ({since_arg})")
+
+    print(f"Config       : {cfg_path}")
+    print(f"eQSL enabled : {eqsl_cfg.get('enabled', False)}")
+    print(f"Username     : {username}")
+    print("-" * 60)
 
     params = {
-        "UserName": args.username,
-        "Password": args.password,
+        "UserName": username,
+        "Password": password,
         "RcvdSince": since,
     }
     safe_params = {**params, "Password": "***"}
     url = _EQSL_URL + "?" + urllib.parse.urlencode(params)
-    print(f"URL: {_EQSL_URL}?{urllib.parse.urlencode(safe_params)}")
-    print(f"RcvdSince: {since}")
-    print("-" * 60)
+    print(f"GET {_EQSL_URL}?{urllib.parse.urlencode(safe_params)}")
+    print()
 
     try:
         with urllib.request.urlopen(url, timeout=30) as resp:
@@ -92,10 +145,13 @@ def main() -> None:
     if not qsos:
         print()
         print("NOTE: 0 QSOs parsed.")
-        print("  → Possible causes:")
-        print("     1. No new eQSLs received since", since)
-        print("     2. eQSL returned a non-ADIF response (check preview above)")
-        print("     3. ADIF header present but no records")
+        print("  → Mögliche Ursachen:")
+        print(f"     1. Keine neuen eQSLs seit {since}")
+        print("     2. eQSL hat eine Nicht-ADIF-Antwort zurückgegeben (siehe Preview oben)")
+        print("     3. ADIF-Header vorhanden, aber keine Records")
+        print()
+        print("  → Tipp: anderen Zeitraum versuchen:")
+        print("       python tools/debug_eqsl.py --since 365d")
 
 
 if __name__ == "__main__":
