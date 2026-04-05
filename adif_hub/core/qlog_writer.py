@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import logging
 import re
+import shutil
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 from .qso import QSO
@@ -158,19 +160,50 @@ def qso_to_contacts_row(qso: QSO) -> dict:
     return row
 
 
+def backup_qlog_db(db_path: Path) -> Path:
+    """Create a timestamped backup copy of the QLog database.
+
+    The backup is placed in the same directory as the original with the
+    name  ``<stem>_backup_YYYYMMDD_HHMMSS<suffix>``  (e.g.
+    ``qlog_backup_20240401_143012.db``).
+
+    Returns the path of the newly created backup file.
+    Raises FileNotFoundError when the source database does not exist.
+    """
+    if not db_path.exists():
+        raise FileNotFoundError(f"QLog-Datenbank nicht gefunden: {db_path}")
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    backup = db_path.parent / f"{db_path.stem}_backup_{stamp}{db_path.suffix}"
+    shutil.copy2(db_path, backup)
+    log.info("QLog-Backup erstellt: %s", backup)
+    return backup
+
+
 def write_qsos_to_qlog(qsos: list[QSO],
-                       db_path: Path | str | None = None
-                       ) -> tuple[int, int, int]:
+                       db_path: Path | str | None = None,
+                       backup: bool = False,
+                       ) -> tuple[int, int, int, Path | None]:
     """Insert QSOs into a QLog SQLite database.
 
     Skips QSOs that already exist (same callsign + start_time).
 
-    Returns (inserted_count, skipped_count, max_inserted_id).
-    max_inserted_id is the highest new contacts.id, or 0 if nothing was inserted.
+    Args:
+        qsos:    QSO objects to write.
+        db_path: Path to the QLog SQLite file; defaults to the standard location.
+        backup:  When True, a timestamped backup is created before any write.
+
+    Returns:
+        (inserted_count, skipped_count, max_inserted_id, backup_path)
+        backup_path is the Path of the backup file, or None when backup=False.
+        max_inserted_id is the highest new contacts.id, or 0 if nothing was inserted.
     """
     path = Path(db_path) if db_path else _DEFAULT_DB
     if not path.exists():
         raise FileNotFoundError(f"QLog-Datenbank nicht gefunden: {path}")
+
+    backup_path: Path | None = None
+    if backup:
+        backup_path = backup_qlog_db(path)
 
     inserted = 0
     skipped = 0
@@ -214,4 +247,4 @@ def write_qsos_to_qlog(qsos: list[QSO],
 
         conn.commit()
 
-    return inserted, skipped, max_id
+    return inserted, skipped, max_id, backup_path

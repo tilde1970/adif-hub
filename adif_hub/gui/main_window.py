@@ -636,6 +636,19 @@ class MainWindow(QMainWindow):
         stop_all.triggered.connect(self._on_stop_all_sources)
         src_menu.addAction(stop_all)
 
+        # Tools menu
+        tools_menu = bar.addMenu("&Tools")
+        qlog_backup_action = QAction("Alle QSOs → &QLog schreiben (mit Backup)…", self)
+        qlog_backup_action.setToolTip(
+            "Schreibt alle QSOs aus dem Hub in die QLog-Datenbank.\n"
+            "Erstellt vorher eine Sicherungskopie der Datei.")
+        qlog_backup_action.triggered.connect(self._on_export_all_to_qlog_backup)
+        tools_menu.addAction(qlog_backup_action)
+
+        qlog_no_backup_action = QAction("Alle QSOs → QLog schreiben (ohne Backup)…", self)
+        qlog_no_backup_action.triggered.connect(self._on_export_all_to_qlog)
+        tools_menu.addAction(qlog_no_backup_action)
+
         # Help menu
         help_menu = bar.addMenu("&Help")
         about_action = QAction("&About", self)
@@ -887,7 +900,7 @@ class MainWindow(QMainWindow):
                 udp.handle(qso)
 
         elif chosen == qlog_action:
-            self._write_to_qlog([q for _, q in qsos])
+            self._write_to_qlog([q for _, q in qsos], do_backup=True)
 
         elif chosen == qrz_lookup_action:
             self._run_callsign_lookup([q for _, q in qsos], "qrz")
@@ -898,7 +911,7 @@ class MainWindow(QMainWindow):
         elif chosen == delete_action:
             self._delete_qsos(rows, [q for _, q in qsos])
 
-    def _write_to_qlog(self, qsos: list) -> None:
+    def _write_to_qlog(self, qsos: list, do_backup: bool = False) -> None:
         """Write QSOs directly into QLog's SQLite contacts table."""
         from PyQt6.QtWidgets import QMessageBox
         from ..core.qlog_writer import write_qsos_to_qlog, _DEFAULT_DB
@@ -907,7 +920,8 @@ class MainWindow(QMainWindow):
         db_path = Path(qlog_cfg.get("db_path", str(_DEFAULT_DB))).expanduser()
 
         try:
-            inserted, skipped, max_id = write_qsos_to_qlog(qsos, db_path)
+            inserted, skipped, max_id, backup_path = write_qsos_to_qlog(
+                qsos, db_path, backup=do_backup)
         except FileNotFoundError as exc:
             QMessageBox.warning(self, "QLog", str(exc))
             return
@@ -925,6 +939,8 @@ class MainWindow(QMainWindow):
                     break
 
         parts = []
+        if backup_path:
+            parts.append(f"Backup: {backup_path.name}")
         if inserted:
             parts.append(f"{inserted} QSO(s) eingefügt")
         if skipped:
@@ -1220,6 +1236,37 @@ class MainWindow(QMainWindow):
         for src in self.sources:
             src.stop()
             self._update_enabled_list("enabled_sources", src.source_id, False)
+
+    def _on_export_all_to_qlog_backup(self) -> None:
+        self._export_all_to_qlog(do_backup=True)
+
+    def _on_export_all_to_qlog(self) -> None:
+        self._export_all_to_qlog(do_backup=False)
+
+    def _export_all_to_qlog(self, do_backup: bool) -> None:
+        """Write all QSOs from the hub store to QLog with optional backup."""
+        from PyQt6.QtWidgets import QMessageBox
+        from ..core.qlog_writer import _DEFAULT_DB
+
+        qlog_cfg = self._config.get("sources", {}).get("qlog", {})
+        db_path = Path(qlog_cfg.get("db_path", str(_DEFAULT_DB))).expanduser()
+
+        label = "mit Backup" if do_backup else "ohne Backup"
+        all_qsos = self.hub.store.get_all()
+        n = len(all_qsos)
+        if not n:
+            QMessageBox.information(self, "QLog Export", "Keine QSOs im Hub vorhanden.")
+            return
+
+        confirm = QMessageBox.question(
+            self, "Alle QSOs → QLog",
+            f"{n} QSO(s) in\n{db_path}\nschreiben ({label})?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if confirm != QMessageBox.StandardButton.Yes:
+            return
+
+        self._write_to_qlog(all_qsos, do_backup=do_backup)
 
     def _on_about(self) -> None:
         from PyQt6.QtWidgets import QMessageBox
