@@ -796,9 +796,15 @@ class MainWindow(QMainWindow):
             if item:
                 item.setText(text)
                 self._apply_qsl_color(item, attr, text)
+                if col == 0:
+                    # Keep the UserRole QSO reference in sync — this is what
+                    # the context menu reads for exports / lookups.
+                    item.setData(Qt.ItemDataRole.UserRole, qso)
             else:
                 new_item = QTableWidgetItem(text)
                 self._apply_qsl_color(new_item, attr, text)
+                if col == 0:
+                    new_item.setData(Qt.ItemDataRole.UserRole, qso)
                 self._table.setItem(row, col, new_item)
 
     def _insert_rows(self, qsos: list) -> None:
