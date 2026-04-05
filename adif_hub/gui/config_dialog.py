@@ -148,14 +148,16 @@ class ConfigDialog(QDialog):
         tabs = QTabWidget()
         root.addWidget(tabs)
 
-        tabs.addTab(self._tab_wsjtx(),      "WSJT-X")
-        tabs.addTab(self._tab_fldigi(),     "FLdigi")
-        tabs.addTab(self._tab_adif_files(), "ADIF-Dateien")
-        tabs.addTab(self._tab_cqrlog(),     "CQRLOG")
-        tabs.addTab(self._tab_qlog(),       "QLog")
-        tabs.addTab(self._tab_lotw(),       "LoTW / eQSL")
-        tabs.addTab(self._tab_outputs(),    "Outputs")
-        tabs.addTab(self._tab_logging(),    "Logging")
+        tabs.addTab(self._tab_wsjtx(),        "WSJT-X")
+        tabs.addTab(self._tab_fldigi(),       "FLdigi")
+        tabs.addTab(self._tab_adif_files(),   "ADIF-Dateien")
+        tabs.addTab(self._tab_cqrlog(),       "CQRLOG")
+        tabs.addTab(self._tab_qlog(),         "QLog")
+        tabs.addTab(self._tab_log4om(),       "Log4OM")
+        tabs.addTab(self._tab_lotw(),         "LoTW / eQSL")
+        tabs.addTab(self._tab_qrz_logbook(),  "QRZ.com")
+        tabs.addTab(self._tab_outputs(),      "Outputs")
+        tabs.addTab(self._tab_logging(),      "Logging")
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok |
@@ -288,6 +290,101 @@ class ConfigDialog(QDialog):
         self._qlog_interval.setRange(1.0, 300.0)
         self._qlog_interval.setSuffix(" s")
         form.addRow("Poll-Intervall:", self._qlog_interval)
+        return w
+
+    def _tab_log4om(self) -> QWidget:
+        w = QWidget()
+        layout = QVBoxLayout(w)
+        layout.addWidget(QLabel(
+            "<small>Log4OM 2 speichert das Logbuch in einer SQLite-Datei (.SQLite).<br>"
+            "Die Datei liegt typischerweise unter:<br>"
+            "<tt>C:\\Users\\&lt;Name&gt;\\Documents\\Log4OM2\\Logs\\</tt></small>"
+        ))
+        form = QFormLayout()
+        self._log4om_enabled = QCheckBox("Log4OM 2 SQLite-Quelle aktivieren")
+        form.addRow(self._log4om_enabled)
+        self._log4om_path = _PathEdit()
+        self._log4om_path.setPlaceholderText(
+            "Pfad zur Log4OM-Datenbankdatei (.SQLite)")
+        form.addRow("DB-Pfad:", self._log4om_path)
+        self._log4om_table = QLineEdit()
+        self._log4om_table.setPlaceholderText(
+            "leer lassen für automatische Erkennung")
+        form.addRow("Tabellenname:", self._log4om_table)
+        self._log4om_interval = QDoubleSpinBox()
+        self._log4om_interval.setRange(1.0, 300.0)
+        self._log4om_interval.setSuffix(" s")
+        form.addRow("Poll-Intervall:", self._log4om_interval)
+        layout.addLayout(form)
+        layout.addStretch()
+        return w
+
+    def _tab_qrz_logbook(self) -> QWidget:
+        w = QWidget()
+        layout = QVBoxLayout(w)
+
+        src_box = QGroupBox("QRZ.com Logbuch — Abruf (Input)")
+        sf = QFormLayout(src_box)
+        self._qrz_lb_enabled = QCheckBox("QRZ.com Logbuch-Abruf aktivieren")
+        sf.addRow(self._qrz_lb_enabled)
+        self._qrz_lb_key = QLineEdit()
+        self._qrz_lb_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self._qrz_lb_key.setPlaceholderText("API-Key (QRZ.com → Logbuch → API Key)")
+        sf.addRow("API-Key:", self._qrz_lb_key)
+        self._qrz_lb_call = QLineEdit()
+        self._qrz_lb_call.setPlaceholderText("Dein Rufzeichen (nur zur Anzeige)")
+        sf.addRow("Rufzeichen:", self._qrz_lb_call)
+        self._qrz_lb_hours = QDoubleSpinBox()
+        self._qrz_lb_hours.setRange(0.5, 168.0)
+        self._qrz_lb_hours.setSuffix(" h")
+        sf.addRow("Abruf alle:", self._qrz_lb_hours)
+        layout.addWidget(src_box)
+
+        up_box = QGroupBox("QRZ.com Logbuch — Upload (Output)")
+        uf = QFormLayout(up_box)
+        self._qrz_up_enabled = QCheckBox("QRZ.com Upload aktivieren")
+        uf.addRow(self._qrz_up_enabled)
+        uf.addRow(QLabel(
+            "<small>Nutzt denselben API-Key wie der Abruf oben.</small>"))
+        layout.addWidget(up_box)
+
+        cl_box = QGroupBox("Club Log — Upload (Output)")
+        cf = QFormLayout(cl_box)
+        self._cl_enabled = QCheckBox("Club Log Upload aktivieren")
+        cf.addRow(self._cl_enabled)
+        self._cl_key = QLineEdit()
+        self._cl_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self._cl_key.setPlaceholderText("Club Log API-Key")
+        cf.addRow("API-Key:", self._cl_key)
+        self._cl_email = QLineEdit()
+        self._cl_email.setPlaceholderText("E-Mail-Adresse")
+        cf.addRow("E-Mail:", self._cl_email)
+        self._cl_pass = QLineEdit()
+        self._cl_pass.setEchoMode(QLineEdit.EchoMode.Password)
+        self._cl_pass.setPlaceholderText("Club Log Passwort")
+        cf.addRow("Passwort:", self._cl_pass)
+        self._cl_call = QLineEdit()
+        self._cl_call.setPlaceholderText("Dein Rufzeichen")
+        cf.addRow("Rufzeichen:", self._cl_call)
+        layout.addWidget(cl_box)
+
+        hq_box = QGroupBox("HamQTH — Upload (Output)")
+        hf = QFormLayout(hq_box)
+        self._hq_enabled = QCheckBox("HamQTH Upload aktivieren")
+        hf.addRow(self._hq_enabled)
+        self._hq_user = QLineEdit()
+        self._hq_user.setPlaceholderText("HamQTH Benutzername")
+        hf.addRow("Benutzername:", self._hq_user)
+        self._hq_pass = QLineEdit()
+        self._hq_pass.setEchoMode(QLineEdit.EchoMode.Password)
+        self._hq_pass.setPlaceholderText("HamQTH Passwort")
+        hf.addRow("Passwort:", self._hq_pass)
+        self._hq_call = QLineEdit()
+        self._hq_call.setPlaceholderText("Dein Rufzeichen")
+        hf.addRow("Rufzeichen:", self._hq_call)
+        layout.addWidget(hq_box)
+
+        layout.addStretch()
         return w
 
     def _tab_lotw(self) -> QWidget:
@@ -547,6 +644,39 @@ class ConfigDialog(QDialog):
         self._set(self._eqsl_pass, eq.get("password"))
         self._eqsl_days.setValue(eq.get("since_days", 30))
 
+        # Log4OM
+        l4 = src.get("log4om", {})
+        self._log4om_enabled.setChecked(l4.get("enabled", False))
+        self._set(self._log4om_path, l4.get("db_path"))
+        self._set(self._log4om_table, l4.get("table_name"))
+        self._log4om_interval.setValue(l4.get("poll_interval", 5.0))
+
+        # QRZ.com Logbook (source)
+        qrz_lb = src.get("qrz_logbook", {})
+        self._qrz_lb_enabled.setChecked(qrz_lb.get("enabled", False))
+        self._set(self._qrz_lb_key,  qrz_lb.get("api_key"))
+        self._set(self._qrz_lb_call, qrz_lb.get("callsign"))
+        self._qrz_lb_hours.setValue(qrz_lb.get("poll_hours", 6.0))
+
+        # QRZ.com Upload (output)
+        qrz_up = out.get("qrz_upload", {})
+        self._qrz_up_enabled.setChecked(qrz_up.get("enabled", False))
+
+        # Club Log Upload (output)
+        cl = out.get("clublog_upload", {})
+        self._cl_enabled.setChecked(cl.get("enabled", False))
+        self._set(self._cl_key,   cl.get("api_key"))
+        self._set(self._cl_email, cl.get("email"))
+        self._set(self._cl_pass,  cl.get("password"))
+        self._set(self._cl_call,  cl.get("callsign"))
+
+        # HamQTH Upload (output)
+        hq = out.get("hamqth_upload", {})
+        self._hq_enabled.setChecked(hq.get("enabled", False))
+        self._set(self._hq_user, hq.get("username"))
+        self._set(self._hq_pass, hq.get("password"))
+        self._set(self._hq_call, hq.get("callsign"))
+
         # Outputs
         a = out.get("adif_file", {})
         self._out_adif_enabled.setChecked(a.get("enabled", True))
@@ -638,6 +768,18 @@ class ConfigDialog(QDialog):
                 "password":   self._eqsl_pass.text(),
                 "since_days": self._eqsl_days.value(),
             },
+            "log4om": {
+                "enabled":       self._log4om_enabled.isChecked(),
+                "db_path":       self._log4om_path.text().strip(),
+                "table_name":    self._log4om_table.text().strip(),
+                "poll_interval": self._log4om_interval.value(),
+            },
+            "qrz_logbook": {
+                "enabled":    self._qrz_lb_enabled.isChecked(),
+                "api_key":    self._qrz_lb_key.text().strip(),
+                "callsign":   self._qrz_lb_call.text().strip().upper(),
+                "poll_hours": self._qrz_lb_hours.value(),
+            },
         }
         cfg["outputs"] = {
             "adif_file": {
@@ -664,6 +806,23 @@ class ConfigDialog(QDialog):
                 "api_key":            self._out_wl_key.text().strip(),
                 "station_profile_id": self._out_wl_station.value(),
                 "verify_ssl":         self._out_wl_verify_ssl.isChecked(),
+            },
+            "qrz_upload": {
+                "enabled": self._qrz_up_enabled.isChecked(),
+                "api_key": self._qrz_lb_key.text().strip(),
+            },
+            "clublog_upload": {
+                "enabled":  self._cl_enabled.isChecked(),
+                "api_key":  self._cl_key.text().strip(),
+                "email":    self._cl_email.text().strip(),
+                "password": self._cl_pass.text(),
+                "callsign": self._cl_call.text().strip().upper(),
+            },
+            "hamqth_upload": {
+                "enabled":  self._hq_enabled.isChecked(),
+                "username": self._hq_user.text().strip(),
+                "password": self._hq_pass.text(),
+                "callsign": self._hq_call.text().strip().upper(),
             },
         }
         cfg["logging"] = {
