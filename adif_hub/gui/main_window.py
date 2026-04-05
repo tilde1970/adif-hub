@@ -543,6 +543,8 @@ class MainWindow(QMainWindow):
         self._table.horizontalHeader().setStretchLastSection(False)
         self._table.horizontalHeader().setSectionsMovable(True)
         self._table.horizontalHeader().sectionMoved.connect(self._on_column_moved)
+        self._table.horizontalHeader().sortIndicatorChanged.connect(
+            lambda _col, _order: self._rebuild_row_by_key())
         self._apply_column_widths()
         self._table.verticalHeader().setVisible(False)
         self._table.setAlternatingRowColors(True)
@@ -587,6 +589,21 @@ class MainWindow(QMainWindow):
             (i for i, (_, a) in enumerate(self._active_cols) if a == "qso_date"), 0)
         self._table.horizontalHeader().setSortIndicator(
             date_col, Qt.SortOrder.DescendingOrder)
+
+    def _rebuild_row_by_key(self) -> None:
+        """Rebuild the row-index map after a sort.
+
+        QTableWidget sorts in-place (no proxy model), so every sort
+        invalidates the indices stored in _row_by_key.  Scanning the
+        table here is O(n) but only triggered by explicit sort actions.
+        """
+        self._row_by_key.clear()
+        for r in range(self._table.rowCount()):
+            item = self._table.item(r, 0)
+            if item:
+                qso = item.data(Qt.ItemDataRole.UserRole)
+                if qso:
+                    self._row_by_key[self._qso_key(qso)] = r
 
     def _build_menu(self) -> None:
         bar = self.menuBar()
@@ -802,6 +819,9 @@ class MainWindow(QMainWindow):
         # Re-enabling sorting triggers Qt's internal re-sort using the
         # current sort indicator (date column, ascending).
         self._table.setSortingEnabled(True)
+        # Sorting is in-place in QTableWidget — rebuild the index map so
+        # _update_row() finds the correct row after the implicit re-sort.
+        self._rebuild_row_by_key()
         self._qso_count += len(qsos)
         self._count_label.setText(f"{self._qso_count} QSOs")
 
