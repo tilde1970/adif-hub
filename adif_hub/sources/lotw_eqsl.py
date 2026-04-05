@@ -131,6 +131,11 @@ class LotwSource(BaseSource):
                     log.debug("LoTW: skipping record without callsign (malformed)")
                     continue
                 qso.lotw_qsl_rcvd = "Y"
+                # LoTW ADIF often includes QSL_RCVD/QSL_SENT referring to the
+                # LoTW confirmation itself, not a paper QSL.  Clear them so
+                # they don't contaminate the generic paper-QSL fields in the store.
+                qso.qsl_rcvd = ""
+                qso.qsl_sent = ""
                 self.hub.post(qso)
                 count += 1
             log.info("LoTW: %d QSLs abgerufen (seit %s)", count, since)
@@ -232,6 +237,11 @@ class EqslSource(BaseSource):
                     log.debug("eQSL: skipping QSO without callsign (malformed record)")
                     continue
                 qso.eqsl_qsl_rcvd = "Y"
+                # eQSL ADIF exports QSL_RCVD/QSL_SENT as confirmation metadata,
+                # not as paper-QSL status.  Clear them so the generic paper-QSL
+                # fields in the store are not overwritten by eQSL data.
+                qso.qsl_rcvd = ""
+                qso.qsl_sent = ""
                 log.debug(
                     "eQSL QSO: call=%s date=%s time=%s band=%s mode=%s",
                     qso.call, qso.qso_date, qso.time_on, qso.band, qso.mode,
