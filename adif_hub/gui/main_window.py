@@ -413,6 +413,7 @@ class _HubSignalBridge(QObject):
     qso_received           = pyqtSignal(object)            # QSO
     status_changed         = pyqtSignal(str, object, str)  # source_id, SourceStatus, detail
     output_status_changed  = pyqtSignal(str, object, str)  # output_id, SourceStatus, detail
+    lookup_results_ready   = pyqtSignal(object)            # list[tuple[key, QSO]]
 
 
 # ---------------------------------------------------------------------------
@@ -654,6 +655,7 @@ class MainWindow(QMainWindow):
         self._bridge.qso_received.connect(self._on_qso)
         self._bridge.status_changed.connect(self._on_status_changed)
         self._bridge.output_status_changed.connect(self._on_output_status_changed)
+        self._bridge.lookup_results_ready.connect(self._on_lookup_results)
 
     def _register_with_hub(self) -> None:
         self.hub.add_output(self._bridge.qso_received.emit)
@@ -830,6 +832,22 @@ class MainWindow(QMainWindow):
         if udp_action or qlog_action:
             menu.addSeparator()
 
+        # Callsign lookup actions
+        qrz_cfg = self._config.get("sources", {}).get("qrz_logbook", {})
+        qrz_lookup_action = None
+        if qrz_cfg.get("username") and qrz_cfg.get("password"):
+            qrz_lookup_action = menu.addAction(
+                "Rufzeichen nachschlagen → QRZ.com" + suffix)
+
+        hq_cfg = self._config.get("outputs", {}).get("hamqth_upload", {})
+        hq_lookup_action = None
+        if hq_cfg.get("username") and hq_cfg.get("password"):
+            hq_lookup_action = menu.addAction(
+                "Rufzeichen nachschlagen → HamQTH" + suffix)
+
+        if qrz_lookup_action or hq_lookup_action:
+            menu.addSeparator()
+
         delete_action = menu.addAction("Löschen" + suffix)
 
         chosen = menu.exec(self._table.viewport().mapToGlobal(pos))
@@ -850,6 +868,12 @@ class MainWindow(QMainWindow):
 
         elif chosen == qlog_action:
             self._write_to_qlog([q for _, q in qsos])
+
+        elif chosen == qrz_lookup_action:
+            self._run_callsign_lookup([q for _, q in qsos], "qrz")
+
+        elif chosen == hq_lookup_action:
+            self._run_callsign_lookup([q for _, q in qsos], "hamqth")
 
         elif chosen == delete_action:
             self._delete_qsos(rows, [q for _, q in qsos])
@@ -935,6 +959,65 @@ class MainWindow(QMainWindow):
         self._count_label.setText(f"{self._qso_count} QSOs")
         self.statusBar().showMessage(
             f"{n} QSO{'s' if n != 1 else ''} gelöscht", 4000)
+
+    def _run_callsign_lookup(self, qsos: list[QSO], service: str) -> None:
+        """Look up callsign data for a list of QSOs in a background thread."""
+        import threading
+        from ..utils.callsign_lookup import QrzXmlLookup, HamqthXmlLookup
+
+        if service == "qrz":
+            cfg = self._config.get("sources", {}).get("qrz_logbook", {})
+            lookup = QrzXmlLookup(cfg["username"], cfg["password"])
+            label = "QRZ.com"
+        else:
+            cfg = self._config.get("outputs", {}).get("hamqth_upload", {})
+            lookup = HamqthXmlLookup(cfg["username"], cfg["password"])
+            label = "HamQTH"
+
+        self.statusBar().showMessage(
+            f"Rufzeichen-Lookup via {label} ({len(qsos)} QSO(s))…", 0)
+
+        def _worker() -> None:
+            cache: dict[str, dict] = {}
+            results: list[tuple] = []
+            for qso in qsos:
+                call = qso.call.upper()
+                if call not in cache:
+                    try:
+                        cache[call] = lookup.lookup(call)
+                    except Exception as exc:
+                        log.warning("Lookup %s fehlgeschlagen: %s", call, exc)
+                        cache[call] = {}
+                fields = cache[call]
+                if not fields:
+                    continue
+                changed = False
+                for attr, val in fields.items():
+                    if val and not getattr(qso, attr, ""):
+                        setattr(qso, attr, val)
+                        changed = True
+                if changed:
+                    updated_qso, _ = self.hub.store.insert_or_merge(qso)
+                    results.append((self._qso_key(qso), updated_qso))
+            self._bridge.lookup_results_ready.emit(results)
+
+        threading.Thread(
+            target=_worker, name="callsign-lookup", daemon=True).start()
+
+    def _on_lookup_results(self, results: list) -> None:
+        """Called in the main thread after a callsign lookup completes."""
+        from PyQt6.QtWidgets import QMessageBox
+        for key, updated_qso in results:
+            if key in self._row_by_key:
+                self._update_row(key, updated_qso)
+        n = len(results)
+        self.statusBar().showMessage(
+            f"Lookup abgeschlossen: {n} QSO(s) aktualisiert", 5000)
+        if not results:
+            QMessageBox.information(
+                self, "Rufzeichen-Lookup",
+                "Keine neuen Daten gefunden\n"
+                "(Rufzeichen unbekannt oder alle Felder bereits befüllt).")
 
     def _on_status_changed(self, source_id: str,
                            status: SourceStatus, detail: str) -> None:

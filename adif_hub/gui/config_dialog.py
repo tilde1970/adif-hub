@@ -338,6 +338,15 @@ class ConfigDialog(QDialog):
         self._qrz_lb_hours.setRange(0.5, 168.0)
         self._qrz_lb_hours.setSuffix(" h")
         sf.addRow("Abruf alle:", self._qrz_lb_hours)
+        sf.addRow(QLabel("<small><b>Rufzeichen-Lookup</b> (Rechtsklickmenü) — "
+                         "erfordert QRZ.com XML-Abo:</small>"))
+        self._qrz_lb_user = QLineEdit()
+        self._qrz_lb_user.setPlaceholderText("QRZ.com Benutzername")
+        sf.addRow("Benutzername:", self._qrz_lb_user)
+        self._qrz_lb_pass_xml = QLineEdit()
+        self._qrz_lb_pass_xml.setEchoMode(QLineEdit.EchoMode.Password)
+        self._qrz_lb_pass_xml.setPlaceholderText("QRZ.com Passwort")
+        sf.addRow("Passwort:", self._qrz_lb_pass_xml)
         layout.addWidget(src_box)
 
         up_box = QGroupBox("QRZ.com Logbuch — Upload (Output)")
@@ -654,9 +663,11 @@ class ConfigDialog(QDialog):
         # QRZ.com Logbook (source)
         qrz_lb = src.get("qrz_logbook", {})
         self._qrz_lb_enabled.setChecked(qrz_lb.get("enabled", False))
-        self._set(self._qrz_lb_key,  qrz_lb.get("api_key"))
-        self._set(self._qrz_lb_call, qrz_lb.get("callsign"))
+        self._set(self._qrz_lb_key,      qrz_lb.get("api_key"))
+        self._set(self._qrz_lb_call,     qrz_lb.get("callsign"))
         self._qrz_lb_hours.setValue(qrz_lb.get("poll_hours", 6.0))
+        self._set(self._qrz_lb_user,     qrz_lb.get("username"))
+        self._set(self._qrz_lb_pass_xml, qrz_lb.get("password"))
 
         # QRZ.com Upload (output)
         qrz_up = out.get("qrz_upload", {})
@@ -779,6 +790,8 @@ class ConfigDialog(QDialog):
                 "api_key":    self._qrz_lb_key.text().strip(),
                 "callsign":   self._qrz_lb_call.text().strip().upper(),
                 "poll_hours": self._qrz_lb_hours.value(),
+                "username":   self._qrz_lb_user.text().strip(),
+                "password":   self._qrz_lb_pass_xml.text(),
             },
         }
         cfg["outputs"] = {

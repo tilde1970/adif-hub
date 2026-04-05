@@ -55,6 +55,8 @@ sources:
     api_key: ""              # QRZ.com logbook API key
     callsign: ""             # optional: your callsign (for display only)
     poll_hours: 6.0          # how often to check for new/confirmed QSOs
+    username: ""             # QRZ.com username (for callsign lookup, requires XML subscription)
+    password: ""             # QRZ.com password (for callsign lookup)
 
   log4om:
     enabled: false
