@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Callable
 
+from PyQt6.QtCore import QTimer
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QLabel, QFrame, QPushButton,
@@ -38,6 +40,21 @@ def _enabled_style(status: SourceStatus) -> str:
         f"}}"
         f"QPushButton:hover {{ background:{bg}dd; }}"
     )
+
+
+def _ago(ts: datetime) -> str:
+    """Return a human-readable German relative time string."""
+    delta = int((datetime.now(timezone.utc) - ts).total_seconds())
+    if delta < 60:
+        return "gerade eben"
+    if delta < 3600:
+        m = delta // 60
+        return f"vor {m} Min."
+    if delta < 86400:
+        h = delta // 3600
+        return f"vor {h} Std."
+    d = delta // 86400
+    return f"vor {d} Tag(en)"
 
 
 class _SectionHeader(QWidget):
@@ -88,8 +105,6 @@ class SourceButton(QPushButton):
             font.setItalic(True)
             self.setFont(font)
         self._apply_style()
-        # Use clicked(checked) so only real user clicks fire the callback,
-        # not programmatic setChecked() calls.
         self.clicked.connect(self._on_clicked)
 
     def set_status(self, status: SourceStatus, detail: str = "") -> None:
@@ -111,6 +126,53 @@ class SourceButton(QPushButton):
             self.setStyleSheet(_DISABLED_STYLE)
 
 
+class _SourceRow(QWidget):
+    """Container that holds a SourceButton + a 'Last sync' timestamp label."""
+
+    def __init__(self, source_id: str, label: str, remote: bool = False,
+                 on_toggle: Callable[[bool], None] | None = None,
+                 initially_enabled: bool = True,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._last_active: datetime | None = None
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(1)
+
+        self.button = SourceButton(
+            source_id, label, remote=remote,
+            on_toggle=on_toggle,
+            initially_enabled=initially_enabled,
+        )
+        layout.addWidget(self.button)
+
+        self._sync_label = QLabel()
+        self._sync_label.setVisible(False)
+        font = self._sync_label.font()
+        font.setPointSize(max(font.pointSize() - 2, 7))
+        self._sync_label.setFont(font)
+        self._sync_label.setStyleSheet("color:#888; padding-left:4px;")
+        layout.addWidget(self._sync_label)
+
+    def set_status(self, status: SourceStatus, detail: str = "") -> None:
+        self.button.set_status(status, detail)
+        if status == SourceStatus.ACTIVE:
+            self._last_active = datetime.now(timezone.utc)
+            self._refresh_label()
+
+    def refresh_timestamp(self) -> None:
+        """Called periodically by the panel timer to update relative time."""
+        self._refresh_label()
+
+    def _refresh_label(self) -> None:
+        if self._last_active is None:
+            self._sync_label.setVisible(False)
+            return
+        self._sync_label.setText(f"Zuletzt aktiv: {_ago(self._last_active)}")
+        self._sync_label.setVisible(True)
+
+
 class SourceStatusPanel(QWidget):
     """Panel with one toggle button per registered source/output."""
 
@@ -119,9 +181,15 @@ class SourceStatusPanel(QWidget):
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(3)
-        self._buttons: dict[str, SourceButton] = {}
+        self._rows: dict[str, _SourceRow] = {}
         self._has_local = False
         self._has_remote = False
+
+        # Refresh relative timestamps every 60 s
+        self._timer = QTimer(self)
+        self._timer.setInterval(60_000)
+        self._timer.timeout.connect(self._refresh_all_timestamps)
+        self._timer.start()
 
     def add_source(self, source_id: str, label: str, remote: bool = False,
                    on_toggle: Callable[[bool], None] | None = None,
@@ -133,12 +201,16 @@ class SourceStatusPanel(QWidget):
             self._has_local = True
             self._layout.addWidget(_SectionHeader("Lokal"))
 
-        btn = SourceButton(source_id, label, remote=remote, on_toggle=on_toggle,
-                           initially_enabled=initially_enabled)
-        self._buttons[source_id] = btn
-        self._layout.addWidget(btn)
+        row = _SourceRow(source_id, label, remote=remote, on_toggle=on_toggle,
+                         initially_enabled=initially_enabled)
+        self._rows[source_id] = row
+        self._layout.addWidget(row)
 
     def update_source(self, source_id: str, status: SourceStatus,
                       detail: str = "") -> None:
-        if source_id in self._buttons:
-            self._buttons[source_id].set_status(status, detail)
+        if source_id in self._rows:
+            self._rows[source_id].set_status(status, detail)
+
+    def _refresh_all_timestamps(self) -> None:
+        for row in self._rows.values():
+            row.refresh_timestamp()
