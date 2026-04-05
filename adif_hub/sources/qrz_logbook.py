@@ -186,7 +186,7 @@ class QrzLogbookSource(BaseSource):
                 total = self._fetch_all_new()
                 if total:
                     log.info("QRZ.com: %d QSO(s) abgerufen", total)
-                self._set_active(f"Zuletzt: {total} QSO(s)")
+                self._set_status(SourceStatus.ACTIVE, f"Zuletzt: {total} QSO(s)")
             except PermissionError as exc:
                 self._set_error(str(exc))
                 return          # no point retrying with wrong key
