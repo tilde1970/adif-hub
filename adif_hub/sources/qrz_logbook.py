@@ -119,7 +119,9 @@ class QrzLogbookSource(BaseSource):
             headers={"User-Agent": _USER_AGENT},
         )
         with urllib.request.urlopen(req, timeout=30) as resp:
-            body = resp.read().decode()
+            raw = resp.read()
+            charset = resp.headers.get_content_charset() or "latin-1"
+            body = raw.decode(charset, errors="replace")
 
         result = _parse_response(body)
         status = result.get("RESULT", "").upper()

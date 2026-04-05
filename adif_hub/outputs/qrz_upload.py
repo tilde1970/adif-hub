@@ -89,7 +89,9 @@ class QrzUploadOutput(BaseOutput):
 
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                body = resp.read().decode("utf-8", errors="replace")
+                raw = resp.read()
+                charset = resp.headers.get_content_charset() or "latin-1"
+                body = raw.decode(charset, errors="replace")
         except OSError as exc:
             log.error("QRZ.com upload error: %s", exc)
             self._set_error(str(exc))
