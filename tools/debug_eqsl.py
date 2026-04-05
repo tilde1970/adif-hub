@@ -119,8 +119,42 @@ def main() -> None:
     print(f"Response len: {len(data)} chars")
     print()
 
-    # Check for server-side error messages
-    first_line = data.strip().splitlines()[0] if data.strip() else ""
+    stripped = data.strip()
+    first_line = stripped.splitlines()[0] if stripped else ""
+
+    # Detect HTML response — eQSL returns the login/error page when credentials fail
+    if "<html" in stripped[:200].lower() or "<title>" in stripped[:200].lower():
+        print("ERROR: eQSL returned an HTML page instead of ADIF.")
+        print("       This almost always means wrong username or password.")
+        print()
+        # Try to extract a useful error message from the HTML
+        import re
+        error_matches = re.findall(
+            r'(?:Error|Invalid|incorrect|not found|failed)[^<]{0,120}',
+            stripped, re.IGNORECASE
+        )
+        if error_matches:
+            print("  Error text found in HTML:")
+            for m in error_matches[:5]:
+                print(f"    → {m.strip()}")
+        else:
+            # Show a slice that usually contains the eQSL error paragraph
+            body_start = stripped.lower().find("<body")
+            snippet = stripped[body_start:body_start + 1000] if body_start >= 0 else stripped[:1000]
+            # Strip tags for readability
+            readable = re.sub(r'<[^>]+>', ' ', snippet)
+            readable = re.sub(r'\s+', ' ', readable).strip()
+            print("  Page text snippet:")
+            print(f"  {readable[:400]}")
+        print()
+        print("  → Check sources.eqsl.password in your config.yaml")
+        print("     (eQSL uses the website login password, not a callsign)")
+        print()
+        print(f"  → Also reset the state file after fixing credentials:")
+        print(f"       rm ~/.local/share/adif_hub/eqsl_since.txt")
+        sys.exit(1)
+
+    # Plain-text error line
     if first_line.lower().startswith("error"):
         print(f"SERVER ERROR: {first_line}")
         print()
@@ -129,7 +163,7 @@ def main() -> None:
         sys.exit(1)
 
     print("=== Response preview (first 500 chars) ===")
-    print(data[:500])
+    print(stripped[:500])
     print("...")
     print()
 
