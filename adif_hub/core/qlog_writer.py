@@ -88,7 +88,11 @@ def qso_to_contacts_row(qso: QSO) -> dict:
         "rst_sent":         _f(qso, "rst_sent"),
         "rst_rcvd":         _f(qso, "rst_rcvd"),
         "name":             _f(qso, "name"),
+        # QLog displays name_intl / qth_intl in its table view, not name/qth.
+        # Always mirror the value so externally-written contacts appear correctly.
+        "name_intl":        _f(qso, "name"),
         "qth":              _f(qso, "qth"),
+        "qth_intl":         _f(qso, "qth"),
         "gridsquare":       _f(qso, "gridsquare"),
         "gridsquare_ext":   _f(qso, "gridsquare_ext"),
         "lat":              _f(qso, "lat"),
