@@ -381,6 +381,18 @@ class QsoStore:
                 ).fetchall()
         return [_row_to_qso(r) for r in rows]
 
+    def get_by_ids(self, db_ids: list[int]) -> list[QSO]:
+        """Return fresh QSO objects for the given primary keys (preserves order)."""
+        if not db_ids:
+            return []
+        placeholders = ",".join("?" * len(db_ids))
+        with self._rlock:
+            rows = self._rconn.execute(
+                f"SELECT * FROM qsos WHERE id IN ({placeholders})", db_ids
+            ).fetchall()
+        by_id = {row["id"]: _row_to_qso(row) for row in rows}
+        return [by_id[i] for i in db_ids if i in by_id]
+
     def delete(self, db_ids: list[int]) -> int:
         """Delete QSOs by their primary key. Returns the number of rows removed."""
         if not db_ids:

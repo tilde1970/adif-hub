@@ -602,14 +602,19 @@ class MainWindow(QMainWindow):
         QTableWidget sorts in-place (no proxy model), so every sort
         invalidates the indices stored in _row_by_key.  Scanning the
         table here is O(n) but only triggered by explicit sort actions.
+        Also keeps _all_qsos in sync with visual order so that
+        _rebuild_table_columns() repopulates from correct data.
         """
         self._row_by_key.clear()
+        new_all: list = []
         for r in range(self._table.rowCount()):
             item = self._table.item(r, 0)
             if item:
                 qso = item.data(Qt.ItemDataRole.UserRole)
                 if qso:
                     self._row_by_key[self._qso_key(qso)] = r
+                    new_all.append(qso)
+        self._all_qsos = new_all
 
     def _build_menu(self) -> None:
         bar = self.menuBar()
@@ -805,8 +810,6 @@ class MainWindow(QMainWindow):
     def _update_row(self, key: tuple, qso: QSO) -> None:
         """Refresh all cells of an existing row with updated QSO data."""
         row = self._row_by_key[key]
-        if row < len(self._all_qsos):
-            self._all_qsos[row] = qso
         for col, (_, attr) in enumerate(self._active_cols):
             text = self._cell_text(qso, attr)
             item = self._table.item(row, col)
@@ -938,6 +941,15 @@ class MainWindow(QMainWindow):
         """Write QSOs directly into QLog's SQLite contacts table."""
         from PyQt6.QtWidgets import QMessageBox
         from ..core.qlog_writer import write_qsos_to_qlog, _DEFAULT_DB
+
+        # Re-fetch QSOs from the store by db_id to guarantee we use the latest
+        # merged data (the in-memory UserRole reference can be stale after
+        # multiple merge cycles update different GUI rows).
+        db_ids = [q._db_id for q in qsos if q._db_id is not None]
+        fresh = self.hub.store.get_by_ids(db_ids)
+        # Keep any QSOs without a db_id as-is (shouldn't happen in practice)
+        orphans = [q for q in qsos if q._db_id is None]
+        qsos = fresh + orphans
 
         qlog_cfg = self._config.get("sources", {}).get("qlog", {})
         db_path = Path(qlog_cfg.get("db_path", str(_DEFAULT_DB))).expanduser()
