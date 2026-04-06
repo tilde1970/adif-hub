@@ -766,7 +766,7 @@ class MainWindow(QMainWindow):
         if qso._live:
             self._flush_pending()
             self._insert_rows([qso])
-            self._table.scrollToBottom()
+            self._table.scrollToTop()
             self.statusBar().showMessage(f"Last: {qso}", 5000)
             if self._tray:
                 self._tray.showMessage(
