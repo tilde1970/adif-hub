@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
     QHeaderView, QAbstractItemView, QMenuBar, QMenu,
     QSystemTrayIcon, QApplication,
     QDialog, QTreeWidget, QTreeWidgetItem, QDialogButtonBox,
+    QListWidget, QListWidgetItem, QScrollArea,
 )
 
 from ..core.hub import AdifHub, SourceStatus
@@ -910,6 +911,7 @@ class MainWindow(QMainWindow):
         if qrz_lookup_action or hq_lookup_action or qrzru_action:
             menu.addSeparator()
 
+        clear_fields_action = menu.addAction("Felder löschen…" + suffix)
         delete_action = menu.addAction("Löschen" + suffix)
 
         chosen = menu.exec(self._table.viewport().mapToGlobal(pos))
@@ -939,6 +941,9 @@ class MainWindow(QMainWindow):
 
         elif chosen == qrzru_action:
             self._run_callsign_lookup([q for _, q in qsos], "qrzru")
+
+        elif chosen == clear_fields_action:
+            self._clear_qso_fields([q for _, q in qsos])
 
         elif chosen == delete_action:
             self._delete_qsos(rows, [q for _, q in qsos])
@@ -994,6 +999,130 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self, "In QLog geschrieben", "\n".join(parts) or "Keine QSOs."
         )
+
+    def _clear_qso_fields(self, qsos: list[QSO]) -> None:
+        """Show a dialog to select individual fields for clearing."""
+        from dataclasses import fields as dc_fields
+        from PyQt6.QtWidgets import QMessageBox
+
+        # Fields that must not be cleared (identity / core)
+        _PROTECTED = frozenset({
+            "call", "qso_date", "time_on", "band", "mode",
+        })
+
+        # Collect all non-empty clearable fields across all selected QSOs.
+        # Key: field name → display label + example value
+        candidate: dict[str, str] = {}
+        for qso in qsos:
+            for f in dc_fields(qso):
+                if f.name.startswith("_") or f.name in ("extra",) | _PROTECTED:
+                    continue
+                val = getattr(qso, f.name)
+                if val is None or val == "":
+                    continue
+                label = f.name.replace("_", " ")
+                example = str(val)
+                if len(example) > 40:
+                    example = example[:37] + "…"
+                candidate[f.name] = f"{label}  =  {example}"
+            for k, v in qso.extra.items():
+                if v:
+                    example = str(v)
+                    if len(example) > 40:
+                        example = example[:37] + "…"
+                    candidate[f"extra:{k}"] = f"{k} (extra)  =  {example}"
+
+        if not candidate:
+            QMessageBox.information(self, "Felder löschen",
+                                    "Keine löschbaren Felder vorhanden.")
+            return
+
+        # Build dialog
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Felder löschen")
+        dlg.setMinimumWidth(420)
+        layout = QVBoxLayout(dlg)
+
+        n = len(qsos)
+        layout.addWidget(QLabel(
+            f"Felder zum Löschen wählen ({n} QSO{'s' if n != 1 else ''}):\n"
+            "Geschützte Felder (Rufzeichen, Datum, Band, Mode) sind nicht aufgeführt."
+        ))
+
+        lst = QListWidget()
+        lst.setAlternatingRowColors(True)
+        for key, label in sorted(candidate.items()):
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            lst.addItem(item)
+        layout.addWidget(lst)
+
+        # Select-all / none buttons
+        btn_row = QHBoxLayout()
+        btn_all = QPushButton("Alle auswählen")
+        btn_none = QPushButton("Keine")
+        btn_all.clicked.connect(
+            lambda: [lst.item(i).setCheckState(Qt.CheckState.Checked)
+                     for i in range(lst.count())])
+        btn_none.clicked.connect(
+            lambda: [lst.item(i).setCheckState(Qt.CheckState.Unchecked)
+                     for i in range(lst.count())])
+        btn_row.addWidget(btn_all)
+        btn_row.addWidget(btn_none)
+        btn_row.addStretch()
+        layout.addLayout(btn_row)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok |
+            QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        layout.addWidget(buttons)
+
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        # Collect chosen field names
+        to_clear = [
+            lst.item(i).data(Qt.ItemDataRole.UserRole)
+            for i in range(lst.count())
+            if lst.item(i).checkState() == Qt.CheckState.Checked
+        ]
+        if not to_clear:
+            return
+
+        # Apply to all selected QSOs
+        changed_count = 0
+        for qso in qsos:
+            changed = False
+            for key in to_clear:
+                if key.startswith("extra:"):
+                    ek = key[6:]
+                    if ek in qso.extra:
+                        del qso.extra[ek]
+                        changed = True
+                else:
+                    current = getattr(qso, key, None)
+                    if current is None or current == "":
+                        continue
+                    # Reset to None for Optional fields, "" for str fields
+                    reset = None if current is not None and not isinstance(
+                        current, str) else ""
+                    setattr(qso, key, reset)
+                    changed = True
+            if changed:
+                self.hub.store.insert_or_merge(qso)
+                changed_count += 1
+
+        if changed_count:
+            for qso in qsos:
+                key = self._qso_key(qso)
+                if key in self._row_by_key:
+                    self._update_row(key, qso)
+            self.statusBar().showMessage(
+                f"{len(to_clear)} Feld(er) bei {changed_count} QSO(s) gelöscht.",
+                4000)
 
     def _delete_qsos(self, rows: list[int], qsos: list[QSO]) -> None:
         """Remove QSOs from the store and from the table."""
