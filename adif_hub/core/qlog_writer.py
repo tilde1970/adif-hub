@@ -310,6 +310,35 @@ def write_qsos_to_qlog(qsos: list[QSO],
                     if existing_val is None or existing_val == "":
                         updates[col] = val
 
+                # Backfill _intl columns from the existing non-intl values when
+                # ADIF Hub itself doesn't carry the data (e.g. names that came
+                # from QLog's own callbook lookup but were never mirrored).
+                _intl_pairs = [
+                    ("name_intl",        "name"),
+                    ("qth_intl",         "qth"),
+                    ("country_intl",     "country"),
+                    ("comment_intl",     "comment"),
+                    ("notes_intl",       "notes"),
+                    ("rig_intl",         "rig"),
+                    ("my_name_intl",     "my_name"),
+                    ("my_rig_intl",      "my_rig"),
+                    ("my_city_intl",     "my_city"),
+                    ("my_country_intl",  "my_country"),
+                    ("my_sig_intl",      "my_sig"),
+                    ("my_sig_info_intl", "my_sig_info"),
+                    ("sig_intl",         "sig"),
+                    ("sig_info_intl",    "sig_info"),
+                ]
+                existing_keys = set(existing.keys())
+                for intl_col, base_col in _intl_pairs:
+                    if intl_col not in existing_keys:
+                        continue
+                    if existing[intl_col] is not None and existing[intl_col] != "":
+                        continue  # already filled
+                    base_val = existing[base_col] if base_col in existing_keys else None
+                    if base_val:
+                        updates[intl_col] = base_val
+
                 if updates:
                     set_clause = ", ".join(f'"{k}"=?' for k in updates)
                     conn.execute(
