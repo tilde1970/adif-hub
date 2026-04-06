@@ -16,7 +16,9 @@ log = logging.getLogger(__name__)
 
 _QRZ_URL    = "https://xmldata.qrz.com/xml/current/"
 _HAMQTH_URL = "https://www.hamqth.com/xml.php"
-_QRZRU_URL  = "https://www.qrz.ru/db/{}"
+_QRZRU_URL       = "https://www.qrz.ru/db/{}"
+_QRZRU_TRANS_URL = ("https://www-qrz-ru.translate.goog/db/{}"
+                    "?_x_tr_sl=ru&_x_tr_tl={lang}&_x_tr_hl={lang}")
 _AGENT      = "ADIF-Hub"
 _BROWSER_UA = ("Mozilla/5.0 (X11; Linux x86_64; rv:124.0) "
                "Gecko/20100101 Firefox/124.0")
@@ -268,8 +270,11 @@ class HamqthXmlLookup:
 #       …
 #   </div>
 #
-# Country (English) is available from the flag image URL:
+# Country (English) is also available from the flag image URL:
 #   <img src="/images/flags/48/Russia.png" …>
+#
+# For translated output the Google Translate proxy is used
+# (translate.goog), which renders the page server-side.
 #
 # Detailed fields (locator, CQ/ITU zone, etc.) require login and are
 # therefore not available via this scraper.
@@ -278,18 +283,29 @@ class HamqthXmlLookup:
 class QrzRuScraper:
     """Callsign lookup via QRZ.ru public HTML pages.
 
-    No account or credentials required. Extracts name, QTH, region, and
-    country from ``https://www.qrz.ru/db/<CALLSIGN>``.
+    No account or credentials required.  Fetches via the Google Translate
+    proxy so that city, region and country names arrive in the requested
+    target language (default: ``"de"`` for German).
+
+    Pass ``lang=None`` to fetch the original Russian page.
     """
 
-    def __init__(self, timeout: float = 10.0) -> None:
+    def __init__(self, timeout: float = 10.0, lang: str | None = "de") -> None:
         self.timeout = timeout
+        self.lang = lang  # BCP-47 language tag, e.g. "de", "en", or None
+
+    def _build_url(self, callsign: str) -> str:
+        cs = urllib.parse.quote(callsign.upper())
+        if self.lang:
+            return _QRZRU_TRANS_URL.format(cs, lang=self.lang)
+        return _QRZRU_URL.format(cs)
 
     def lookup(self, callsign: str) -> dict[str, str]:
         """Return a dict of QSO attr → value, or {} if not found."""
-        url = _QRZRU_URL.format(urllib.parse.quote(callsign.upper()))
+        url = self._build_url(callsign)
+        accept = f"{self.lang},ru;q=0.8,en;q=0.5" if self.lang else "ru,en"
         req = urllib.request.Request(
-            url, headers={"User-Agent": _BROWSER_UA, "Accept-Language": "ru,en"})
+            url, headers={"User-Agent": _BROWSER_UA, "Accept-Language": accept})
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 body = resp.read().decode("utf-8", errors="replace")
@@ -312,7 +328,8 @@ class QrzRuScraper:
         data: dict[str, str] = {}
 
         # ── Name ──────────────────────────────────────────────────────
-        # Primary: first <b> inside the Verdana-font info div
+        # First <b> inside the Verdana-font info div.
+        # Names are proper nouns — Google Translate leaves them unchanged.
         #   <div style="font-family:Verdana,..."><b>Имя Фамилия</b>
         m = re.search(
             r'font-family\s*:\s*Verdana[^"\']*["\'][^>]*>\s*<b>(.*?)</b>',
@@ -331,30 +348,36 @@ class QrzRuScraper:
                 if name:
                     data["name"] = name
 
-        # ── Country (English) ─────────────────────────────────────────
-        # /images/flags/48/Russia.png  →  "Russia"
-        m = re.search(r"/images/flags/\d+/([^.\"']+)\.png", html)
-        if m:
-            data["country"] = m.group(1)
-
-        # Russian country name used to strip it from the location line
-        # <div style="float:right;…"><img …> <b>Россия</b>
-        m = re.search(
+        # ── Country ───────────────────────────────────────────────────
+        # Translated page: <b>Russland</b> next to the flag image.
+        # Original page:   <b>Россия</b>   (Russian)
+        # Flag URL always carries the English name: /images/flags/48/Russia.png
+        m_flag = re.search(r"/images/flags/\d+/([^.\"']+)\.png", html)
+        # <div style="float:right;…"><img …> <b>…</b>
+        m_ctry = re.search(
             r"float\s*:\s*right[^>]*>.*?<b>(.*?)</b>",
             html, re.DOTALL | re.IGNORECASE)
-        country_ru = re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
+        country_local = re.sub(r"\s+", " ", m_ctry.group(1)).strip() if m_ctry else ""
+
+        if country_local:
+            # Use the translated (or Russian) name from the page
+            data["country"] = country_local
+        elif m_flag:
+            # Fallback: English name from flag URL
+            data["country"] = m_flag.group(1)
 
         # ── QTH / Region ──────────────────────────────────────────────
-        # Text node after </b><br> in the Verdana div:
-        #   "Балашиха,    Московская обл.    Россия"
+        # Text node after </b><br> in the Verdana div.
+        # Translated:  "Balashikha,  Oblast Moskau  Russland"
+        # Original:    "Балашиха,    Московская обл.    Россия"
         m = re.search(
             r"font-family\s*:\s*Verdana[^\"']*[\"'][^>]*>.*?</b>\s*<br[^>]*>\s*(.*?)\s*<br",
             html, re.DOTALL | re.IGNORECASE)
         if m:
             loc = re.sub(r"\s+", " ", m.group(1)).strip()
-            # Strip Russian country name from the end
-            if country_ru and loc.endswith(country_ru):
-                loc = loc[: -len(country_ru)].strip()
+            # Strip country name from the end (whatever language it's in)
+            if country_local and loc.endswith(country_local):
+                loc = loc[: -len(country_local)].strip()
             if "," in loc:
                 city, region = loc.split(",", 1)
                 data["qth"] = city.strip()
