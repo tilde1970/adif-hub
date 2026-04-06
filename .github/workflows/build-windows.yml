@@ -1,0 +1,90 @@
+name: Build Windows Executable
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install pyinstaller pillow
+          pip install -r requirements.txt
+
+      - name: Generate .ico from Python icon resource
+        shell: python
+        run: |
+          import sys, os
+          sys.path.insert(0, '.')
+          os.makedirs('resources', exist_ok=True)
+          try:
+              from adif_hub.resources.icon import make_icon
+              from PIL import Image
+              import io
+              qicon = make_icon(256)
+              # Save each size as PNG via QPixmap, collect into .ico
+              sizes = [16, 32, 48, 64, 128, 256]
+              images = []
+              for size in sizes:
+                  px = qicon.pixmap(size, size)
+                  ba = __import__('PyQt6.QtCore', fromlist=['QByteArray']).QByteArray()
+                  buf = __import__('PyQt6.QtCore', fromlist=['QBuffer']).QBuffer(ba)
+                  buf.open(__import__('PyQt6.QtCore', fromlist=['QIODevice']).QIODevice.OpenModeFlag.WriteOnly)
+                  px.save(buf, 'PNG')
+                  img = Image.open(io.BytesIO(bytes(ba)))
+                  images.append(img)
+              images[0].save('resources/icon.ico', format='ICO',
+                             append_images=images[1:],
+                             sizes=[(s, s) for s in sizes])
+              print("icon.ico generated successfully")
+          except Exception as e:
+              print(f"Icon generation failed ({e}), continuing without custom icon")
+
+      - name: Build with PyInstaller
+        shell: pwsh
+        run: |
+          $iconArg = if (Test-Path "resources\icon.ico") { "--icon=resources\icon.ico" } else { "" }
+          $cmd = @(
+            "pyinstaller",
+            "--name", "ADIF-Hub",
+            "--onedir",
+            "--windowed",
+            "--hidden-import", "PyQt6.sip",
+            "--hidden-import", "PyQt6.QtSvg",
+            "--collect-all", "PyQt6",
+            "--add-data", "config/config.yaml;config"
+          )
+          if ($iconArg) { $cmd += $iconArg }
+          $cmd += "main.py"
+          & $cmd[0] $cmd[1..$cmd.Length]
+
+      - name: Zip the output
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist\ADIF-Hub\* -DestinationPath ADIF-Hub-Windows.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ADIF-Hub-Windows
+          path: ADIF-Hub-Windows.zip
+
+      - name: Upload to Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ADIF-Hub-Windows.zip

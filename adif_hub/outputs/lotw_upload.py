@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 import queue
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -33,6 +34,22 @@ from ..core.qso import QSO
 from .base import BaseOutput
 
 log = logging.getLogger(__name__)
+
+
+def _default_tqsl_path() -> str:
+    """Return the platform-appropriate default tqsl executable path."""
+    if sys.platform == "win32":
+        # tQSL installs to Program Files (x86) by default on Windows
+        candidates = [
+            Path(r"C:\Program Files (x86)\ARRL\tQSL\tqsl.exe"),
+            Path(r"C:\Program Files\ARRL\tQSL\tqsl.exe"),
+        ]
+        for p in candidates:
+            if p.exists():
+                return str(p)
+        return "tqsl.exe"   # fallback: hope it's on PATH
+    return "tqsl"           # Linux/macOS: expected on PATH
+
 
 # Hard upper-bound for a single tqsl run.  Most uploads finish in < 10 s;
 # 120 s leaves ample headroom for slow LoTW servers without blocking forever.
@@ -47,13 +64,13 @@ class LotwUploadOutput(BaseOutput):
     def __init__(self,
                  hub: AdifHub,
                  station_location: str,
-                 tqsl_path: str = "tqsl",
+                 tqsl_path: str = "",
                  batch_size: int = 1,
                  batch_timeout_s: float = 5.0,
                  passphrase: str = "") -> None:
         super().__init__(hub, "lotw_upload")
         self.station_location = station_location
-        self.tqsl_path = tqsl_path
+        self.tqsl_path = tqsl_path or _default_tqsl_path()
         self.batch_size = batch_size
         self.batch_timeout = batch_timeout_s
         self._passphrase = passphrase
