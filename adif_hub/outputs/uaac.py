@@ -29,8 +29,13 @@ class UaacOutput(BaseOutput):
         self.min_sources = min_sources
         self._lock = threading.Lock()
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        # Pre-populate with all QSOs already in the store
-        self._qsos: list[QSO] = hub.store.get_all(min_sources=min_sources)
+        # Keyed by _db_id so that merge-updates overwrite instead of duplicate.
+        # QSOs without a db_id (shouldn't happen in practice) are keyed by object id.
+        initial = hub.store.get_all(min_sources=min_sources)
+        self._qsos: dict[int, QSO] = {
+            (q._db_id if q._db_id is not None else id(q)): q
+            for q in initial
+        }
         if self._qsos:
             self._write()
         self._set_status(SourceStatus.ACTIVE,
@@ -43,9 +48,10 @@ class UaacOutput(BaseOutput):
     def handle(self, qso: QSO) -> None:
         if self.min_sources > 1 and qso._merged < self.min_sources - 1:
             return
+        key = qso._db_id if qso._db_id is not None else id(qso)
         try:
             with self._lock:
-                self._qsos.append(qso)
+                self._qsos[key] = qso
                 self._write()
             self._set_active(f"{len(self._qsos)} QSOs")
         except Exception as exc:
@@ -54,14 +60,15 @@ class UaacOutput(BaseOutput):
 
     def _write(self) -> None:
         """Rewrite the entire ADIF file (called under lock)."""
-        count = AdifWriter.write_file(self.path, self._qsos,
+        count = AdifWriter.write_file(self.path, list(self._qsos.values()),
                                       program_id="ADIF Hub UAAC")
         log.debug("UAAC export: %d QSOs → %s", count, self.path)
 
     def export_snapshot(self, path: str | Path | None = None) -> str:
         """Return current QSOs as an ADIF string (or write to path)."""
         with self._lock:
-            text = AdifWriter.write_string(self._qsos, program_id="ADIF Hub UAAC")
+            text = AdifWriter.write_string(list(self._qsos.values()),
+                                           program_id="ADIF Hub UAAC")
         if path:
             Path(path).write_text(text, encoding="utf-8")
         return text
