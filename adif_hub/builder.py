@@ -208,4 +208,15 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
         hub.add_output(o.handle)
         outputs.append(o)
 
+    hleu = out.get("hamlogeu_upload", {})
+    if hleu.get("enabled", False) and hleu.get("api_key"):
+        from .outputs.hamlogeu_upload import HamlogeuUploadOutput
+        o = HamlogeuUploadOutput(
+            hub,
+            api_key=hleu["api_key"],
+            callsign=hleu.get("callsign", ""),
+        )
+        hub.add_output(o.handle)
+        outputs.append(o)
+
     return outputs

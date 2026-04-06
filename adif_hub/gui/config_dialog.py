@@ -159,6 +159,7 @@ class ConfigDialog(QDialog):
         tabs.addTab(self._tab_clublog(),      "Club Log")
         tabs.addTab(self._tab_qrz_logbook(),  "QRZ.com")
         tabs.addTab(self._tab_hamqth(),       "HamQTH")
+        tabs.addTab(self._tab_hamlogeu(),     "HamLog.eu")
         tabs.addTab(self._tab_wavelog(),      "Wavelog")
         tabs.addTab(self._tab_outputs(),      "Ausgaben")
         tabs.addTab(self._tab_logging(),      "Logging")
@@ -386,6 +387,25 @@ class ConfigDialog(QDialog):
             "<small>Dieselben Zugangsdaten werden auch für den "
             "Rufzeichen-Lookup (Rechtsklickmenü) verwendet.</small>"
         ))
+        layout.addWidget(ul_box)
+        layout.addStretch()
+        return w
+
+    def _tab_hamlogeu(self) -> QWidget:
+        w = QWidget()
+        layout = QVBoxLayout(w)
+
+        ul_box = QGroupBox("HamLog.eu — Upload")
+        hf = QFormLayout(ul_box)
+        self._hleu_enabled = QCheckBox("HamLog.eu Upload aktivieren")
+        hf.addRow(self._hleu_enabled)
+        self._hleu_key = QLineEdit()
+        self._hleu_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self._hleu_key.setPlaceholderText("API-Key (Konto → Einstellungen → API)")
+        hf.addRow("API-Key:", self._hleu_key)
+        self._hleu_call = QLineEdit()
+        self._hleu_call.setPlaceholderText("Dein Rufzeichen")
+        hf.addRow("Rufzeichen:", self._hleu_call)
         layout.addWidget(ul_box)
         layout.addStretch()
         return w
@@ -751,6 +771,12 @@ class ConfigDialog(QDialog):
         self._set(self._hq_pass, hq.get("password"))
         self._set(self._hq_call, hq.get("callsign"))
 
+        # HamLog.eu Upload (output)
+        hleu = out.get("hamlogeu_upload", {})
+        self._hleu_enabled.setChecked(hleu.get("enabled", False))
+        self._set(self._hleu_key,  hleu.get("api_key"))
+        self._set(self._hleu_call, hleu.get("callsign"))
+
         # Outputs
         a = out.get("adif_file", {})
         self._out_adif_enabled.setChecked(a.get("enabled", True))
@@ -909,6 +935,11 @@ class ConfigDialog(QDialog):
                 "username": self._hq_user.text().strip(),
                 "password": self._hq_pass.text(),
                 "callsign": self._hq_call.text().strip().upper(),
+            },
+            "hamlogeu_upload": {
+                "enabled":  self._hleu_enabled.isChecked(),
+                "api_key":  self._hleu_key.text().strip(),
+                "callsign": self._hleu_call.text().strip().upper(),
             },
         }
         cfg["logging"] = {

@@ -114,6 +114,11 @@ outputs:
     password: ""             # HamQTH.com password
     callsign: ""             # your callsign
 
+  hamlogeu_upload:
+    enabled: false
+    api_key: ""              # HamLog.eu API key (Konto → Einstellungen → API)
+    callsign: ""             # your callsign
+
 store:
   db_path: "~/.local/share/adif_hub/qsos.db"
   # Two QSOs are duplicates if same CALL+BAND+MODE within this many seconds
