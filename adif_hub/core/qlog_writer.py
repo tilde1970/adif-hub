@@ -112,7 +112,13 @@ def qso_to_contacts_row(qso: QSO) -> dict:
         "comment":          _f(qso, "comment"),
         "notes":            _f(qso, "notes"),
         "station_callsign": _f(qso, "station_callsign"),
-        "operator":         _f(qso, "operator"),
+        # QLog only displays name/qth in the table view for contacts that have
+        # 'operator' set (filled by QLog's own logging pipeline from the station
+        # profile).  Fall back to station_callsign so externally-written records
+        # are treated the same as live-logged ones.
+        "operator":         (_f(qso, "operator")
+                             or _f(qso, "station_callsign")
+                             or None),
         "owner_callsign":   _f(qso, "owner_callsign"),
         "rig":              _f(qso, "rig"),
         "my_gridsquare":    _f(qso, "my_gridsquare"),
@@ -235,8 +241,25 @@ def write_qsos_to_qlog(qsos: list[QSO],
             ),
         )
 
+        # Pre-load DXCC → continent mapping from QLog's own table so we can
+        # fill 'cont' for QSOs that don't have it.  QLog needs 'cont' to be
+        # set before it will show name/qth in its table view.
+        dxcc_cont: dict[int, str] = {}
+        try:
+            for r in conn.execute(
+                "SELECT dxcc, cont FROM dxcc_entities_ad1c WHERE cont IS NOT NULL"
+            ).fetchall():
+                dxcc_cont[int(r[0])] = r[1]
+        except Exception:
+            pass  # table absent in very old QLog versions — ignore
+
         for qso in qsos:
             row = qso_to_contacts_row(qso)
+            # Fill 'cont' from QLog's DXCC table when missing
+            if not row.get("cont") and row.get("dxcc"):
+                cont = dxcc_cont.get(int(row["dxcc"]))
+                if cont:
+                    row["cont"] = cont
             start_time = row.get("start_time")
 
             # Check whether this contact already exists in QLog
