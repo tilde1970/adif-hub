@@ -90,7 +90,7 @@ class ClublogSource(BaseSource):
 
     def _stop(self) -> None:
         if self._thread:
-            self._thread.join(timeout=5)
+            self._thread.join(timeout=2)
 
     def _run(self) -> None:
         while self._active:

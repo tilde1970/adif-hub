@@ -79,7 +79,7 @@ class QrzLogbookSource(BaseSource):
 
     def _stop(self) -> None:
         if self._thread:
-            self._thread.join(timeout=5)
+            self._thread.join(timeout=2)
 
     # ------------------------------------------------------------------
     # State persistence
@@ -194,9 +194,5 @@ class QrzLogbookSource(BaseSource):
                 log.exception("QRZ.com fetch error")
                 self._set_error(str(exc))
 
-            # Sleep until next poll, checking _active every 10 s
-            sleep_s = self.poll_hours * 3600
-            slept = 0.0
-            while self._active and slept < sleep_s:
-                time.sleep(min(10.0, sleep_s - slept))
-                slept += 10.0
+            # Sleep until next poll (wakes immediately when stop() is called)
+            self._stop_event.wait(self.poll_hours * 3600)

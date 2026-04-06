@@ -102,12 +102,12 @@ class LotwSource(BaseSource):
 
     def _stop(self) -> None:
         if self._thread:
-            self._thread.join(timeout=5)
+            self._thread.join(timeout=2)
 
     def _run(self) -> None:
         while self._active:
             self._fetch()
-            time.sleep(self.poll_hours * 3600)
+            self._stop_event.wait(self.poll_hours * 3600)
 
     def _fetch(self) -> None:
         self._set_status(SourceStatus.CONNECTING, "Fetching…")
@@ -176,12 +176,12 @@ class EqslSource(BaseSource):
 
     def _stop(self) -> None:
         if self._thread:
-            self._thread.join(timeout=5)
+            self._thread.join(timeout=2)
 
     def _run(self) -> None:
         while self._active:
             self._fetch()
-            time.sleep(self.poll_hours * 3600)
+            self._stop_event.wait(self.poll_hours * 3600)
 
     def _fetch(self) -> None:
         self._set_status(SourceStatus.CONNECTING, "Fetching…")
