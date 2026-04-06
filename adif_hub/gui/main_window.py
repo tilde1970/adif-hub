@@ -904,7 +904,10 @@ class MainWindow(QMainWindow):
             hq_lookup_action = menu.addAction(
                 "Rufzeichen nachschlagen → HamQTH" + suffix)
 
-        if qrz_lookup_action or hq_lookup_action:
+        # QRZ.ru — always available, no credentials required
+        qrzru_action = menu.addAction("Rufzeichen nachschlagen → QRZ.ru" + suffix)
+
+        if qrz_lookup_action or hq_lookup_action or qrzru_action:
             menu.addSeparator()
 
         delete_action = menu.addAction("Löschen" + suffix)
@@ -933,6 +936,9 @@ class MainWindow(QMainWindow):
 
         elif chosen == hq_lookup_action:
             self._run_callsign_lookup([q for _, q in qsos], "hamqth")
+
+        elif chosen == qrzru_action:
+            self._run_callsign_lookup([q for _, q in qsos], "qrzru")
 
         elif chosen == delete_action:
             self._delete_qsos(rows, [q for _, q in qsos])
@@ -1039,12 +1045,15 @@ class MainWindow(QMainWindow):
     def _run_callsign_lookup(self, qsos: list[QSO], service: str) -> None:
         """Look up callsign data for a list of QSOs in a background thread."""
         import threading
-        from ..utils.callsign_lookup import QrzXmlLookup, HamqthXmlLookup
+        from ..utils.callsign_lookup import QrzXmlLookup, HamqthXmlLookup, QrzRuScraper
 
         if service == "qrz":
             cfg = self._config.get("sources", {}).get("qrz_logbook", {})
             lookup = QrzXmlLookup(cfg["username"], cfg["password"])
             label = "QRZ.com"
+        elif service == "qrzru":
+            lookup = QrzRuScraper()
+            label = "QRZ.ru"
         else:
             cfg = self._config.get("outputs", {}).get("hamqth_upload", {})
             lookup = HamqthXmlLookup(cfg["username"], cfg["password"])

@@ -1,21 +1,26 @@
-"""Callsign lookup via QRZ.com XML API and HamQTH XML API.
+"""Callsign lookup via QRZ.com XML API, HamQTH XML API, and QRZ.ru HTML.
 
-Both classes cache the session key and refresh it automatically on timeout.
-Only stdlib dependencies (urllib, xml.etree.ElementTree).
+Only stdlib dependencies (urllib, xml.etree.ElementTree, html.parser, re).
 """
 
 from __future__ import annotations
 
 import logging
+import re
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from html.parser import HTMLParser
 
 log = logging.getLogger(__name__)
 
 _QRZ_URL    = "https://xmldata.qrz.com/xml/current/"
 _HAMQTH_URL = "https://www.hamqth.com/xml.php"
+_QRZRU_URL  = "https://www.qrz.ru/db/{}"
 _AGENT      = "ADIF-Hub"
+_BROWSER_UA = ("Mozilla/5.0 (X11; Linux x86_64; rv:124.0) "
+               "Gecko/20100101 Firefox/124.0")
 
 
 def _find_local(parent: ET.Element, local_name: str) -> ET.Element | None:
@@ -248,4 +253,125 @@ class HamqthXmlLookup:
                 data[qso_attr] = val
 
         log.debug("HamQTH %s: %d Felder gefunden", callsign, len(data))
+        return data
+
+
+# ---------------------------------------------------------------------------
+# QRZ.ru — public HTML scraper (no credentials required)
+# ---------------------------------------------------------------------------
+
+# Lowercase Russian / English table label (without trailing colon)
+# → QSO attribute name
+_QRZRU_LABELS: dict[str, str] = {
+    "имя":                  "name",
+    "фио":                  "name",
+    "name":                 "name",
+    "город":                "qth",
+    "населённый пункт":     "qth",
+    "qth":                  "qth",
+    "регион":               "state",
+    "oblast":               "state",
+    "локатор":              "gridsquare",
+    "maidenhead":           "gridsquare",
+    "grid":                 "gridsquare",
+    "грид":                 "gridsquare",
+    "страна":               "country",
+    "country":              "country",
+    "dxcc":                 "dxcc",
+    "cq зона":              "cqz",
+    "cq zone":              "cqz",
+    "itu зона":             "ituz",
+    "itu zone":             "ituz",
+    "iota":                 "iota",
+    "e-mail":               "email",
+    "email":                "email",
+    "web":                  "web",
+    "сайт":                 "web",
+}
+
+
+class _CellCollector(HTMLParser):
+    """Collect visible text of every <td>/<th> cell in document order."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.cells: list[str] = []
+        self._buf: list[str] = []
+        self._depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        if tag in ("td", "th"):
+            self._depth += 1
+            if self._depth == 1:
+                self._buf = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("td", "th"):
+            self._depth -= 1
+            if self._depth == 0:
+                self.cells.append("".join(self._buf).strip())
+
+    def handle_data(self, data: str) -> None:
+        if self._depth > 0:
+            self._buf.append(data)
+
+
+class QrzRuScraper:
+    """Callsign lookup via QRZ.ru public HTML pages.
+
+    No account or credentials required. Parses the label-value table on
+    ``https://www.qrz.ru/db/<CALLSIGN>``.
+    """
+
+    def __init__(self, timeout: float = 10.0) -> None:
+        self.timeout = timeout
+
+    def lookup(self, callsign: str) -> dict[str, str]:
+        """Return a dict of QSO attr → value, or {} if not found."""
+        url = _QRZRU_URL.format(urllib.parse.quote(callsign.upper()))
+        req = urllib.request.Request(
+            url, headers={"User-Agent": _BROWSER_UA, "Accept-Language": "ru,en"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                body = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                log.debug("QRZ.ru: %s nicht gefunden", callsign)
+                return {}
+            raise
+
+        # Quick sanity check — login redirect or "not found" page
+        if "не найден" in body.lower() or "/login" in body[:2000].lower():
+            log.debug("QRZ.ru: %s nicht gefunden oder Login erforderlich",
+                      callsign)
+            return {}
+
+        return self._parse(body, callsign)
+
+    def _parse(self, html: str, callsign: str) -> dict[str, str]:
+        p = _CellCollector()
+        p.feed(html)
+        cells = p.cells
+
+        data: dict[str, str] = {}
+        _label_set = set(_QRZRU_LABELS)
+
+        for i, raw_label in enumerate(cells[:-1]):
+            # Normalise: strip colon + whitespace, lowercase
+            label = re.sub(r"\s+", " ",
+                           raw_label.rstrip(":").strip().lower())
+            qso_attr = _QRZRU_LABELS.get(label)
+            if not qso_attr or qso_attr in data:
+                continue
+            value = cells[i + 1].strip()
+            if not value:
+                continue
+            # Skip if the next cell itself looks like a known label (no value)
+            next_label = re.sub(r"\s+", " ",
+                                value.rstrip(":").strip().lower())
+            if next_label in _label_set:
+                continue
+            data[qso_attr] = value
+
+        log.debug("QRZ.ru %s: %d Felder gefunden", callsign, len(data))
         return data
