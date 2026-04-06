@@ -955,7 +955,7 @@ class MainWindow(QMainWindow):
         db_path = Path(qlog_cfg.get("db_path", str(_DEFAULT_DB))).expanduser()
 
         try:
-            inserted, merged, skipped, max_id, backup_path, skip_details = \
+            inserted, merged, skipped, max_id, backup_path = \
                 write_qsos_to_qlog(qsos, db_path, backup=do_backup)
         except FileNotFoundError as exc:
             QMessageBox.warning(self, "QLog", str(exc))
@@ -981,12 +981,10 @@ class MainWindow(QMainWindow):
         if merged:
             parts.append(f"{merged} QSO(s) mit fehlenden Feldern ergänzt")
         if skipped:
-            parts.append(f"{skipped} QSO(s) bereits vollständig – übersprungen")
-            if skip_details:
-                parts.append("")
-                parts.append("Details (Hub-Wert → QLog-Wert):")
-                for detail in skip_details:
-                    parts.append(detail)
+            parts.append(
+                f"{skipped} QSO(s) bereits in QLog vorhanden und vollständig "
+                f"(QLog neu starten um Änderungen zu sehen)"
+            )
         QMessageBox.information(
             self, "In QLog geschrieben", "\n".join(parts) or "Keine QSOs."
         )
