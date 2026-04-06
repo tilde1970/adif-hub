@@ -88,8 +88,9 @@ def qso_to_contacts_row(qso: QSO) -> dict:
         "rst_sent":         _f(qso, "rst_sent"),
         "rst_rcvd":         _f(qso, "rst_rcvd"),
         "name":             _f(qso, "name"),
-        # QLog displays name_intl / qth_intl in its table view, not name/qth.
-        # Always mirror the value so externally-written contacts appear correctly.
+        # QLog displays *_intl columns in its table view.  Mirror every text
+        # field to its _intl counterpart so externally-written contacts appear
+        # exactly like contacts logged via QLog's own pipeline.
         "name_intl":        _f(qso, "name"),
         "qth":              _f(qso, "qth"),
         "qth_intl":         _f(qso, "qth"),
@@ -99,6 +100,7 @@ def qso_to_contacts_row(qso: QSO) -> dict:
         "lon":              _f(qso, "lon"),
         "dxcc":             _int_or_none(_f(qso, "dxcc")),
         "country":          _f(qso, "country"),
+        "country_intl":     _f(qso, "country"),
         "cont":             _f(qso, "cont"),
         "cqz":              _int_or_none(_f(qso, "cqz")),
         "ituz":             _int_or_none(_f(qso, "ituz")),
@@ -114,7 +116,9 @@ def qso_to_contacts_row(qso: QSO) -> dict:
         "eqsl_qslrdate":    _f(qso, "eqsl_qslrdate"),
         "eqsl_qslsdate":    _f(qso, "eqsl_qslsdate"),
         "comment":          _f(qso, "comment"),
+        "comment_intl":     _f(qso, "comment"),
         "notes":            _f(qso, "notes"),
+        "notes_intl":       _f(qso, "notes"),
         "station_callsign": _f(qso, "station_callsign"),
         # QLog only displays name/qth in the table view for contacts that have
         # 'operator' set (filled by QLog's own logging pipeline from the station
@@ -125,11 +129,14 @@ def qso_to_contacts_row(qso: QSO) -> dict:
                              or None),
         "owner_callsign":   _f(qso, "owner_callsign"),
         "rig":              _f(qso, "rig"),
+        "rig_intl":         _f(qso, "rig"),
         "my_gridsquare":    _f(qso, "my_gridsquare"),
         "my_gridsquare_ext":_f(qso, "my_gridsquare_ext"),
         "my_city":          _f(qso, "my_city"),
+        "my_city_intl":     _f(qso, "my_city"),
         "my_cnty":          _f(qso, "my_cnty"),
         "my_country":       _f(qso, "my_country"),
+        "my_country_intl":  _f(qso, "my_country"),
         "my_cq_zone":       _int_or_none(qso.my_cq_zone),
         "my_itu_zone":      _int_or_none(qso.my_itu_zone),
         "my_dxcc":          _int_or_none(qso.my_dxcc),
@@ -137,9 +144,13 @@ def qso_to_contacts_row(qso: QSO) -> dict:
         "my_lat":           _f(qso, "my_lat"),
         "my_lon":           _f(qso, "my_lon"),
         "my_name":          _f(qso, "my_name"),
+        "my_name_intl":     _f(qso, "my_name"),
         "my_rig":           _f(qso, "my_rig"),
+        "my_rig_intl":      _f(qso, "my_rig"),
         "my_sig":           _f(qso, "my_sig"),
+        "my_sig_intl":      _f(qso, "my_sig"),
         "my_sig_info":      _f(qso, "my_sig_info"),
+        "my_sig_info_intl": _f(qso, "my_sig_info"),
         "my_sota_ref":      _f(qso, "my_sota_ref"),
         "my_state":         _f(qso, "my_state"),
         "my_arrl_sect":     _f(qso, "my_arrl_sect"),
@@ -149,7 +160,9 @@ def qso_to_contacts_row(qso: QSO) -> dict:
         "wwff_ref":         _f(qso, "wwff_ref"),
         "pota_ref":         _f(qso, "pota_ref"),
         "sig":              _f(qso, "sig"),
+        "sig_intl":         _f(qso, "sig"),
         "sig_info":         _f(qso, "sig_info"),
+        "sig_info_intl":    _f(qso, "sig_info"),
         "prop_mode":        _f(qso, "prop_mode"),
         "sat_name":         _f(qso, "sat_name"),
         "sat_mode":         _f(qso, "sat_mode"),
