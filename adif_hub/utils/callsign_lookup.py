@@ -258,6 +258,55 @@ class HamqthXmlLookup:
 
 
 # ---------------------------------------------------------------------------
+# Cyrillic → Latin transliteration (GOST 7.79-2000 System B / BGN-PCGN)
+# ---------------------------------------------------------------------------
+
+_CYR_MAP: dict[str, str] = {
+    "А": "A",  "а": "a",
+    "Б": "B",  "б": "b",
+    "В": "V",  "в": "v",
+    "Г": "G",  "г": "g",
+    "Д": "D",  "д": "d",
+    "Е": "E",  "е": "e",
+    "Ё": "Yo", "ё": "yo",
+    "Ж": "Zh", "ж": "zh",
+    "З": "Z",  "з": "z",
+    "И": "I",  "и": "i",
+    "Й": "Y",  "й": "y",
+    "К": "K",  "к": "k",
+    "Л": "L",  "л": "l",
+    "М": "M",  "м": "m",
+    "Н": "N",  "н": "n",
+    "О": "O",  "о": "o",
+    "П": "P",  "п": "p",
+    "Р": "R",  "р": "r",
+    "С": "S",  "с": "s",
+    "Т": "T",  "т": "t",
+    "У": "U",  "у": "u",
+    "Ф": "F",  "ф": "f",
+    "Х": "Kh", "х": "kh",
+    "Ц": "Ts", "ц": "ts",
+    "Ч": "Ch", "ч": "ch",
+    "Ш": "Sh", "ш": "sh",
+    "Щ": "Shch", "щ": "shch",
+    "Ъ": "",   "ъ": "",   # hard sign – omit
+    "Ы": "Y",  "ы": "y",
+    "Ь": "",   "ь": "",   # soft sign – omit
+    "Э": "E",  "э": "e",
+    "Ю": "Yu", "ю": "yu",
+    "Я": "Ya", "я": "ya",
+}
+
+
+def _translit(text: str) -> str:
+    """Transliterate Cyrillic characters to Latin (GOST 7.79 / BGN-PCGN).
+
+    Non-Cyrillic characters are passed through unchanged.
+    """
+    return "".join(_CYR_MAP.get(ch, ch) for ch in text)
+
+
+# ---------------------------------------------------------------------------
 # QRZ.ru — public HTML scraper (no credentials required)
 # ---------------------------------------------------------------------------
 #
@@ -371,22 +420,24 @@ class QrzRuScraper:
                     data["name"] = name
 
         # ── Country ───────────────────────────────────────────────────
-        # Translated page: <b>Russland</b> next to the flag image.
-        # Original page:   <b>Россия</b>   (Russian)
         # Flag URL always carries the English name: /images/flags/48/Russia.png
+        # <div style="float:right;…"><img …> <b>Russland / Россия</b>
         m_flag = re.search(r"/images/flags/\d+/([^.\"']+)\.png", html)
-        # <div style="float:right;…"><img …> <b>…</b>
         m_ctry = re.search(
             r"float\s*:\s*right[^>]*>.*?<b>(.*?)</b>",
             html, re.DOTALL | re.IGNORECASE)
         country_local = re.sub(r"\s+", " ", m_ctry.group(1)).strip() if m_ctry else ""
 
-        if country_local:
-            # Use the translated (or Russian) name from the page
+        if m_flag:
+            flag_country = m_flag.group(1)   # e.g. "Russia" (always English)
+            # Prefer the translated name from the page (<b>Russland</b>)
+            # when it doesn't contain Cyrillic — otherwise use the flag URL.
+            if country_local and not any(ch in _CYR_MAP for ch in country_local):
+                data["country"] = country_local  # translated: "Russland"
+            else:
+                data["country"] = flag_country   # fallback: "Russia"
+        elif country_local:
             data["country"] = country_local
-        elif m_flag:
-            # Fallback: English name from flag URL
-            data["country"] = m_flag.group(1)
 
         # ── QTH / Region ──────────────────────────────────────────────
         # Text node after </b><br> in the Verdana div.
@@ -408,6 +459,15 @@ class QrzRuScraper:
                     data["state"] = region
             elif loc:
                 data["qth"] = loc
+
+        # ── Transliterate any remaining Cyrillic ──────────────────────
+        # translate.goog translates place names but leaves proper names
+        # (first/last name) in Cyrillic.  Apply GOST transliteration to
+        # every field that still contains Cyrillic characters.
+        for key in ("name", "qth", "state", "country"):
+            val = data.get(key, "")
+            if val and any(ch in _CYR_MAP for ch in val):
+                data[key] = _translit(val)
 
         log.debug("QRZ.ru %s: %d Felder: %s", callsign, len(data), list(data))
         return data
