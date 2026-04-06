@@ -130,3 +130,11 @@ logging:
   file: "~/adif_hub.log"
   max_bytes: 5242880        # 5 MB
   backup_count: 3
+
+# Peer-to-peer sync between two ADIF Hub instances in the LAN.
+# Both instances must share the same sync_key (see ~/.config/adif_hub/sync_key.txt).
+sync:
+  server_enabled: false     # Run HTTP sync server (accept incoming sync requests)
+  server_port: 7373
+  peer_host: ""             # IP/hostname of the partner instance
+  peer_port: 7373

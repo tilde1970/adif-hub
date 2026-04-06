@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -414,6 +415,7 @@ class _HubSignalBridge(QObject):
     status_changed         = pyqtSignal(str, object, str)  # source_id, SourceStatus, detail
     output_status_changed  = pyqtSignal(str, object, str)  # output_id, SourceStatus, detail
     lookup_results_ready   = pyqtSignal(object)            # list[tuple[key, QSO]]
+    sync_result            = pyqtSignal(str)               # result message string
 
 
 # ---------------------------------------------------------------------------
@@ -455,11 +457,14 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("ADIF Hub")
         self.setWindowIcon(self._app_icon)
         self.setMinimumSize(960, 620)
+        self._sync_server = None      # PeerSyncServer instance (if enabled)
+
         self._build_ui()
         self._build_menu()
         self._build_tray()
         self._connect_signals()
         self._register_with_hub()
+        self._start_sync_server()
 
     # ------------------------------------------------------------------
     # Helpers
@@ -649,6 +654,14 @@ class MainWindow(QMainWindow):
         qlog_no_backup_action.triggered.connect(self._on_export_all_to_qlog)
         tools_menu.addAction(qlog_no_backup_action)
 
+        # Sync menu
+        sync_menu = bar.addMenu("&Sync")
+        sync_now_action = QAction("&Jetzt synchronisieren…", self)
+        sync_now_action.setShortcut("Ctrl+Shift+S")
+        sync_now_action.setToolTip("QSOs mit dem konfigurierten Peer abgleichen")
+        sync_now_action.triggered.connect(self._on_sync_now)
+        sync_menu.addAction(sync_now_action)
+
         # Help menu
         help_menu = bar.addMenu("&Help")
         about_action = QAction("&About", self)
@@ -686,6 +699,9 @@ class MainWindow(QMainWindow):
         self._bridge.status_changed.connect(self._on_status_changed)
         self._bridge.output_status_changed.connect(self._on_output_status_changed)
         self._bridge.lookup_results_ready.connect(self._on_lookup_results)
+        self._bridge.sync_result.connect(
+            lambda msg: self.statusBar().showMessage(msg, 8000)
+        )
 
     def _register_with_hub(self) -> None:
         self.hub.add_output(self._bridge.qso_received.emit)
@@ -1284,6 +1300,44 @@ class MainWindow(QMainWindow):
 
         self._write_to_qlog(all_qsos, do_backup=do_backup)
 
+    def _start_sync_server(self) -> None:
+        """(Re-)start the peer sync HTTP server based on current config."""
+        if self._sync_server:
+            self._sync_server.stop()
+            self._sync_server = None
+        from ..builder import build_sync_server
+        self._sync_server = build_sync_server(self._config, self.hub)
+
+    def _on_sync_now(self) -> None:
+        """Trigger a manual sync with the configured peer (runs in background thread)."""
+        from PyQt6.QtWidgets import QMessageBox
+        from ..sync.peer import PeerSyncClient, load_or_create_key
+        sync_cfg = self._config.get("sync", {})
+        host = sync_cfg.get("peer_host", "").strip()
+        port = sync_cfg.get("peer_port", 7373)
+        if not host:
+            QMessageBox.warning(
+                self, "Peer Sync",
+                "Kein Peer konfiguriert.\n"
+                "Bitte unter Einstellungen → Peer Sync den Peer-Host eintragen."
+            )
+            return
+
+        key = load_or_create_key()
+        client = PeerSyncClient(self.hub, key=key)
+
+        def _run():
+            try:
+                sent, received = client.sync(host, port)
+                self._bridge.sync_result.emit(
+                    f"Sync mit {host}:{port} abgeschlossen — "
+                    f"gesendet: {sent}, empfangen: {received}"
+                )
+            except Exception as exc:
+                self._bridge.sync_result.emit(f"Sync fehlgeschlagen: {exc}")
+
+        threading.Thread(target=_run, name="peer-sync-client", daemon=True).start()
+
     def _on_about(self) -> None:
         from PyQt6.QtWidgets import QMessageBox
         QMessageBox.about(
@@ -1389,6 +1443,7 @@ class MainWindow(QMainWindow):
 
         log.info("Sources reloaded: %s", [s.source_id for s in self.sources])
         log.info("Outputs reloaded: %s", [o.output_id for o in self.outputs])
+        self._start_sync_server()
 
     # ------------------------------------------------------------------
     # Window behaviour
@@ -1405,6 +1460,8 @@ class MainWindow(QMainWindow):
 
     def _shutdown(self) -> None:
         self._flush_timer.stop()
+        if self._sync_server:
+            self._sync_server.stop()
         self.hub.remove_output(self._bridge.qso_received.emit)
         for source in self.sources:
             source.stop()
