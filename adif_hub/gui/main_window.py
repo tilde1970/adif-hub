@@ -465,6 +465,7 @@ class MainWindow(QMainWindow):
         self._connect_signals()
         self._register_with_hub()
         self._start_sync_server()
+        QTimer.singleShot(200, self._show_first_run_warning)
 
     # ------------------------------------------------------------------
     # Helpers
@@ -1307,6 +1308,34 @@ class MainWindow(QMainWindow):
             self._sync_server = None
         from ..builder import build_sync_server
         self._sync_server = build_sync_server(self._config, self.hub)
+
+    def _show_first_run_warning(self) -> None:
+        """Show a one-time beta warning on first ever start."""
+        flag = self._config_path.parent / ".beta_warning_shown"
+        if flag.exists():
+            return
+        from PyQt6.QtWidgets import QMessageBox
+        dlg = QMessageBox(self)
+        dlg.setWindowTitle("Beta-Software — Wichtiger Hinweis")
+        dlg.setIcon(QMessageBox.Icon.Warning)
+        dlg.setText(
+            "<b>ADIF Hub befindet sich in der Beta-Phase.</b>"
+        )
+        dlg.setInformativeText(
+            "Bitte erstelle <b>vor der ersten Verwendung</b> ein Backup "
+            "deiner bestehenden Logbuch-Datenbank(en) "
+            "(QLog, Log4OM, CQRLOG usw.).<br><br>"
+            "ADIF Hub liest Logbücher grundsätzlich nur lesend aus — "
+            "Schreibzugriffe erfolgen ausschließlich über explizit "
+            "aktivierte Export-Funktionen. Dennoch wird ein Backup "
+            "dringend empfohlen."
+        )
+        dlg.setStandardButtons(QMessageBox.StandardButton.Ok)
+        dlg.exec()
+        try:
+            flag.touch()
+        except OSError:
+            pass
 
     def _on_sync_now(self) -> None:
         """Trigger a manual sync with the configured peer (runs in background thread)."""
