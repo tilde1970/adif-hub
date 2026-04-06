@@ -25,6 +25,14 @@ log = logging.getLogger(__name__)
 
 _DB_VERSION = 1
 
+# Generic/parent MODE values that should be replaced by a more specific name
+# when a better one arrives from another source.
+# E.g. LoTW exports MODE=DATA or MODE=MFSK for FT4/FT8 QSOs;
+# WSJT-X exports MODE=FT4 / MODE=FT8 directly.
+_GENERIC_MODES = frozenset({
+    "DATA", "MFSK", "DIGI", "PKT",
+})
+
 # Fields where the latest non-empty value always wins (QSL confirmations etc.)
 _ALWAYS_UPDATE = frozenset({
     "lotw_qsl_sent", "lotw_qsl_rcvd", "lotw_qslsdate", "lotw_qslrdate",
@@ -123,6 +131,8 @@ def _row_to_qso(row: sqlite3.Row) -> QSO:
             k, _, v = part.partition("=")
             qso.extra[k] = v
     qso._source = d.get("_source") or ""
+    qso._db_id = d.get("id")
+    qso._merged = int(d.get("_merged") or 0)
     return qso
 
 
@@ -130,11 +140,21 @@ def _merge_into(existing: dict, incoming: QSO) -> tuple[dict, bool]:
     """Merge incoming QSO fields into existing row dict.
 
     Rules (in priority order):
-      1. _ALWAYS_UPDATE fields  → latest non-empty value wins
+      1. _ALWAYS_UPDATE fields  → latest non-empty value wins always
       2. _LONGER_WINS fields    → longer string wins (6-char grid > 4-char)
-      3. Everything else        → fill if existing is empty
+      3. Identity fields        → never overwritten (call, band, mode, dates)
+      4. incoming._from_update  → any non-empty value overwrites existing
+      5. Everything else        → fill if existing is empty
     """
     changed = False
+
+    # Fields that define the QSO identity — never overwritten by a merge
+    _IDENTITY = frozenset({
+        "call", "band", "mode", "qso_date", "time_on",
+        "qso_date_off", "time_off",
+    })
+
+    is_update = getattr(incoming, "_from_update", False)
 
     for name in _QSO_FIELDS:
         val = getattr(incoming, name)
@@ -161,6 +181,26 @@ def _merge_into(existing: dict, incoming: QSO) -> tuple[dict, bool]:
         elif name in _LONGER_WINS:
             # Prefer the more precise value (longer string)
             if not current or len(str_val) > len(str(current)):
+                existing[name] = str_val
+                changed = True
+
+        elif name == "mode":
+            # Prefer specific modes over generic parent modes.
+            # E.g. FT4 wins against DATA or MFSK.
+            current_generic = (not current or current.upper() in _GENERIC_MODES)
+            incoming_specific = str_val.upper() not in _GENERIC_MODES
+            if current_generic and incoming_specific and current != str_val:
+                existing[name] = str_val
+                changed = True
+
+        elif name in _IDENTITY:
+            # Identity fields: never overwrite with a merge/update
+            pass
+
+        elif is_update:
+            # Deliberate field update (e.g. user edited QLog record):
+            # overwrite with incoming value even if existing is non-empty.
+            if current != str_val:
                 existing[name] = str_val
                 changed = True
 
@@ -213,14 +253,27 @@ class QsoStore:
         """
         self.db_path = Path(db_path)
         self.time_window_s = time_window_s
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()       # serialises all write operations
+        self._rlock = threading.Lock()      # serialises the read connection
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+
+        # Write connection — held by _lock during every mutation
         self._conn = sqlite3.connect(
             str(self.db_path),
             check_same_thread=False,
             detect_types=sqlite3.PARSE_DECLTYPES,
         )
         self._conn.row_factory = sqlite3.Row
+
+        # Separate read-only connection — WAL allows concurrent readers + writer
+        # without contention, so reads never block writes and vice-versa.
+        self._rconn = sqlite3.connect(
+            str(self.db_path),
+            check_same_thread=False,
+            detect_types=sqlite3.PARSE_DECLTYPES,
+        )
+        self._rconn.row_factory = sqlite3.Row
+
         self._init_schema()
         log.info("QsoStore opened: %s  (window=%ds)", self.db_path, time_window_s)
 
@@ -247,7 +300,20 @@ class QsoStore:
                 CREATE INDEX IF NOT EXISTS idx_date_time
                     ON qsos (qso_date, time_on);
                 PRAGMA journal_mode=WAL;
+                PRAGMA synchronous=NORMAL;
+                PRAGMA busy_timeout=5000;
+                PRAGMA cache_size=-64000;
             """)
+        # Apply performance / concurrency PRAGMAs to the read connection too.
+        # busy_timeout lets the reader retry for up to 5 s before giving up.
+        with self._rlock:
+            for stmt in (
+                "PRAGMA journal_mode=WAL",
+                "PRAGMA synchronous=NORMAL",
+                "PRAGMA busy_timeout=5000",
+                "PRAGMA cache_size=-64000",
+            ):
+                self._rconn.execute(stmt)
             # Add any columns missing due to QSO dataclass expansion
             existing = {
                 row[1]
@@ -300,52 +366,235 @@ class QsoStore:
                 ).fetchone()
             ), "duplicate"
 
-    def get_all(self, order: str = "qso_date ASC, time_on ASC") -> list[QSO]:
-        with self._lock:
-            rows = self._conn.execute(
-                f"SELECT * FROM qsos ORDER BY {order}"
-            ).fetchall()
+    def get_all(self, order: str = "qso_date ASC, time_on ASC",
+                min_sources: int = 0) -> list[QSO]:
+        # Use the dedicated read connection so this never blocks writers.
+        with self._rlock:
+            if min_sources > 1:
+                rows = self._rconn.execute(
+                    f"SELECT * FROM qsos WHERE _merged >= ? ORDER BY {order}",
+                    (min_sources - 1,)
+                ).fetchall()
+            else:
+                rows = self._rconn.execute(
+                    f"SELECT * FROM qsos ORDER BY {order}"
+                ).fetchall()
         return [_row_to_qso(r) for r in rows]
 
-    def count(self) -> int:
+    def delete(self, db_ids: list[int]) -> int:
+        """Delete QSOs by their primary key. Returns the number of rows removed."""
+        if not db_ids:
+            return 0
+        placeholders = ",".join("?" * len(db_ids))
         with self._lock:
-            return self._conn.execute(
+            cur = self._conn.execute(
+                f"DELETE FROM qsos WHERE id IN ({placeholders})", db_ids
+            )
+            self._conn.commit()
+        removed = cur.rowcount
+        log.info("QsoStore: deleted %d QSO(s)", removed)
+        return removed
+
+    def clear(self) -> None:
+        """Delete all QSOs from the store (irreversible)."""
+        with self._lock:
+            self._conn.execute("DELETE FROM qsos")
+            self._conn.execute("DELETE FROM sqlite_sequence WHERE name='qsos'")
+            self._conn.commit()
+        log.info("QsoStore cleared")
+
+    def count(self) -> int:
+        with self._rlock:
+            return self._rconn.execute(
                 "SELECT COUNT(*) FROM qsos"
             ).fetchone()[0]
 
     def has_source(self, source_id: str) -> bool:
-        """Return True if the store already has QSOs from this source."""
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT 1 FROM qsos WHERE _source=? LIMIT 1", (source_id,)
+        """Return True if the store already has QSOs from this source.
+
+        Matches both exact values (``"QLog"``) and composite values
+        created by multi-source merges (``"WSJT-X+QLog"``, ``"QLog+LoTW"``).
+        """
+        with self._rlock:
+            row = self._rconn.execute(
+                """SELECT 1 FROM qsos
+                   WHERE _source = ?
+                      OR _source LIKE ?
+                      OR _source LIKE ?
+                      OR _source LIKE ?
+                   LIMIT 1""",
+                (source_id,
+                 f"{source_id}+%",
+                 f"%+{source_id}",
+                 f"%+{source_id}+%"),
             ).fetchone()
             return row is not None
+
+    def deduplicate(self) -> int:
+        """Find and merge near-duplicate rows using the same ±time_window_s
+        logic as insert_or_merge().
+
+        Two records are considered duplicates when they share the same
+        CALL + BAND + MODE (or one is a generic mode) + QSO_DATE and their
+        TIME_ON values are within ±time_window_s seconds of each other.
+
+        The oldest record (smallest id) is kept; all field values from newer
+        records are merged into it.  Newer rows are then deleted.
+
+        Returns the number of rows removed.
+        """
+        with self._lock:
+            # Load all rows sorted so near-duplicates are adjacent.
+            rows = self._conn.execute(
+                """SELECT * FROM qsos
+                   ORDER BY UPPER(COALESCE(call,'')),
+                            UPPER(COALESCE(band,'')),
+                            UPPER(COALESCE(mode,'')),
+                            COALESCE(qso_date,''),
+                            COALESCE(time_on,'')"""
+            ).fetchall()
+
+            to_delete: set[int] = set()
+            # keep_id → merged row dict (will be written back once at the end)
+            to_update: dict[int, dict] = {}
+            removed = 0
+
+            for i, raw_a in enumerate(rows):
+                row_id_a = raw_a["id"]
+                if row_id_a in to_delete:
+                    continue
+                keep_row = to_update.get(row_id_a, dict(raw_a))
+                merged_into_this = 0  # how many rows were absorbed by THIS anchor
+
+                for raw_b in rows[i + 1 :]:
+                    row_id_b = raw_b["id"]
+                    if row_id_b in to_delete:
+                        continue
+                    # Rows are sorted: once call/band/mode/date differ we stop.
+                    if not self._same_identity(keep_row, dict(raw_b)):
+                        break
+                    if not self._within_window(keep_row, dict(raw_b)):
+                        continue
+                    # Merge raw_b into keep_row
+                    dup_qso = _row_to_qso(raw_b)
+                    keep_row, _ = _merge_into(keep_row, dup_qso)
+                    to_delete.add(row_id_b)
+                    removed += 1
+                    merged_into_this += 1
+
+                if merged_into_this:
+                    to_update[row_id_a] = keep_row
+
+            for row_id in to_delete:
+                self._conn.execute("DELETE FROM qsos WHERE id=?", (row_id,))
+            for row_id, row in to_update.items():
+                self._update(row_id, row)
+
+            self._conn.commit()
+            log.info("Deduplicate: %d row(s) removed", removed)
+            return removed
+
+    # ------------------------------------------------------------------
+    # Duplicate-detection helpers (shared by insert_or_merge + deduplicate)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _same_identity(a: dict, b: dict) -> bool:
+        """True when two row dicts share call + band + mode (or generic) + date."""
+        if (a.get("call") or "").upper() != (b.get("call") or "").upper():
+            return False
+        if (a.get("qso_date") or "") != (b.get("qso_date") or ""):
+            return False
+        # Band: if either side is empty, skip the band check
+        ba, bb = (a.get("band") or "").upper(), (b.get("band") or "").upper()
+        if ba and bb and ba != bb:
+            return False
+        # Mode: generic modes match anything
+        ma, mb = (a.get("mode") or "").upper(), (b.get("mode") or "").upper()
+        if ma and mb and ma != mb:
+            if ma not in _GENERIC_MODES and mb not in _GENERIC_MODES:
+                return False
+        return True
+
+    def _within_window(self, a: dict, b: dict) -> bool:
+        """True when the time_on values of two rows are within time_window_s."""
+        ta, tb = a.get("time_on") or "", b.get("time_on") or ""
+        if not ta or not tb:
+            return True  # One has no time → match by date only
+        try:
+            def _secs(s: str) -> int:
+                s = s.ljust(6, "0")
+                return int(s[0:2]) * 3600 + int(s[2:4]) * 60 + int(s[4:6])
+            diff = abs(_secs(ta) - _secs(tb))
+            if diff > 43200:          # midnight crossing
+                diff = 86400 - diff
+            return diff <= self.time_window_s
+        except (ValueError, IndexError):
+            return False
 
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+        with self._rlock:
+            self._rconn.close()
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
     def _find_duplicate(self, qso: QSO) -> tuple[int, dict] | None:
-        """Return (id, row_dict) of a matching duplicate, or None."""
-        if not qso.qso_date or not qso.time_on:
+        """Return (id, row_dict) of a matching duplicate, or None.
+
+        Mode matching is relaxed: a generic mode (DATA, MFSK …) in
+        either the stored or the incoming record matches any other mode
+        for the same call/band/time.
+
+        Band matching is relaxed: if the incoming QSO has no band the
+        band condition is omitted entirely so that QLog contacts without
+        a band value can still match hub records that have band filled in.
+
+        Time matching:
+          - Both have time_on  → ±time_window_s window check
+          - Stored has no time_on → date-only match (fallback)
+          - Incoming has no time_on → date-only match (fallback)
+        """
+        if not qso.qso_date:
             return None
 
-        dt = datetime.combine(qso.qso_date, qso.time_on)
-        lo = (dt - timedelta(seconds=self.time_window_s)).strftime("%Y%m%d%H%M%S")
-        hi = (dt + timedelta(seconds=self.time_window_s)).strftime("%Y%m%d%H%M%S")
+        generic_list = ",".join(f"'{m}'" for m in _GENERIC_MODES)
+        date_str = qso.qso_date.strftime("%Y%m%d")
+
+        # Band filter — skipped when incoming band is unknown
+        if qso.band:
+            band_clause = "AND UPPER(band) = UPPER(?)"
+            band_params: tuple = (qso.band,)
+        else:
+            band_clause = ""
+            band_params = ()
+
+        if qso.time_on:
+            dt = datetime.combine(qso.qso_date, qso.time_on)
+            lo = (dt - timedelta(seconds=self.time_window_s)).strftime("%Y%m%d%H%M%S")
+            hi = (dt + timedelta(seconds=self.time_window_s)).strftime("%Y%m%d%H%M%S")
+            time_clause = "(time_on IS NOT NULL AND (qso_date || time_on) BETWEEN ? AND ?) OR (time_on IS NULL AND qso_date = ?)"
+            time_params = (lo, hi, date_str)
+        else:
+            # Incoming has no time — match any record on the same date
+            time_clause = "qso_date = ?"
+            time_params = (date_str,)
 
         rows = self._conn.execute(
-            """SELECT * FROM qsos
+            f"""SELECT * FROM qsos
                WHERE UPPER(call) = UPPER(?)
-                 AND UPPER(band) = UPPER(?)
-                 AND UPPER(mode) = UPPER(?)
-                 AND (qso_date || time_on) BETWEEN ? AND ?
+                 {band_clause}
+                 AND (
+                     UPPER(mode) = UPPER(?)
+                     OR UPPER(?) IN ({generic_list})
+                     OR UPPER(mode) IN ({generic_list})
+                 )
+                 AND ({time_clause})
             """,
-            (qso.call, qso.band, qso.mode, lo, hi),
+            (qso.call,) + band_params + (qso.mode, qso.mode) + time_params,
         ).fetchall()
 
         if rows:

@@ -29,24 +29,52 @@ def load_config(path: Path) -> dict:
     return {}
 
 
+def _bootstrap_config(user_path: Path, fallback_path: Path) -> dict:
+    """Return config dict and ensure the user config file exists.
+
+    If the user config file is missing, the fallback template is copied there
+    so that subsequent GUI saves (toggle buttons, column changes, …) have a
+    proper file to update.
+    """
+    cfg = load_config(user_path)
+    if not cfg:
+        cfg = load_config(fallback_path)
+        if cfg and fallback_path.exists():
+            user_path.parent.mkdir(parents=True, exist_ok=True)
+            import shutil
+            shutil.copy2(fallback_path, user_path)
+    return cfg
+
+
 def setup_logging(cfg: dict) -> None:
     log_cfg = cfg.get("logging", {})
     level = getattr(logging, log_cfg.get("level", "INFO").upper(), logging.INFO)
     fmt = "%(asctime)s %(levelname)-8s %(name)s  %(message)s"
-    handlers: list[logging.Handler] = [logging.StreamHandler()]
-    log_file = log_cfg.get("file")
-    if log_file:
-        log_file = Path(log_file).expanduser()
-        log_file.parent.mkdir(parents=True, exist_ok=True)
-        handlers.append(
-            logging.handlers.RotatingFileHandler(
-                log_file,
-                maxBytes=log_cfg.get("max_bytes", 5_242_880),
-                backupCount=log_cfg.get("backup_count", 3),
-                encoding="utf-8",
+
+    root = logging.getLogger()
+    # Always update the root level so GUI config changes take effect at runtime
+    root.setLevel(level)
+
+    if not root.handlers:
+        # First call: set up handlers via basicConfig
+        handlers: list[logging.Handler] = [logging.StreamHandler()]
+        log_file = log_cfg.get("file")
+        if log_file:
+            log_file = Path(log_file).expanduser()
+            log_file.parent.mkdir(parents=True, exist_ok=True)
+            handlers.append(
+                logging.handlers.RotatingFileHandler(
+                    log_file,
+                    maxBytes=log_cfg.get("max_bytes", 5_242_880),
+                    backupCount=log_cfg.get("backup_count", 3),
+                    encoding="utf-8",
+                )
             )
-        )
-    logging.basicConfig(level=level, format=fmt, handlers=handlers)
+        logging.basicConfig(level=level, format=fmt, handlers=handlers)
+    else:
+        # Subsequent calls (config reload from GUI): just update the level
+        for h in root.handlers:
+            h.setLevel(level)
 
 
 
@@ -55,12 +83,20 @@ def main() -> None:
     parser.add_argument("--config", type=Path, default=None)
     parser.add_argument("--no-gui", action="store_true",
                         help="Run without GUI (headless mode)")
+    parser.add_argument("--log-level",
+                        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+                        default=None,
+                        help="Override log level from config")
     args = parser.parse_args()
 
     config_path = args.config or _DEFAULT_CONFIG
-    cfg = load_config(config_path)
-    if not cfg:
-        cfg = load_config(_FALLBACK_CONFIG)
+    if args.config:
+        cfg = load_config(config_path)
+    else:
+        cfg = _bootstrap_config(config_path, _FALLBACK_CONFIG)
+
+    if args.log_level:
+        cfg.setdefault("logging", {})["level"] = args.log_level
 
     setup_logging(cfg)
     log = logging.getLogger(__name__)
@@ -76,11 +112,10 @@ def main() -> None:
     outputs = build_outputs(cfg, hub)
     sources = build_sources(cfg, hub)
 
-    for source in sources:
-        source.start()
-
     if args.no_gui:
         log.info("Running headless — press Ctrl+C to stop")
+        for source in sources:
+            source.start()
         try:
             import time
             while True:
@@ -100,11 +135,14 @@ def main() -> None:
     app = QApplication(sys.argv)
     app.setApplicationName("ADIF Hub")
     app.setOrganizationName("Ham Radio")
+
+    from adif_hub.resources.icon import make_icon
+    app.setWindowIcon(make_icon(256))
     from PyQt6.QtWidgets import QSystemTrayIcon
     if QSystemTrayIcon.isSystemTrayAvailable():
         app.setQuitOnLastWindowClosed(False)  # allow minimise-to-tray
 
-    window = MainWindow(hub, sources, config=cfg, config_path=config_path)
+    window = MainWindow(hub, sources, outputs=outputs, config=cfg, config_path=config_path)
     window.show()
 
     sys.exit(app.exec())

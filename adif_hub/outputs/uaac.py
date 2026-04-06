@@ -10,9 +10,9 @@ from __future__ import annotations
 import logging
 import threading
 from pathlib import Path
-from typing import Iterable
 
 from ..core.adif_parser import AdifWriter
+from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO
 from .base import BaseOutput
 
@@ -22,16 +22,35 @@ log = logging.getLogger(__name__)
 class UaacOutput(BaseOutput):
     """Maintains a UAAC-compatible ADIF export file."""
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, hub: AdifHub, path: str | Path,
+                 min_sources: int = 0) -> None:
+        super().__init__(hub, "uaac")
         self.path = Path(path)
-        self._qsos: list[QSO] = []
+        self.min_sources = min_sources
         self._lock = threading.Lock()
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Pre-populate with all QSOs already in the store
+        self._qsos: list[QSO] = hub.store.get_all(min_sources=min_sources)
+        if self._qsos:
+            self._write()
+        self._set_status(SourceStatus.ACTIVE,
+                         str(self.path).replace(str(Path.home()), "~"))
+
+    @property
+    def label(self) -> str:
+        return f"UAAC: {self.path.name}"
 
     def handle(self, qso: QSO) -> None:
-        with self._lock:
-            self._qsos.append(qso)
-            self._write()
+        if self.min_sources > 1 and qso._merged < self.min_sources - 1:
+            return
+        try:
+            with self._lock:
+                self._qsos.append(qso)
+                self._write()
+            self._set_active(f"{len(self._qsos)} QSOs")
+        except Exception as exc:
+            log.error("UAAC write error: %s", exc)
+            self._set_error(str(exc))
 
     def _write(self) -> None:
         """Rewrite the entire ADIF file (called under lock)."""

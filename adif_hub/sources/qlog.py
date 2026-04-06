@@ -3,10 +3,28 @@
 QLog stores its log in ~/.local/share/hamradio/QLog/qlog.db.
 The main table is `contacts` with an `id` primary key and ISO-8601
 timestamps in `start_time` / `end_time`.
+
+Update detection strategy
+-------------------------
+QLog has no `updated_at` column (confirmed via migration_001–037).
+We use a two-tier hash-based scan:
+
+Fast scan (every poll, last RESCAN_WINDOW contacts)
+    Catches edits to recent QSOs within a few seconds.
+
+Full scan (every FULL_SCAN_INTERVAL polls, all contacts)
+    Catches QSL-status changes and other edits to older records.
+    Default interval: 60 × poll_interval ≈ 5 minutes.
+
+Startup hash pre-population
+    On restart the in-memory hash table is empty.  Before the first poll
+    we read every contact and store its hash so that no existing record
+    is falsely reported as changed on the very first scan.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import sqlite3
 import threading
@@ -22,9 +40,25 @@ log = logging.getLogger(__name__)
 
 _DEFAULT_DB = Path.home() / ".local" / "share" / "hamradio" / "QLog" / "qlog.db"
 
-_QUERY = """
+# Re-check this many most-recent contacts on EVERY poll
+RESCAN_WINDOW: int = 500
+# How many polls between full-table hash scans (0 = disabled)
+FULL_SCAN_INTERVAL: int = 60   # 60 × 5 s = 5 minutes
+
+_QUERY_NEW = """
     SELECT * FROM contacts
     WHERE id > ?
+    ORDER BY id ASC
+"""
+
+_QUERY_RANGE = """
+    SELECT * FROM contacts
+    WHERE id > ? AND id <= ?
+    ORDER BY id ASC
+"""
+
+_QUERY_ALL = """
+    SELECT * FROM contacts
     ORDER BY id ASC
 """
 
@@ -39,10 +73,10 @@ _QSO_FIELD_NAMES: frozenset[str] = frozenset(
 
 # QLog column → QSO field name (only where they differ)
 _QLOG_RENAME: dict[str, str] = {
-    "callsign":   "call",
-    "my_cq_zone": "my_cq_zone",   # same — kept for clarity
-    "my_itu_zone": "my_itu_zone",  # same
-    "class":      "class_",        # Python keyword
+    "callsign":    "call",
+    "my_cq_zone":  "my_cq_zone",
+    "my_itu_zone": "my_itu_zone",
+    "class":       "class_",
 }
 
 # Columns handled specially — skip in generic loop
@@ -65,19 +99,15 @@ def _row_to_qso(row: sqlite3.Row) -> QSO:
     d = dict(row)
     qso = QSO(_source="QLog")
 
-    # Special timestamp columns
     qso.qso_date, qso.time_on = _parse_iso(d.get("start_time"))
     _, qso.time_off            = _parse_iso(d.get("end_time"))
 
     for col, raw_val in d.items():
         if col in _QLOG_SKIP or raw_val is None or raw_val == "":
             continue
-
-        # Resolve field name
         qso_field = _QLOG_RENAME.get(col, col)
         val = str(raw_val)
-
-        if qso_field == "freq" or qso_field == "freq_rx":
+        if qso_field in ("freq", "freq_rx"):
             try:
                 setattr(qso, qso_field, float(raw_val))
             except (ValueError, TypeError):
@@ -85,27 +115,54 @@ def _row_to_qso(row: sqlite3.Row) -> QSO:
         elif qso_field in _QSO_FIELD_NAMES:
             setattr(qso, qso_field, val)
         else:
-            # Unknown column → extra dict
             qso.extra[col] = val
 
     return qso
 
 
+def _row_hash(row: sqlite3.Row) -> str:
+    """MD5 of all column values — cheap change-detection fingerprint."""
+    raw = "|".join("" if v is None else str(v) for v in row)
+    return hashlib.md5(raw.encode(), usedforsecurity=False).hexdigest()
+
+
 class QlogSource(BaseSource):
-    """Polls a QLog SQLite database for new QSO records."""
+    """Polls QLog's SQLite DB for new contacts and field-level edits.
+
+    Two-tier update detection (no ``updated_at`` column in QLog):
+
+    * **Fast scan** — last ``rescan_window`` contacts on every poll.
+    * **Full scan** — all contacts every ``full_scan_interval`` polls.
+
+    On startup all existing contact hashes are pre-loaded so that no
+    false "update" events are emitted on the very first scan cycle.
+    """
 
     def __init__(self, hub: AdifHub,
                  db_path: str | Path = _DEFAULT_DB,
-                 poll_interval: float = 5.0) -> None:
+                 poll_interval: float = 5.0,
+                 rescan_window: int = RESCAN_WINDOW,
+                 full_scan_interval: int = FULL_SCAN_INTERVAL) -> None:
         super().__init__(hub, "qlog")
         self.db_path = Path(db_path)
         self.poll_interval = poll_interval
+        self.rescan_window = rescan_window
+        self.full_scan_interval = full_scan_interval
         self._thread: threading.Thread | None = None
         self._last_id: int = 0
+        # contact_id → MD5 hash of all columns
+        self._hashes: dict[int, str] = {}
+        self._poll_count: int = 0
 
     @property
     def label(self) -> str:
         return f"QLog {self.db_path.name}"
+
+    def advance_past(self, contact_id: int) -> None:
+        """Skip contacts up to *contact_id* (avoid feedback after direct DB write)."""
+        if contact_id > self._last_id:
+            self._last_id = contact_id
+            log.debug("QLog poller: _last_id advanced to %d", contact_id)
 
     def _start(self) -> None:
         self._thread = threading.Thread(
@@ -115,7 +172,65 @@ class QlogSource(BaseSource):
 
     def _stop(self) -> None:
         if self._thread:
-            self._thread.join(timeout=5)
+            self._thread.join(timeout=2)
+
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
+
+    def _preload_hashes(self, conn: sqlite3.Connection) -> None:
+        """Read all contacts and store their hashes without posting anything.
+
+        Called on startup when the hub store already contains QLog data so
+        that the first scan cycle doesn't flood the hub with false updates.
+        """
+        cur = conn.execute(_QUERY_ALL)
+        for row in cur:
+            self._hashes[row["id"]] = _row_hash(row)
+        log.info("QLog: %d Hashes vorgeladen (kein Re-Post)", len(self._hashes))
+
+    def _scan_for_updates(self, conn: sqlite3.Connection,
+                          id_from: int, id_to: int) -> int:
+        """Re-read contacts in (id_from, id_to] and post changed ones.
+
+        A contact is only posted as an update when it was *already known*
+        in ``self._hashes`` and its hash has since changed.  Contacts seen
+        for the first time (not yet in ``_hashes``) just get their hash
+        recorded silently — this avoids false-update floods for contacts
+        written via "In QLog schreiben" or after an app restart.
+
+        Returns the number of genuine updates detected.
+        """
+        if id_from >= id_to:
+            return 0
+        cur = conn.execute(_QUERY_RANGE, (id_from, id_to))
+        updates = 0
+        for row in cur.fetchall():
+            cid = row["id"]
+            new_hash = _row_hash(row)
+            old_hash = self._hashes.get(cid)
+
+            if old_hash is None:
+                # First time seeing this contact — just record, don't post
+                self._hashes[cid] = new_hash
+                continue
+
+            if old_hash == new_hash:
+                continue  # unchanged
+
+            # Hash changed → genuine field edit in QLog
+            self._hashes[cid] = new_hash
+            qso = _row_to_qso(row)
+            qso._live = False
+            qso._from_update = True
+            log.info("QLog Feldaktualisierung: %s", qso)
+            self.hub.post(qso)
+            updates += 1
+        return updates
+
+    # ------------------------------------------------------------------
+    # Main poll loop
+    # ------------------------------------------------------------------
 
     def _poll(self) -> None:
         while self._active:
@@ -127,29 +242,43 @@ class QlogSource(BaseSource):
                     continue
 
                 with sqlite3.connect(
-                    f"file:{self.db_path}?mode=ro",
-                    uri=True,
+                    str(self.db_path),
                     check_same_thread=False,
                 ) as conn:
                     conn.row_factory = sqlite3.Row
-                    log.info("QLog: connected to %s", self.db_path)
+                    # Read-only semantics without the URI mode=ro flag.
+                    # mode=ro prevents SQLite from reading WAL-committed pages
+                    # written by concurrent writers (e.g. our own QLog export),
+                    # causing spurious "database disk image is malformed" errors.
+                    # query_only=ON gives the same protection against accidental
+                    # writes while still allowing correct WAL reads.
+                    conn.execute("PRAGMA query_only = ON")
+                    conn.execute("PRAGMA busy_timeout = 5000")
+                    log.info("QLog: verbunden mit %s", self.db_path)
 
-                    # Load existing history only on first-ever run
-                    # (store already has them after that)
+                    # ── First-run / startup init ──────────────────────────
                     if self._last_id == 0:
                         max_row = conn.execute(
                             "SELECT COALESCE(MAX(id),0) FROM contacts"
                         ).fetchone()[0]
+
                         if self.hub.store.has_source("QLog"):
-                            # Store already has QLog data — just skip to current end
+                            # Hub already has the history.  Pre-load hashes
+                            # so the first scan cycle doesn't emit false updates.
                             self._last_id = max_row
-                            log.info("QLog: Store bereits befüllt, überspringe History")
+                            self._set_status(SourceStatus.CONNECTING,
+                                             "Lade Hashes…")
+                            self._preload_hashes(conn)
                         else:
-                            self._set_status(SourceStatus.CONNECTING, "Lade History...")
-                            cur = conn.execute(_QUERY, (0,))
+                            # First-ever run: import full history
+                            self._set_status(SourceStatus.CONNECTING,
+                                             "Lade History…")
+                            cur = conn.execute(_QUERY_NEW, (0,))
                             count = 0
                             for row in cur:
-                                self._last_id = max(self._last_id, row["id"])
+                                cid = row["id"]
+                                self._last_id = max(self._last_id, cid)
+                                self._hashes[cid] = _row_hash(row)
                                 qso = _row_to_qso(row)
                                 qso._live = False
                                 self.hub.post(qso)
@@ -158,17 +287,46 @@ class QlogSource(BaseSource):
 
                     self._set_active()
 
-                    # Poll for new QSOs
+                    # ── Main poll loop ────────────────────────────────────
                     while self._active:
-                        cur = conn.execute(_QUERY, (self._last_id,))
-                        rows = cur.fetchall()
-                        for row in rows:
-                            self._last_id = max(self._last_id, row["id"])
+                        self._poll_count += 1
+
+                        # 1. New contacts (always)
+                        cur = conn.execute(_QUERY_NEW, (self._last_id,))
+                        for row in cur.fetchall():
+                            cid = row["id"]
+                            self._last_id = max(self._last_id, cid)
+                            self._hashes[cid] = _row_hash(row)
                             qso = _row_to_qso(row)
                             log.info("QLog QSO (live): %s", qso)
                             self.hub.post(qso)
+
+                        # 2. Fast scan: last RESCAN_WINDOW contacts (always)
+                        fast_from = max(0, self._last_id - self.rescan_window)
+                        n = self._scan_for_updates(conn, fast_from, self._last_id)
+                        if n:
+                            log.debug("QLog fast scan: %d Update(s)", n)
+
+                        # 3. Full scan: everything older (periodic)
+                        do_full = (
+                            self.full_scan_interval > 0
+                            and self._poll_count % self.full_scan_interval == 0
+                        )
+                        if do_full and fast_from > 0:
+                            log.debug("QLog full scan läuft (id 1..%d)…", fast_from)
+                            n = self._scan_for_updates(conn, 0, fast_from)
+                            if n:
+                                log.info("QLog full scan: %d Update(s)", n)
+
                         time.sleep(self.poll_interval)
 
+            except sqlite3.DatabaseError as exc:
+                # "database disk image is malformed" and similar SQLite errors
+                # are often transient (write contention, incomplete checkpoint).
+                # Log a warning instead of an exception and reconnect quickly.
+                log.warning("QLog DB-Fehler (wird neu verbunden): %s", exc)
+                self._set_status(SourceStatus.CONNECTING, str(exc))
+                time.sleep(self.poll_interval)
             except Exception as exc:
                 log.exception("QLog poll error")
                 self._set_error(str(exc))

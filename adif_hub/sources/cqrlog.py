@@ -126,7 +126,7 @@ class CqrlogSource(BaseSource):
 
     def _stop(self) -> None:
         if self._thread:
-            self._thread.join(timeout=5)
+            self._thread.join(timeout=2)
 
     def _poll(self) -> None:
         try:

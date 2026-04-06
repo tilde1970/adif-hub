@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from abc import ABC, abstractmethod
 
 from ..core.hub import AdifHub, SourceStatus
@@ -17,10 +18,17 @@ class BaseSource(ABC):
     QSOs to the hub via `self.hub.post(qso)`.
     """
 
+    #: True for internet/cloud services (LoTW, eQSL);
+    #: False for local logging software (WSJT-X, FLdigi, …)
+    remote: bool = False
+
     def __init__(self, hub: AdifHub, source_id: str) -> None:
         self.hub = hub
         self.source_id = source_id
         self._active = False
+        #: Set by stop() so that polling loops using _stop_event.wait()
+        #: wake up immediately instead of sleeping until the next poll cycle.
+        self._stop_event = threading.Event()
 
     # ------------------------------------------------------------------
     # Lifecycle — called by the GUI or main controller
@@ -29,6 +37,7 @@ class BaseSource(ABC):
     def start(self) -> None:
         if self._active:
             return
+        self._stop_event.clear()
         self._active = True
         self._set_status(SourceStatus.CONNECTING)
         try:
@@ -41,6 +50,7 @@ class BaseSource(ABC):
         if not self._active:
             return
         self._active = False
+        self._stop_event.set()
         try:
             self._stop()
         except Exception:

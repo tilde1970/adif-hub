@@ -50,6 +50,29 @@ sources:
     since_days: 30
     poll_hours: 6.0
 
+  clublog:
+    enabled: false
+    api_key: ""              # Club Log API key (same as clublog_upload below)
+    email: ""                # Club Log account email
+    password: ""             # Club Log account password
+    callsign: ""             # your callsign
+    since_days: 30           # initial lookback window on first run
+    poll_hours: 6.0          # how often to check for newly uploaded QSOs
+
+  qrz_logbook:
+    enabled: false
+    api_key: ""              # QRZ.com logbook API key
+    callsign: ""             # optional: your callsign (for display only)
+    poll_hours: 6.0          # how often to check for new/confirmed QSOs
+    username: ""             # QRZ.com username (for callsign lookup, requires XML subscription)
+    password: ""             # QRZ.com password (for callsign lookup)
+
+  log4om:
+    enabled: false
+    db_path: ""              # path to Log4OM 2 SQLite file, e.g. C:\Users\...\Log4OM-CALL-logfile.SQLite
+    poll_interval: 5.0       # seconds between polls
+    table_name: ""           # leave empty for auto-detection
+
 outputs:
   adif_file:
     enabled: true
@@ -64,12 +87,38 @@ outputs:
   uaac:
     enabled: false
     path: "~/adif_hub_uaac.adi"
+    min_sources: 0
 
   lotw_upload:
     enabled: false
     station_location: "Home"
     tqsl_path: "tqsl"
     batch_size: 1
+    # passphrase: ""   # Zertifikat-Passphrase für headless-Betrieb (tqsl -p).
+    #                  # Leer lassen wenn das Zertifikat kein Passwort hat.
+    #                  # Sicherheit: chmod 600 ~/.config/adif_hub/config.yaml
+
+  qrz_upload:
+    enabled: false
+    api_key: ""              # QRZ.com logbook API key (same key as qrz_logbook source)
+
+  clublog_upload:
+    enabled: false
+    api_key: ""              # Club Log API key
+    email: ""                # Club Log account email
+    password: ""             # Club Log account password
+    callsign: ""             # your callsign
+
+  hamqth_upload:
+    enabled: false
+    username: ""             # HamQTH.com username
+    password: ""             # HamQTH.com password
+    callsign: ""             # your callsign
+
+  hamlogeu_upload:
+    enabled: false
+    api_key: ""              # HamLog.eu API key (Konto → Einstellungen → API)
+    callsign: ""             # your callsign
 
 store:
   db_path: "~/.local/share/adif_hub/qsos.db"

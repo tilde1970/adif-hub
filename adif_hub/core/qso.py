@@ -199,6 +199,14 @@ class QSO:
     # --- Internal / meta (not ADIF fields) ---
     _source: str = field(default="", repr=False, compare=False)
     _live: bool = field(default=True, repr=False, compare=False)
+    # True when this QSO is an edit/update to an existing record (e.g. QLog
+    # field enrichment).  Causes _merge_into to prefer the incoming value over
+    # the existing one for all non-identity fields.
+    _from_update: bool = field(default=False, repr=False, compare=False)
+    # Primary key of the corresponding row in QsoStore (None for unsaved QSOs)
+    _db_id: int | None = field(default=None, repr=False, compare=False)
+    # Number of times this record was merged from additional sources (0 = seen once)
+    _merged: int = field(default=0, repr=False, compare=False)
 
     # All non-standard / unknown fields
     extra: dict[str, str] = field(default_factory=dict, repr=False, compare=False)

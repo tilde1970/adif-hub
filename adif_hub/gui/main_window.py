@@ -27,6 +27,40 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+# QSL status fields that get traffic-light background colours
+_QSL_STATUS_ATTRS = frozenset({
+    "qsl_sent", "qsl_rcvd",
+    "lotw_qsl_sent", "lotw_qsl_rcvd",
+    "eqsl_qsl_sent", "eqsl_qsl_rcvd",
+    "dcl_qsl_sent",  "dcl_qsl_rcvd",
+})
+
+# ADIF QSL status value → (background QColor, foreground QColor)
+_QSL_COLORS: dict[str, tuple] = {
+    "Y": (QColor(60,  140,  60), QColor(255, 255, 255)),  # green  — confirmed
+    "V": (QColor(20,   90,  20), QColor(255, 255, 255)),  # dark green — verified
+    "R": (QColor(200, 150,   0), QColor(  0,   0,   0)),  # amber  — requested
+    "N": (QColor( 90,  90,  90), QColor(210, 210, 210)),  # grey   — not sent/rcvd
+    "I": (QColor(160,  40,  40), QColor(255, 255, 255)),  # red    — invalid
+}
+
+
+class _DateTimeItem(QTableWidgetItem):
+    """QTableWidgetItem for the Date column that sorts by date+time combined.
+
+    The sort key is ``YYYYMMDDHHMMSS`` so that secondary sort by time_on
+    is automatic whenever the user sorts by the Date column.
+    """
+
+    def __init__(self, text: str, sort_key: str) -> None:
+        super().__init__(text)
+        self._sort_key = sort_key
+
+    def __lt__(self, other: "QTableWidgetItem") -> bool:  # type: ignore[override]
+        if isinstance(other, _DateTimeItem):
+            return self._sort_key < other._sort_key
+        return self.text() < other.text()
+
 _CONFIG_PATH = Path.home() / ".config" / "adif_hub" / "config.yaml"
 
 # ---------------------------------------------------------------------------
@@ -376,8 +410,10 @@ class ColumnPickerDialog(QDialog):
 
 class _HubSignalBridge(QObject):
     """Bridges thread-safe hub callbacks to Qt signals."""
-    qso_received    = pyqtSignal(object)            # QSO
-    status_changed  = pyqtSignal(str, object, str)  # source_id, SourceStatus, detail
+    qso_received           = pyqtSignal(object)            # QSO
+    status_changed         = pyqtSignal(str, object, str)  # source_id, SourceStatus, detail
+    output_status_changed  = pyqtSignal(str, object, str)  # output_id, SourceStatus, detail
+    lookup_results_ready   = pyqtSignal(object)            # list[tuple[key, QSO]]
 
 
 # ---------------------------------------------------------------------------
@@ -389,17 +425,20 @@ class MainWindow(QMainWindow):
 
     def __init__(self, hub: AdifHub,
                  sources: list["BaseSource"] | None = None,
+                 outputs: list | None = None,
                  config: dict | None = None,
                  config_path: Path = _CONFIG_PATH) -> None:
         super().__init__()
         self.hub = hub
         self.sources = sources or []
+        self.outputs = outputs or []
         self._config = config or {}
         self._config_path = config_path
         self._bridge = _HubSignalBridge()
         self._qso_count = 0
         self._pending: list[QSO] = []   # batch buffer for history imports
         self._all_qsos: list[QSO] = []  # full list mirroring table rows
+        self._row_by_key: dict[tuple, int] = {}  # (call,band,mode,date,time) → row index
 
         # Active column list derived from config (or defaults)
         visible_attrs = self._config.get("columns", _DEFAULT_VISIBLE_ATTRS)
@@ -410,7 +449,11 @@ class MainWindow(QMainWindow):
         self._flush_timer.timeout.connect(self._flush_pending)
         self._flush_timer.start()
 
+        from ..resources.icon import make_icon
+        self._app_icon = make_icon(256)
+
         self.setWindowTitle("ADIF Hub")
+        self.setWindowIcon(self._app_icon)
         self.setMinimumSize(960, 620)
         self._build_ui()
         self._build_menu()
@@ -423,9 +466,30 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _qso_key(qso: QSO) -> tuple:
+        """Stable dedup key matching the store's duplicate logic."""
+        return (
+            (qso.call or "").upper(),
+            (qso.band or "").upper(),
+            (qso.mode or "").upper(),
+            str(qso.qso_date),
+            str(qso.time_on),
+        )
+
+    @staticmethod
     def _attrs_to_cols(attrs: list[str]) -> list[tuple[str, str]]:
         """Convert a list of attr names to (label, attr) pairs."""
         return [(_ATTR_TO_LABEL.get(a, a), a) for a in attrs]
+
+    @staticmethod
+    def _apply_qsl_color(item: QTableWidgetItem, attr: str, text: str) -> None:
+        """Apply traffic-light background to QSL status cells."""
+        if attr not in _QSL_STATUS_ATTRS:
+            return
+        colors = _QSL_COLORS.get(text.strip().upper())
+        if colors:
+            item.setBackground(colors[0])
+            item.setForeground(colors[1])
 
     # ------------------------------------------------------------------
     # UI construction
@@ -440,13 +504,28 @@ class MainWindow(QMainWindow):
         splitter = QSplitter(Qt.Orientation.Horizontal)
         root.addWidget(splitter)
 
-        # Left: source status panel
-        left = QGroupBox("Sources")
+        # Left: sources + outputs status panels
+        left = QWidget()
         self._left_layout = QVBoxLayout(left)
+        self._left_layout.setContentsMargins(0, 0, 0, 0)
+        self._left_layout.setSpacing(4)
+
+        src_box = QGroupBox("Inputs")
+        src_inner = QVBoxLayout(src_box)
+        src_inner.setContentsMargins(4, 4, 4, 4)
         self._status_panel = SourceStatusPanel()
-        self._left_layout.addWidget(self._status_panel)
+        src_inner.addWidget(self._status_panel)
+        self._left_layout.addWidget(src_box)
+
+        out_box = QGroupBox("Outputs")
+        out_inner = QVBoxLayout(out_box)
+        out_inner.setContentsMargins(4, 4, 4, 4)
+        self._output_panel = SourceStatusPanel()
+        out_inner.addWidget(self._output_panel)
+        self._left_layout.addWidget(out_box)
+
         self._left_layout.addStretch()
-        left.setFixedWidth(290)
+        left.setFixedWidth(300)
         splitter.addWidget(left)
 
         # Right: QSO table
@@ -458,21 +537,38 @@ class MainWindow(QMainWindow):
         self._table.setHorizontalHeaderLabels([c[0] for c in self._active_cols])
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Interactive)
         self._table.horizontalHeader().setStretchLastSection(False)
+        self._table.horizontalHeader().setSectionsMovable(True)
+        self._table.horizontalHeader().sectionMoved.connect(self._on_column_moved)
+        self._table.horizontalHeader().sortIndicatorChanged.connect(
+            lambda _col, _order: self._rebuild_row_by_key())
         self._apply_column_widths()
         self._table.verticalHeader().setVisible(False)
         self._table.setAlternatingRowColors(True)
+        self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._table.customContextMenuRequested.connect(self._on_table_context_menu)
+        self._apply_default_sort()
         right_layout.addWidget(self._table)
 
         toolbar = QHBoxLayout()
         self._clear_btn = QPushButton("Clear log")
         self._clear_btn.clicked.connect(self._on_clear)
         toolbar.addWidget(self._clear_btn)
+        self._clear_db_btn = QPushButton("Datenbank leeren…")
+        self._clear_db_btn.clicked.connect(self._on_clear_db)
+        toolbar.addWidget(self._clear_db_btn)
         self._cols_btn = QPushButton("Spalten…")
         self._cols_btn.clicked.connect(self._on_select_columns)
         toolbar.addWidget(self._cols_btn)
+        self._export_btn = QPushButton("ADIF exportieren…")
+        self._export_btn.clicked.connect(self._on_export_adif)
+        toolbar.addWidget(self._export_btn)
+        self._dedup_btn = QPushButton("Duplikate bereinigen…")
+        self._dedup_btn.clicked.connect(self._on_deduplicate)
+        toolbar.addWidget(self._dedup_btn)
         toolbar.addStretch()
         self._count_label = QLabel("0 QSOs")
         toolbar.addWidget(self._count_label)
@@ -486,6 +582,28 @@ class MainWindow(QMainWindow):
     def _apply_column_widths(self) -> None:
         for col_idx, (_, attr) in enumerate(self._active_cols):
             self._table.setColumnWidth(col_idx, _COL_WIDTHS.get(attr, 100))
+
+    def _apply_default_sort(self) -> None:
+        """Set sort indicator to the Date column, ascending (date+time order)."""
+        date_col = next(
+            (i for i, (_, a) in enumerate(self._active_cols) if a == "qso_date"), 0)
+        self._table.horizontalHeader().setSortIndicator(
+            date_col, Qt.SortOrder.DescendingOrder)
+
+    def _rebuild_row_by_key(self) -> None:
+        """Rebuild the row-index map after a sort.
+
+        QTableWidget sorts in-place (no proxy model), so every sort
+        invalidates the indices stored in _row_by_key.  Scanning the
+        table here is O(n) but only triggered by explicit sort actions.
+        """
+        self._row_by_key.clear()
+        for r in range(self._table.rowCount()):
+            item = self._table.item(r, 0)
+            if item:
+                qso = item.data(Qt.ItemDataRole.UserRole)
+                if qso:
+                    self._row_by_key[self._qso_key(qso)] = r
 
     def _build_menu(self) -> None:
         bar = self.menuBar()
@@ -518,6 +636,19 @@ class MainWindow(QMainWindow):
         stop_all.triggered.connect(self._on_stop_all_sources)
         src_menu.addAction(stop_all)
 
+        # Tools menu
+        tools_menu = bar.addMenu("&Tools")
+        qlog_backup_action = QAction("Alle QSOs → &QLog schreiben (mit Backup)…", self)
+        qlog_backup_action.setToolTip(
+            "Schreibt alle QSOs aus dem Hub in die QLog-Datenbank.\n"
+            "Erstellt vorher eine Sicherungskopie der Datei.")
+        qlog_backup_action.triggered.connect(self._on_export_all_to_qlog_backup)
+        tools_menu.addAction(qlog_backup_action)
+
+        qlog_no_backup_action = QAction("Alle QSOs → QLog schreiben (ohne Backup)…", self)
+        qlog_no_backup_action.triggered.connect(self._on_export_all_to_qlog)
+        tools_menu.addAction(qlog_no_backup_action)
+
         # Help menu
         help_menu = bar.addMenu("&Help")
         about_action = QAction("&About", self)
@@ -530,16 +661,7 @@ class MainWindow(QMainWindow):
             return
 
         self._tray = QSystemTrayIcon(self)
-        from PyQt6.QtGui import QPixmap, QPainter, QBrush
-        pix = QPixmap(22, 22)
-        pix.fill(Qt.GlobalColor.transparent)
-        p = QPainter(pix)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setBrush(QBrush(QColor("#00CC44")))
-        p.setPen(QColor("#008833"))
-        p.drawEllipse(2, 2, 18, 18)
-        p.end()
-        self._tray.setIcon(QIcon(pix))
+        self._tray.setIcon(self._app_icon)
         self._tray.setToolTip("ADIF Hub")
 
         tray_menu = QMenu()
@@ -562,15 +684,56 @@ class MainWindow(QMainWindow):
     def _connect_signals(self) -> None:
         self._bridge.qso_received.connect(self._on_qso)
         self._bridge.status_changed.connect(self._on_status_changed)
+        self._bridge.output_status_changed.connect(self._on_output_status_changed)
+        self._bridge.lookup_results_ready.connect(self._on_lookup_results)
 
     def _register_with_hub(self) -> None:
         self.hub.add_output(self._bridge.qso_received.emit)
         self.hub.add_status_listener(self._bridge.status_changed.emit)
+        self.hub.add_output_status_listener(
+            self._bridge.output_status_changed.emit)
+
+        ui_cfg = self._config.get("ui", {})
+        enabled_sources = set(ui_cfg.get("enabled_sources", []))
+        enabled_outputs = set(ui_cfg.get("enabled_outputs", []))
 
         for source in self.sources:
-            self._status_panel.add_source(source.source_id, source.label)
+            initially_enabled = source.source_id in enabled_sources
+
+            def _src_toggle(enabled: bool, src=source) -> None:
+                src.start() if enabled else src.stop()
+                self._update_enabled_list("enabled_sources", src.source_id, enabled)
+
+            self._status_panel.add_source(
+                source.source_id, source.label, remote=source.remote,
+                on_toggle=_src_toggle, initially_enabled=initially_enabled)
             status, detail = self.hub.get_source_status(source.source_id)
             self._status_panel.update_source(source.source_id, status, detail)
+
+            if initially_enabled:
+                source.start()
+
+        for output in self.outputs:
+            initially_enabled = output.output_id in enabled_outputs
+
+            def _out_toggle(enabled: bool, out=output) -> None:
+                if enabled:
+                    self.hub.add_output(out.handle)
+                else:
+                    self.hub.remove_output(out.handle)
+                self._update_enabled_list("enabled_outputs", out.output_id, enabled)
+
+            self._output_panel.add_source(
+                output.output_id, output.label, remote=output.remote,
+                on_toggle=_out_toggle, initially_enabled=initially_enabled)
+            status, detail = self.hub.get_output_status(output.output_id)
+            self._output_panel.update_source(output.output_id, status, detail)
+
+            if not initially_enabled:
+                try:
+                    self.hub.remove_output(output.handle)
+                except ValueError:
+                    pass
 
         stored = self.hub.store.get_all()
         for qso in stored:
@@ -596,7 +759,13 @@ class MainWindow(QMainWindow):
                     3000,
                 )
         else:
-            self._pending.append(qso)
+            key = self._qso_key(qso)
+            if key in self._row_by_key:
+                # Merged update — refresh the existing row in-place
+                self._update_row(key, qso)
+            else:
+                # Historical load — buffer for batch insert
+                self._pending.append(qso)
 
     def _flush_pending(self) -> None:
         if not self._pending:
@@ -606,41 +775,420 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             f"Lade History... {self._qso_count} QSOs", 0)
 
+    def _cell_text(self, qso: QSO, attr: str) -> str:
+        val = qso._source if attr == "_source" else (
+            getattr(qso, attr, "") or qso.extra.get(attr, ""))
+        if hasattr(val, "strftime"):
+            val = val.strftime("%H:%M:%S") if hasattr(val, "hour") \
+                else val.strftime("%Y-%m-%d")
+        elif isinstance(val, float):
+            val = f"{val:.4f}"
+        return str(val) if val else ""
+
+    def _update_row(self, key: tuple, qso: QSO) -> None:
+        """Refresh all cells of an existing row with updated QSO data."""
+        row = self._row_by_key[key]
+        if row < len(self._all_qsos):
+            self._all_qsos[row] = qso
+        for col, (_, attr) in enumerate(self._active_cols):
+            text = self._cell_text(qso, attr)
+            item = self._table.item(row, col)
+            if item:
+                item.setText(text)
+                self._apply_qsl_color(item, attr, text)
+                if col == 0:
+                    # Keep the UserRole QSO reference in sync — this is what
+                    # the context menu reads for exports / lookups.
+                    item.setData(Qt.ItemDataRole.UserRole, qso)
+            else:
+                new_item = QTableWidgetItem(text)
+                self._apply_qsl_color(new_item, attr, text)
+                if col == 0:
+                    new_item.setData(Qt.ItemDataRole.UserRole, qso)
+                self._table.setItem(row, col, new_item)
+
     def _insert_rows(self, qsos: list) -> None:
         """Insert QSOs into the table efficiently (batch-safe)."""
         if not qsos:
             return
         self._all_qsos.extend(qsos)
+        # Logical column index for qso_date (used for combined date+time sort)
+        date_col = next(
+            (i for i, (_, a) in enumerate(self._active_cols) if a == "qso_date"), None)
         self._table.setUpdatesEnabled(False)
         self._table.setSortingEnabled(False)
         start_row = self._table.rowCount()
         self._table.setRowCount(start_row + len(qsos))
         for i, qso in enumerate(qsos):
             row = start_row + i
+            self._row_by_key[self._qso_key(qso)] = row
             for col, (_, attr) in enumerate(self._active_cols):
-                val = qso._source if attr == "_source" else (
-                    getattr(qso, attr, "") or qso.extra.get(attr, ""))
-                if hasattr(val, "strftime"):
-                    val = val.strftime("%H:%M:%S") if hasattr(val, "hour") \
-                        else val.strftime("%Y-%m-%d")
-                elif isinstance(val, float):
-                    val = f"{val:.4f}"
-                self._table.setItem(row, col,
-                                    QTableWidgetItem(str(val) if val else ""))
+                text = self._cell_text(qso, attr)
+                if col == date_col:
+                    d = qso.qso_date.strftime("%Y%m%d") if qso.qso_date else "00000000"
+                    t = qso.time_on.strftime("%H%M%S") if qso.time_on else "000000"
+                    item = _DateTimeItem(text, d + t)
+                else:
+                    item = QTableWidgetItem(text)
+                    self._apply_qsl_color(item, attr, text)
+                if col == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, qso)
+                self._table.setItem(row, col, item)
         self._table.setUpdatesEnabled(True)
+        # Re-enabling sorting triggers Qt's internal re-sort using the
+        # current sort indicator (date column, ascending).
         self._table.setSortingEnabled(True)
+        # Sorting is in-place in QTableWidget — rebuild the index map so
+        # _update_row() finds the correct row after the implicit re-sort.
+        self._rebuild_row_by_key()
         self._qso_count += len(qsos)
         self._count_label.setText(f"{self._qso_count} QSOs")
+
+    def _on_table_context_menu(self, pos) -> None:
+        """Right-click context menu on the QSO table."""
+        rows = sorted({idx.row() for idx in self._table.selectedIndexes()})
+        if not rows:
+            return
+
+        udp = next(
+            (o for o in self.outputs if o.output_id == "udp_feed"), None)
+
+        qlog_cfg = self._config.get("sources", {}).get("qlog", {})
+        qlog_enabled = qlog_cfg.get("enabled", False)
+
+        menu = QMenu(self)
+        n = len(rows)
+        suffix = f"  ({n} QSO{'s' if n != 1 else ''})"
+
+        udp_action = None
+        if udp is not None:
+            udp_action = menu.addAction("Via UDP senden" + suffix)
+
+        qlog_action = None
+        if qlog_enabled:
+            qlog_action = menu.addAction("In QLog schreiben" + suffix)
+
+        if udp_action or qlog_action:
+            menu.addSeparator()
+
+        # Callsign lookup actions
+        qrz_cfg = self._config.get("sources", {}).get("qrz_logbook", {})
+        qrz_lookup_action = None
+        if qrz_cfg.get("username") and qrz_cfg.get("password"):
+            qrz_lookup_action = menu.addAction(
+                "Rufzeichen nachschlagen → QRZ.com" + suffix)
+
+        hq_cfg = self._config.get("outputs", {}).get("hamqth_upload", {})
+        hq_lookup_action = None
+        if hq_cfg.get("username") and hq_cfg.get("password"):
+            hq_lookup_action = menu.addAction(
+                "Rufzeichen nachschlagen → HamQTH" + suffix)
+
+        if qrz_lookup_action or hq_lookup_action:
+            menu.addSeparator()
+
+        delete_action = menu.addAction("Löschen" + suffix)
+
+        chosen = menu.exec(self._table.viewport().mapToGlobal(pos))
+        if chosen is None:
+            return
+
+        qsos = []
+        for row in rows:
+            item = self._table.item(row, 0)
+            if item:
+                qso = item.data(Qt.ItemDataRole.UserRole)
+                if qso:
+                    qsos.append((row, qso))
+
+        if chosen == udp_action and udp is not None:
+            for _, qso in qsos:
+                udp.handle(qso)
+
+        elif chosen == qlog_action:
+            self._write_to_qlog([q for _, q in qsos], do_backup=True)
+
+        elif chosen == qrz_lookup_action:
+            self._run_callsign_lookup([q for _, q in qsos], "qrz")
+
+        elif chosen == hq_lookup_action:
+            self._run_callsign_lookup([q for _, q in qsos], "hamqth")
+
+        elif chosen == delete_action:
+            self._delete_qsos(rows, [q for _, q in qsos])
+
+    def _write_to_qlog(self, qsos: list, do_backup: bool = False) -> None:
+        """Write QSOs directly into QLog's SQLite contacts table."""
+        from PyQt6.QtWidgets import QMessageBox
+        from ..core.qlog_writer import write_qsos_to_qlog, _DEFAULT_DB
+
+        qlog_cfg = self._config.get("sources", {}).get("qlog", {})
+        db_path = Path(qlog_cfg.get("db_path", str(_DEFAULT_DB))).expanduser()
+
+        try:
+            inserted, merged, skipped, max_id, backup_path = write_qsos_to_qlog(
+                qsos, db_path, backup=do_backup)
+        except FileNotFoundError as exc:
+            QMessageBox.warning(self, "QLog", str(exc))
+            return
+        except Exception as exc:
+            QMessageBox.critical(self, "QLog – Fehler", str(exc))
+            return
+
+        # Tell the QLog poller to skip the newly inserted rows so they don't
+        # come back through the hub as live QSOs and appear as duplicates.
+        if max_id:
+            from ..sources.qlog import QlogSource
+            for src in self.sources:
+                if isinstance(src, QlogSource):
+                    src.advance_past(max_id)
+                    break
+
+        parts = []
+        if backup_path:
+            parts.append(f"Backup: {backup_path.name}")
+        if inserted:
+            parts.append(f"{inserted} QSO(s) neu eingefügt")
+        if merged:
+            parts.append(f"{merged} QSO(s) mit fehlenden Feldern ergänzt")
+        if skipped:
+            parts.append(f"{skipped} QSO(s) bereits vollständig – übersprungen")
+        QMessageBox.information(
+            self, "In QLog geschrieben", "\n".join(parts) or "Keine QSOs."
+        )
+
+    def _delete_qsos(self, rows: list[int], qsos: list[QSO]) -> None:
+        """Remove QSOs from the store and from the table."""
+        from PyQt6.QtWidgets import QMessageBox
+
+        n = len(qsos)
+        answer = QMessageBox.question(
+            self,
+            "QSOs löschen",
+            f"{n} QSO{'s' if n != 1 else ''} unwiderruflich löschen?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        # Delete from DB (only QSOs that have a known db_id)
+        db_ids = [q._db_id for q in qsos if q._db_id is not None]
+        if db_ids:
+            self.hub.store.delete(db_ids)
+
+        # Remove from internal buffers
+        keys_to_remove = {self._qso_key(q) for q in qsos}
+        self._all_qsos = [q for q in self._all_qsos
+                         if self._qso_key(q) not in keys_to_remove]
+        for key in keys_to_remove:
+            self._row_by_key.pop(key, None)
+
+        # Remove rows from table (highest index first to keep indices stable)
+        self._table.setSortingEnabled(False)
+        for row in sorted(rows, reverse=True):
+            self._table.removeRow(row)
+        self._table.setSortingEnabled(True)
+
+        # Rebuild _row_by_key from current table state
+        self._row_by_key.clear()
+        for r in range(self._table.rowCount()):
+            item = self._table.item(r, 0)
+            if item:
+                qso = item.data(Qt.ItemDataRole.UserRole)
+                if qso:
+                    self._row_by_key[self._qso_key(qso)] = r
+
+        self._qso_count = self._table.rowCount()
+        self._count_label.setText(f"{self._qso_count} QSOs")
+        self.statusBar().showMessage(
+            f"{n} QSO{'s' if n != 1 else ''} gelöscht", 4000)
+
+    def _run_callsign_lookup(self, qsos: list[QSO], service: str) -> None:
+        """Look up callsign data for a list of QSOs in a background thread."""
+        import threading
+        from ..utils.callsign_lookup import QrzXmlLookup, HamqthXmlLookup
+
+        if service == "qrz":
+            cfg = self._config.get("sources", {}).get("qrz_logbook", {})
+            lookup = QrzXmlLookup(cfg["username"], cfg["password"])
+            label = "QRZ.com"
+        else:
+            cfg = self._config.get("outputs", {}).get("hamqth_upload", {})
+            lookup = HamqthXmlLookup(cfg["username"], cfg["password"])
+            label = "HamQTH"
+
+        self.statusBar().showMessage(
+            f"Rufzeichen-Lookup via {label} ({len(qsos)} QSO(s))…", 0)
+
+        def _worker() -> None:
+            cache: dict[str, dict | Exception] = {}
+            results: list[tuple] = []
+            # summary: callsign → (filled_fields: list[str], error_msg | None)
+            summary: dict[str, tuple[list[str], str | None]] = {}
+            for qso in qsos:
+                call = qso.call.upper()
+                if call not in cache:
+                    try:
+                        cache[call] = lookup.lookup(call)
+                    except Exception as exc:
+                        log.warning("Lookup %s fehlgeschlagen: %s", call, exc)
+                        cache[call] = exc
+                raw = cache[call]
+                if isinstance(raw, Exception):
+                    summary[call] = ([], str(raw))
+                    continue
+                fields: dict = raw
+                if not fields:
+                    summary.setdefault(call, ([], None))
+                    continue
+                changed = False
+                prev_fields, prev_err = summary.get(call, ([], None))
+                newly_filled: list[str] = list(prev_fields)
+                for attr, val in fields.items():
+                    if val and not getattr(qso, attr, ""):
+                        setattr(qso, attr, val)
+                        changed = True
+                        newly_filled.append(attr)
+                summary[call] = (newly_filled, prev_err)
+                if changed:
+                    updated_qso, _ = self.hub.store.insert_or_merge(qso)
+                    results.append((self._qso_key(qso), updated_qso))
+            self._bridge.lookup_results_ready.emit((results, summary))
+
+        threading.Thread(
+            target=_worker, name="callsign-lookup", daemon=True).start()
+
+    def _on_lookup_results(self, payload: tuple) -> None:
+        """Called in the main thread after a callsign lookup completes."""
+        from PyQt6.QtWidgets import QMessageBox
+        results, summary = payload
+        for key, updated_qso in results:
+            if key in self._row_by_key:
+                self._update_row(key, updated_qso)
+
+        n_updated = len(results)
+        self.statusBar().showMessage(
+            f"Lookup abgeschlossen: {n_updated} QSO(s) aktualisiert", 6000)
+
+        # Build a human-readable per-callsign summary
+        lines: list[str] = []
+        for call in sorted(summary):
+            filled_fields, err = summary[call]
+            if err:
+                lines.append(f"{call}: Fehler — {err}")
+            elif filled_fields:
+                fields_str = ", ".join(filled_fields)
+                lines.append(f"{call}: {fields_str}")
+            else:
+                lines.append(f"{call}: nicht gefunden / keine neuen Daten")
+
+        if lines:
+            QMessageBox.information(
+                self, "Rufzeichen-Lookup — Ergebnis",
+                "\n".join(lines))
 
     def _on_status_changed(self, source_id: str,
                            status: SourceStatus, detail: str) -> None:
         self._status_panel.update_source(source_id, status, detail)
+
+    def _on_output_status_changed(self, output_id: str,
+                                  status: SourceStatus, detail: str) -> None:
+        self._output_panel.update_source(output_id, status, detail)
 
     def _on_clear(self) -> None:
         self._table.setRowCount(0)
         self._qso_count = 0
         self._count_label.setText("0 QSOs")
         self._all_qsos.clear()
+        self._row_by_key.clear()
+
+    def _on_clear_db(self) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+        reply = QMessageBox.warning(
+            self, "Datenbank leeren",
+            "Alle QSOs unwiderruflich aus der Datenbank löschen?\n\n"
+            "Die Anzeige wird ebenfalls geleert. "
+            "Quellen-Dateien und ADIF-Exporte bleiben unberührt.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self.hub.store.clear()
+        self._on_clear()
+        log.info("Datenbank geleert")
+
+    def _on_export_adif(self) -> None:
+        """Write every QSO from the hub store to a new ADIF file."""
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+        from ..core.adif_parser import AdifWriter
+
+        out_cfg = self._config.get("outputs", {}).get("adif_file", {})
+        default_path = str(Path(
+            out_cfg.get("path", "~/adif_hub_log.adi")
+        ).expanduser())
+
+        path, _ = QFileDialog.getSaveFileName(
+            self, "ADIF exportieren", default_path,
+            "ADIF files (*.adi *.adif);;All files (*)"
+        )
+        if not path:
+            return
+
+        qsos = self.hub.store.get_all()
+        try:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(AdifWriter.header())
+                for qso in qsos:
+                    fh.write(AdifWriter.record(qso))
+        except OSError as exc:
+            QMessageBox.critical(self, "Export fehlgeschlagen", str(exc))
+            return
+
+        QMessageBox.information(
+            self, "ADIF exportiert",
+            f"{len(qsos)} QSO(s) exportiert nach:\n{path}",
+        )
+        log.info("ADIF export: %d QSOs → %s", len(qsos), path)
+
+    def _on_deduplicate(self) -> None:
+        """Merge duplicate hub-DB rows and reload the table."""
+        from PyQt6.QtWidgets import QMessageBox
+        reply = QMessageBox.question(
+            self, "Duplikate bereinigen",
+            "Doppelte QSOs in der Hub-Datenbank suchen und zusammenführen?\n\n"
+            "Identische Einträge (gleicher Call + Band + Mode + Zeit) werden "
+            "zu einem einzigen Eintrag gemerged. Ältere Einträge bleiben "
+            "erhalten, neuere werden gelöscht. Die Ansicht wird danach "
+            "neu geladen.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        before = self.hub.store.count()
+        removed = self.hub.store.deduplicate()
+        after = self.hub.store.count()
+
+        # Reload display from the cleaned store.
+        # Clear _pending first so no in-flight QSOs double up during reload.
+        self._on_clear()
+        self._pending.clear()
+        stored = self.hub.store.get_all()
+        for qso in stored:
+            qso._live = False
+            self._pending.append(qso)
+
+        if removed:
+            msg = (f"{removed} Duplikat(e) entfernt und zusammengeführt.\n"
+                   f"Vorher: {before}  →  Nachher: {after} QSO(s).")
+        else:
+            msg = f"Keine Duplikate gefunden.\n{after} QSO(s) in der Datenbank."
+        QMessageBox.information(self, "Bereinigung abgeschlossen", msg)
+        log.info("Deduplicate: %d removed, %d remaining",
+                 removed, self.hub.store.count())
 
     def _on_select_columns(self) -> None:
         current_attrs = [attr for _, attr in self._active_cols]
@@ -655,6 +1203,16 @@ class MainWindow(QMainWindow):
         self._save_config()
         self._rebuild_columns()
 
+    def _on_column_moved(self, _logical: int, _old: int, _new: int) -> None:
+        """Persist column order after a drag-and-drop reorder."""
+        hdr = self._table.horizontalHeader()
+        new_attrs = [
+            self._active_cols[hdr.logicalIndex(vis)][1]
+            for vis in range(hdr.count())
+        ]
+        self._config["columns"] = new_attrs
+        self._save_config()
+
     def _rebuild_columns(self) -> None:
         """Rebuild table columns and repopulate from _all_qsos."""
         self._table.setUpdatesEnabled(False)
@@ -663,9 +1221,11 @@ class MainWindow(QMainWindow):
         self._table.setColumnCount(len(self._active_cols))
         self._table.setHorizontalHeaderLabels([c[0] for c in self._active_cols])
         self._apply_column_widths()
+        self._apply_default_sort()
         self._table.setRowCount(0)
         # Repopulate from buffered QSOs
         all_qsos, self._all_qsos = self._all_qsos, []
+        self._row_by_key.clear()
         self._qso_count = 0
         self._count_label.setText("0 QSOs")
         self._table.setUpdatesEnabled(True)
@@ -678,15 +1238,51 @@ class MainWindow(QMainWindow):
         if dlg.exec():
             self._config = dlg.get_config()
             self._save_config()
+            # Apply new log level immediately (no restart needed)
+            from main import setup_logging
+            setup_logging(self._config)
             self._apply_config(self._config)
 
     def _on_start_all_sources(self) -> None:
         for src in self.sources:
             src.start()
+            self._update_enabled_list("enabled_sources", src.source_id, True)
 
     def _on_stop_all_sources(self) -> None:
         for src in self.sources:
             src.stop()
+            self._update_enabled_list("enabled_sources", src.source_id, False)
+
+    def _on_export_all_to_qlog_backup(self) -> None:
+        self._export_all_to_qlog(do_backup=True)
+
+    def _on_export_all_to_qlog(self) -> None:
+        self._export_all_to_qlog(do_backup=False)
+
+    def _export_all_to_qlog(self, do_backup: bool) -> None:
+        """Write all QSOs from the hub store to QLog with optional backup."""
+        from PyQt6.QtWidgets import QMessageBox
+        from ..core.qlog_writer import _DEFAULT_DB
+
+        qlog_cfg = self._config.get("sources", {}).get("qlog", {})
+        db_path = Path(qlog_cfg.get("db_path", str(_DEFAULT_DB))).expanduser()
+
+        label = "mit Backup" if do_backup else "ohne Backup"
+        all_qsos = self.hub.store.get_all()
+        n = len(all_qsos)
+        if not n:
+            QMessageBox.information(self, "QLog Export", "Keine QSOs im Hub vorhanden.")
+            return
+
+        confirm = QMessageBox.question(
+            self, "Alle QSOs → QLog",
+            f"{n} QSO(s) in\n{db_path}\nschreiben ({label})?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if confirm != QMessageBox.StandardButton.Yes:
+            return
+
+        self._write_to_qlog(all_qsos, do_backup=do_backup)
 
     def _on_about(self) -> None:
         from PyQt6.QtWidgets import QMessageBox
@@ -706,6 +1302,18 @@ class MainWindow(QMainWindow):
     # Config persistence + live reload
     # ------------------------------------------------------------------
 
+    def _update_enabled_list(self, key: str, item_id: str, enabled: bool) -> None:
+        """Add or remove *item_id* from the ui.<key> enabled list and save."""
+        ui = self._config.setdefault("ui", {})
+        lst = ui.setdefault(key, [])
+        if enabled:
+            if item_id not in lst:
+                lst.append(item_id)
+        else:
+            if item_id in lst:
+                lst.remove(item_id)
+        self._save_config()
+
     def _save_config(self) -> None:
         self._config_path.parent.mkdir(parents=True, exist_ok=True)
         with self._config_path.open("w", encoding="utf-8") as fh:
@@ -714,26 +1322,73 @@ class MainWindow(QMainWindow):
         log.info("Config saved to %s", self._config_path)
 
     def _apply_config(self, cfg: dict) -> None:
-        """Stop all current sources, rebuild from new config, start them."""
-        from ..builder import build_sources
+        """Stop all current sources/outputs, rebuild from new config, start."""
+        from ..builder import build_sources, build_outputs
 
         for src in self.sources:
             src.stop()
         self.sources = []
 
-        self._left_layout.removeWidget(self._status_panel)
+        # Rebuild source panel
+        src_box = self._status_panel.parent()
+        src_inner = src_box.layout()
+        src_inner.removeWidget(self._status_panel)
         self._status_panel.deleteLater()
         self._status_panel = SourceStatusPanel()
-        self._left_layout.insertWidget(0, self._status_panel)
+        src_inner.addWidget(self._status_panel)
+
+        # Rebuild output panel
+        out_box = self._output_panel.parent()
+        out_inner = out_box.layout()
+        out_inner.removeWidget(self._output_panel)
+        self._output_panel.deleteLater()
+        self._output_panel = SourceStatusPanel()
+        out_inner.addWidget(self._output_panel)
+
+        ui_cfg = cfg.get("ui", {})
+        enabled_sources = set(ui_cfg.get("enabled_sources", []))
+        enabled_outputs = set(ui_cfg.get("enabled_outputs", []))
 
         self.sources = build_sources(cfg, self.hub)
         for src in self.sources:
-            self._status_panel.add_source(src.source_id, src.label)
+            initially_enabled = src.source_id in enabled_sources
+
+            def _src_toggle(enabled: bool, s=src) -> None:
+                s.start() if enabled else s.stop()
+                self._update_enabled_list("enabled_sources", s.source_id, enabled)
+
+            self._status_panel.add_source(
+                src.source_id, src.label, remote=src.remote,
+                on_toggle=_src_toggle, initially_enabled=initially_enabled)
             status, detail = self.hub.get_source_status(src.source_id)
             self._status_panel.update_source(src.source_id, status, detail)
-            src.start()
+            if initially_enabled:
+                src.start()
+
+        self.outputs = build_outputs(cfg, self.hub)
+        for out in self.outputs:
+            initially_enabled = out.output_id in enabled_outputs
+
+            def _out_toggle(enabled: bool, o=out) -> None:
+                if enabled:
+                    self.hub.add_output(o.handle)
+                else:
+                    self.hub.remove_output(o.handle)
+                self._update_enabled_list("enabled_outputs", o.output_id, enabled)
+
+            self._output_panel.add_source(
+                out.output_id, out.label, remote=out.remote,
+                on_toggle=_out_toggle, initially_enabled=initially_enabled)
+            status, detail = self.hub.get_output_status(out.output_id)
+            self._output_panel.update_source(out.output_id, status, detail)
+            if not initially_enabled:
+                try:
+                    self.hub.remove_output(out.handle)
+                except ValueError:
+                    pass
 
         log.info("Sources reloaded: %s", [s.source_id for s in self.sources])
+        log.info("Outputs reloaded: %s", [o.output_id for o in self.outputs])
 
     # ------------------------------------------------------------------
     # Window behaviour

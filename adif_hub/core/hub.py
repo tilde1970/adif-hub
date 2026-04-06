@@ -15,8 +15,22 @@ from pathlib import Path
 from typing import Callable
 
 from .qso import QSO
+from .store import _GENERIC_MODES
 
 log = logging.getLogger(__name__)
+
+
+def _normalize_mode(qso: QSO) -> None:
+    """Promote MODE=DATA/MFSK + SUBMODE=FT8 → MODE=FT8.
+
+    Some loggers (e.g. LoTW) export a generic parent mode with the
+    specific name in SUBMODE.  Promote SUBMODE to MODE so that
+    deduplication against WSJT-X records (which use MODE=FT8 directly)
+    works correctly.
+    """
+    if qso.mode.upper() in _GENERIC_MODES and qso.submode:
+        qso.mode = qso.submode
+        qso.submode = ""
 
 _DEFAULT_DB = Path.home() / ".local" / "share" / "adif_hub" / "qsos.db"
 
@@ -44,6 +58,8 @@ class AdifHub:
         self._queue: queue.Queue[QSO | None] = queue.Queue()
         self._outputs: list[QsoCallback] = []
         self._status_listeners: list[StatusCallback] = []
+        self._output_status: dict[str, tuple[SourceStatus, str]] = {}
+        self._output_status_listeners: list[StatusCallback] = []
         self._source_status: dict[str, tuple[SourceStatus, str]] = {}
         self._worker: threading.Thread | None = None
         self._running = False
@@ -89,6 +105,10 @@ class AdifHub:
         """Register a function to be called whenever a source status changes."""
         self._status_listeners.append(callback)
 
+    def add_output_status_listener(self, callback: StatusCallback) -> None:
+        """Register a function to be called whenever an output status changes."""
+        self._output_status_listeners.append(callback)
+
     # ------------------------------------------------------------------
     # Public API used by sources
     # ------------------------------------------------------------------
@@ -113,6 +133,20 @@ class AdifHub:
     def get_source_status(self, source_id: str) -> tuple[SourceStatus, str]:
         return self._source_status.get(source_id, (SourceStatus.INACTIVE, ""))
 
+    def set_output_status(self, output_id: str, status: SourceStatus,
+                          detail: str = "") -> None:
+        changed = self._output_status.get(output_id) != (status, detail)
+        self._output_status[output_id] = (status, detail)
+        if changed:
+            for cb in self._output_status_listeners:
+                try:
+                    cb(output_id, status, detail)
+                except Exception:
+                    log.exception("Output status listener error")
+
+    def get_output_status(self, output_id: str) -> tuple[SourceStatus, str]:
+        return self._output_status.get(output_id, (SourceStatus.INACTIVE, ""))
+
     # ------------------------------------------------------------------
     # Worker
     # ------------------------------------------------------------------
@@ -125,19 +159,30 @@ class AdifHub:
             self._dispatch(item)
 
     def _dispatch(self, qso: QSO) -> None:
+        _normalize_mode(qso)
         stored_qso, action = self.store.insert_or_merge(qso)
 
         if action == "skipped":
             return
 
         if action == "duplicate":
-            log.debug("Duplicate skipped: %s", qso)
+            log.debug("Duplicate skipped: call=%s date=%s time=%s band=%s mode=%s src=%s",
+                      qso.call, qso.qso_date, qso.time_on, qso.band, qso.mode, qso._source)
             return  # already in store and GUI — don't forward
 
         if action == "merged":
-            log.debug("Merged into existing record: %s", stored_qso)
-            # Merged data is persisted; GUI reflects it after next restart.
-            # Don't add a second row to outputs/GUI.
+            log.debug("Merged into existing record: call=%s date=%s time=%s band=%s mode=%s src=%s → eqsl_rcvd=%s",
+                      stored_qso.call, stored_qso.qso_date, stored_qso.time_on,
+                      stored_qso.band, stored_qso.mode, stored_qso._source,
+                      stored_qso.eqsl_qsl_rcvd)
+            # Mark as non-live so the GUI updates the existing row
+            # instead of scrolling to / inserting a new one.
+            stored_qso._live = False
+            for output in list(self._outputs):
+                try:
+                    output(stored_qso)
+                except Exception:
+                    log.exception("Output error for %s", stored_qso)
             return
 
         # action == "inserted": genuinely new QSO — forward to all outputs

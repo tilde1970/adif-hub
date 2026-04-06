@@ -2,16 +2,21 @@
 
 LoTW:  HTTPS query to lotw.arrl.org/lotwuser/lotwreport.adi
 eQSL:  HTTPS query to www.eqsl.cc/qslcard/DownloadInBox.cfm
+
+The date of the last successful fetch is persisted so that each poll
+only requests QSLs confirmed since the previous run, rather than
+re-downloading the full history every time.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ..core.adif_parser import AdifParser
@@ -23,10 +28,50 @@ log = logging.getLogger(__name__)
 
 _LOTW_URL = "https://lotw.arrl.org/lotwuser/lotwreport.adi"
 _EQSL_URL = "https://www.eqsl.cc/qslcard/DownloadInBox.cfm"
+_STATE_DIR = Path.home() / ".local" / "share" / "adif_hub"
+
+
+_EQSL_BASE = "https://www.eqsl.cc"
+
+
+def _extract_adi_link(html: str, base_url: str = _EQSL_URL) -> str | None:
+    """Extract the .ADI download URL from an eQSL HTML index page.
+
+    eQSL changed their API (Oct 2019 / Oct 2025): DownloadInBox.cfm now
+    returns an HTML page listing links to the actual ADIF file instead of
+    streaming it directly.  We pick the first href that ends with .adi or
+    .ADI (case-insensitive) and resolve it relative to base_url.
+    """
+    for m in re.finditer(r'href=["\']([^"\']+\.adi)["\']', html, re.IGNORECASE):
+        href = m.group(1)
+        return urllib.parse.urljoin(base_url, href)
+    return None
+
+
+def _load_since(state_file: Path, fallback_days: int) -> str:
+    """Return the saved since-date, or today minus fallback_days on first run."""
+    try:
+        text = state_file.read_text().strip()
+        if text:
+            return text
+    except OSError:
+        pass
+    return (datetime.now(timezone.utc) - timedelta(days=fallback_days)).strftime("%Y-%m-%d")
+
+
+def _save_since(state_file: Path) -> None:
+    """Persist today's UTC date as the new since-date."""
+    try:
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        state_file.write_text(datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    except OSError:
+        log.warning("Could not save state file %s", state_file)
 
 
 class LotwSource(BaseSource):
     """Periodically fetches confirmed QSLs from LoTW."""
+
+    remote = True
 
     def __init__(self, hub: AdifHub,
                  username: str,
@@ -42,6 +87,7 @@ class LotwSource(BaseSource):
         self.qsl_only = qsl_only
         self.since_days = since_days
         self.poll_hours = poll_hours
+        self._state_file = _STATE_DIR / "lotw_since.txt"
         self._thread: threading.Thread | None = None
 
     @property
@@ -56,17 +102,16 @@ class LotwSource(BaseSource):
 
     def _stop(self) -> None:
         if self._thread:
-            self._thread.join(timeout=5)
+            self._thread.join(timeout=2)
 
     def _run(self) -> None:
         while self._active:
             self._fetch()
-            time.sleep(self.poll_hours * 3600)
+            self._stop_event.wait(self.poll_hours * 3600)
 
     def _fetch(self) -> None:
         self._set_status(SourceStatus.CONNECTING, "Fetching…")
-        since = (datetime.utcnow() - timedelta(days=self.since_days)
-                 ).strftime("%Y-%m-%d")
+        since = _load_since(self._state_file, self.since_days)
         params = {
             "login": self.username,
             "password": self.password,
@@ -82,10 +127,19 @@ class LotwSource(BaseSource):
                 data = resp.read().decode("utf-8", errors="replace")
             count = 0
             for qso in AdifParser.stream_string(data, source="LoTW"):
+                if not qso.call:
+                    log.debug("LoTW: skipping record without callsign (malformed)")
+                    continue
                 qso.lotw_qsl_rcvd = "Y"
+                # LoTW ADIF often includes QSL_RCVD/QSL_SENT referring to the
+                # LoTW confirmation itself, not a paper QSL.  Clear them so
+                # they don't contaminate the generic paper-QSL fields in the store.
+                qso.qsl_rcvd = ""
+                qso.qsl_sent = ""
                 self.hub.post(qso)
                 count += 1
-            log.info("LoTW: fetched %d QSLs", count)
+            log.info("LoTW: %d QSLs abgerufen (seit %s)", count, since)
+            _save_since(self._state_file)
             self._set_active()
         except Exception as exc:
             log.exception("LoTW fetch error")
@@ -94,6 +148,8 @@ class LotwSource(BaseSource):
 
 class EqslSource(BaseSource):
     """Periodically fetches incoming QSLs from eQSL.cc."""
+
+    remote = True
 
     def __init__(self, hub: AdifHub,
                  username: str,
@@ -105,6 +161,7 @@ class EqslSource(BaseSource):
         self.password = password
         self.since_days = since_days
         self.poll_hours = poll_hours
+        self._state_file = _STATE_DIR / "eqsl_since.txt"
         self._thread: threading.Thread | None = None
 
     @property
@@ -119,32 +176,70 @@ class EqslSource(BaseSource):
 
     def _stop(self) -> None:
         if self._thread:
-            self._thread.join(timeout=5)
+            self._thread.join(timeout=2)
 
     def _run(self) -> None:
         while self._active:
             self._fetch()
-            time.sleep(self.poll_hours * 3600)
+            self._stop_event.wait(self.poll_hours * 3600)
 
     def _fetch(self) -> None:
         self._set_status(SourceStatus.CONNECTING, "Fetching…")
-        since = (datetime.utcnow() - timedelta(days=self.since_days)
-                 ).strftime("%Y-%m-%d")
+        since = _load_since(self._state_file, self.since_days)
         params = {
             "UserName": self.username,
             "Password": self.password,
             "RcvdSince": since,
         }
         url = _EQSL_URL + "?" + urllib.parse.urlencode(params)
+        safe_url = _EQSL_URL + "?" + urllib.parse.urlencode({
+            **params, "Password": "***"
+        })
+        log.debug("eQSL: GET %s", safe_url)
         try:
             with urllib.request.urlopen(url, timeout=30) as resp:
                 data = resp.read().decode("utf-8", errors="replace")
+
+            stripped = data.strip()
+            first_line = stripped.splitlines()[0] if stripped else ""
+
+            # eQSL changed their API: DownloadInBox.cfm now returns an HTML
+            # page with a link to the actual .ADI file instead of raw ADIF.
+            # Detect this and follow the link automatically.
+            if "<html" in stripped[:200].lower() or "<title>" in stripped[:200].lower():
+                adif_url = _extract_adi_link(stripped, base_url=url)
+                if adif_url:
+                    log.debug("eQSL: HTML index detected, following ADI link: %s", adif_url)
+                    with urllib.request.urlopen(adif_url, timeout=60) as resp2:
+                        data = resp2.read().decode("utf-8", errors="replace")
+                    stripped = data.strip()
+                else:
+                    log.warning("eQSL: HTML response but no .ADI link found — credentials prüfen")
+                    self._set_error("Server returned HTML, no ADI link found — check username/password")
+                    return
+
+            # eQSL returns a plain-text error line when credentials are wrong
+            # or no records exist, e.g. "Error - ..."
+            if first_line.lower().startswith("error"):
+                log.warning("eQSL: Server returned error: %s", first_line)
+                self._set_error(first_line)
+                return
+
             count = 0
             for qso in AdifParser.stream_string(data, source="eQSL"):
+                if not qso.call:
+                    continue
                 qso.eqsl_qsl_rcvd = "Y"
+                # eQSL ADIF exports QSL_RCVD/QSL_SENT as confirmation metadata,
+                # not as paper-QSL status.  Clear them so the generic paper-QSL
+                # fields in the store are not overwritten by eQSL data.
+                qso.qsl_rcvd = ""
+                qso.qsl_sent = ""
                 self.hub.post(qso)
                 count += 1
-            log.info("eQSL: fetched %d QSLs", count)
+
+            log.info("eQSL: %d QSL(s) abgerufen (seit %s)", count, since)
+            _save_since(self._state_file)
             self._set_active()
         except Exception as exc:
             log.exception("eQSL fetch error")
