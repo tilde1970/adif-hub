@@ -102,6 +102,12 @@ class ClublogUploadOutput(BaseOutput):
             self._uploaded += 1
             log.info("Club Log: logged %s", qso)
             self._set_active(f"{self._uploaded} hochgeladen")
+            # Feed upload status back to the store so the column turns green
+            from copy import copy as _copy
+            status_qso = _copy(qso)
+            status_qso.clublog_qso_upload_status = "Y"
+            status_qso._live = False
+            self.hub.post(status_qso)
         elif http_status == 401 or "invalid" in body.lower() or "auth" in body.lower():
             log.error("Club Log: Authentifizierungsfehler: %s", body)
             self._set_error(f"Auth-Fehler: {body[:100]}")
