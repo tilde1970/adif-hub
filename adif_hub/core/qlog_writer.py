@@ -187,7 +187,7 @@ def backup_qlog_db(db_path: Path) -> Path:
 def write_qsos_to_qlog(qsos: list[QSO],
                        db_path: Path | str | None = None,
                        backup: bool = False,
-                       ) -> tuple[int, int, int, Path | None]:
+                       ) -> tuple[int, int, int, int, Path | None, list[str]]:
     """Insert QSOs into a QLog SQLite database.
 
     Skips QSOs that already exist (same callsign + start_time).
@@ -198,13 +198,14 @@ def write_qsos_to_qlog(qsos: list[QSO],
         backup:  When True, a timestamped backup is created before any write.
 
     Returns:
-        (inserted_count, merged_count, skipped_count, max_id, backup_path)
+        (inserted_count, merged_count, skipped_count, max_id, backup_path, skip_details)
 
-        inserted  — new rows added
-        merged    — existing rows where at least one empty field was filled in
-        skipped   — existing rows where nothing was missing (no change needed)
-        max_id    — highest new contacts.id, or 0 if nothing was inserted
-        backup_path — Path of the backup file, or None when backup=False
+        inserted     — new rows added
+        merged       — existing rows where at least one empty field was filled in
+        skipped      — existing rows where nothing was missing (no change needed)
+        max_id       — highest new contacts.id, or 0 if nothing was inserted
+        backup_path  — Path of the backup file, or None when backup=False
+        skip_details — list of human-readable strings describing each skipped QSO
     """
     path = Path(db_path) if db_path else _DEFAULT_DB
     if not path.exists():
@@ -214,10 +215,11 @@ def write_qsos_to_qlog(qsos: list[QSO],
     if backup:
         backup_path = backup_qlog_db(path)
 
-    inserted = 0
-    merged   = 0
-    skipped  = 0
-    max_id   = 0
+    inserted     = 0
+    merged       = 0
+    skipped      = 0
+    max_id       = 0
+    skip_details: list[str] = []
 
     with sqlite3.connect(str(path)) as conn:
         conn.row_factory = sqlite3.Row
@@ -281,10 +283,26 @@ def write_qsos_to_qlog(qsos: list[QSO],
                              row["callsign"], start_time, filled)
                     merged += 1
                 else:
-                    log.debug("QLog: no new data for %s @ %s — skipped",
-                              row["callsign"], start_time)
+                    # Collect per-field detail for the GUI dialog and log
+                    debug_pairs = []
+                    for col, val in row.items():
+                        if val is None:
+                            continue
+                        existing_val = existing[col] if col in existing.keys() else None
+                        debug_pairs.append(
+                            f"{col}: hub={val!r}  qlog={existing_val!r}"
+                        )
+                    detail_str = "\n  ".join(debug_pairs) or "(keine Felder)"
+                    log.info(
+                        "QLog: übersprungen %s @ %s (qlog-id=%s)\n  %s",
+                        row["callsign"], start_time, existing["id"], detail_str,
+                    )
+                    skip_details.append(
+                        f"{row['callsign']} @ {start_time} (QLog-ID {existing['id']})\n"
+                        + "\n".join(f"  {p}" for p in debug_pairs)
+                    )
                     skipped += 1
 
         conn.commit()
 
-    return inserted, merged, skipped, max_id, backup_path
+    return inserted, merged, skipped, max_id, backup_path, skip_details
