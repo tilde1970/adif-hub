@@ -18,7 +18,7 @@ sources:
 
   mshv_adif:
     enabled: false
-    path: "~/.local/share/MSHV/mshvlog.adi"   # Linux-Standardpfad
+    path: "~/MSHV/log/mshvlog.adi"   # Linux-Standardpfad
 
   fldigi:
     enabled: false

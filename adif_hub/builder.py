@@ -58,7 +58,7 @@ def build_sources(cfg: dict, hub: AdifHub) -> list:
         sources.append(AdifFileSource(hub,
                                       file_path=Path(ma.get(
                                           "path",
-                                          "~/.local/share/MSHV/mshvlog.adi"
+                                          "~/MSHV/log/mshvlog.adi"
                                       )).expanduser(),
                                       one_shot=False,
                                       source_id="mshv_adif",

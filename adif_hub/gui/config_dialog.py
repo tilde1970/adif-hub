@@ -235,7 +235,7 @@ class ConfigDialog(QDialog):
         af.addRow(self._mshv_adif_enabled)
         self._mshv_adif_path = _PathEdit()
         self._mshv_adif_path.setPlaceholderText(
-            "~/.local/share/MSHV/mshvlog.adi")
+            "~/MSHV/log/mshvlog.adi")
         af.addRow("Pfad:", self._mshv_adif_path)
         af.addRow(QLabel(
             "<small>Neue QSOs werden erkannt sobald MSHV sie anhängt.</small>"
@@ -947,7 +947,7 @@ class ConfigDialog(QDialog):
             "mshv_adif": {
                 "enabled": self._mshv_adif_enabled.isChecked(),
                 "path": self._text(self._mshv_adif_path,
-                                   "~/.local/share/MSHV/mshvlog.adi"),
+                                   "~/MSHV/log/mshvlog.adi"),
             },
             "fldigi": {
                 "enabled": self._fldigi_enabled.isChecked(),
