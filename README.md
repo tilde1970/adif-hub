@@ -35,6 +35,41 @@ Sammelt QSOs aus mehreren Quellen in Echtzeit, normalisiert sie in ein gemeinsam
 | **HamQTH Upload** | Echtzeit-Upload via HamQTH |
 | **HamLog.eu Upload** | Echtzeit-Upload via HamLog.eu API |
 
+## QSOs nach QLog übertragen
+
+ADIF Hub kann QSOs direkt in QLog's SQLite-Datenbank schreiben — ohne ADIF-Datei-Umweg.
+
+### Einzelne oder mehrere QSOs übertragen
+
+1. QSOs in der Tabelle markieren (Mehrfachauswahl mit `Strg` oder `Shift`)
+2. Rechtsklick → **In QLog schreiben**
+3. Optional: Checkbox „Backup erstellen" aktiviert vor dem Schreiben eine timestampte Sicherungskopie (`qlog_backup_YYYYMMDD_HHMMSS.db`)
+
+### Verhalten beim Schreiben
+
+| Fall | Ergebnis |
+|------|----------|
+| QSO noch nicht in QLog | Neu eingefügt (alle verfügbaren Felder) |
+| QSO vorhanden, Felder fehlen | Fehlende Felder ergänzt (z. B. Name, QTH, QSL-Status) |
+| QSO vorhanden, alle Felder gesetzt | Übersprungen — keine Änderung nötig |
+
+### Wichtig: QLog nach dem Schreiben neu starten
+
+QLog liest seine Datenbank beim Programmstart vollständig ein und cached sie im Speicher. **Änderungen die ADIF Hub schreibt, werden erst nach einem QLog-Neustart in der QLog-Tabelle sichtbar.** Die Daten sind sofort korrekt in der Datenbank gespeichert — `sqlite3 qlog.db "SELECT name, qth FROM contacts WHERE callsign='XY1ZZ'"` zeigt dies — aber QLog aktualisiert seine Tabellenansicht erst beim nächsten Start.
+
+### Alle QSOs auf einmal übertragen (z. B. nach Portabeleinsatz)
+
+1. ADIF Hub starten — alle Quellen sammeln und zusammenführen die QSOs
+2. **Strg+A** um alle QSOs in der Tabelle auszuwählen
+3. Rechtsklick → **In QLog schreiben** (mit Backup empfohlen)
+4. QLog neu starten
+
+### Konfiguration des QLog-Datenbankpfads
+
+Der Standardpfad ist `~/.local/share/hamradio/QLog/qlog.db`. Falls QLog eine andere Datenbankdatei verwendet (z. B. bei Flatpak-Installation), den Pfad unter **Datei → Konfigurieren → QLog** anpassen.
+
+---
+
 ## QSL-Status
 
 Jedes QSO zeigt den QSL-Status farblich an:
