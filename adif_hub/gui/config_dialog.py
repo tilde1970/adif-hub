@@ -582,6 +582,14 @@ class ConfigDialog(QDialog):
         self._out_uaac_path = _PathEdit()
         self._out_uaac_path.setPlaceholderText("~/adif_hub_uaac.adi")
         ua.addRow("Dateipfad:", self._out_uaac_path)
+        self._out_uaac_min_sources = QSpinBox()
+        self._out_uaac_min_sources.setRange(0, 10)
+        self._out_uaac_min_sources.setSpecialValueText("Alle")
+        self._out_uaac_min_sources.setToolTip(
+            "Nur QSOs exportieren die von mindestens N Quellen gemeldet wurden.\n"
+            "0 = alle QSOs exportieren."
+        )
+        ua.addRow("Mindestquellen:", self._out_uaac_min_sources)
         layout.addWidget(uaac_box)
 
         layout.addStretch()
@@ -794,6 +802,7 @@ class ConfigDialog(QDialog):
         ua = out.get("uaac", {})
         self._out_uaac_enabled.setChecked(ua.get("enabled", False))
         self._set(self._out_uaac_path, ua.get("path"))
+        self._out_uaac_min_sources.setValue(ua.get("min_sources", 0))
 
         ltu = out.get("lotw_upload", {})
         self._out_lotw_enabled.setChecked(ltu.get("enabled", False))
@@ -904,8 +913,9 @@ class ConfigDialog(QDialog):
                               "port": self._out_udp_port.value()}],
             },
             "uaac": {
-                "enabled": self._out_uaac_enabled.isChecked(),
-                "path":    self._text(self._out_uaac_path, "~/adif_hub_uaac.adi"),
+                "enabled":     self._out_uaac_enabled.isChecked(),
+                "path":        self._text(self._out_uaac_path, "~/adif_hub_uaac.adi"),
+                "min_sources": self._out_uaac_min_sources.value(),
             },
             "lotw_upload": {
                 "enabled":          self._out_lotw_enabled.isChecked(),

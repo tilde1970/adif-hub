@@ -140,7 +140,7 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
     ua = out.get("uaac", {})
     if ua.get("enabled", False):
         path = Path(ua.get("path", "~/adif_hub_uaac.adi")).expanduser()
-        o = UaacOutput(hub, path)
+        o = UaacOutput(hub, path, min_sources=ua.get("min_sources", 0))
         hub.add_output(o.handle)
         outputs.append(o)
 

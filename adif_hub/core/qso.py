@@ -205,6 +205,8 @@ class QSO:
     _from_update: bool = field(default=False, repr=False, compare=False)
     # Primary key of the corresponding row in QsoStore (None for unsaved QSOs)
     _db_id: int | None = field(default=None, repr=False, compare=False)
+    # Number of times this record was merged from additional sources (0 = seen once)
+    _merged: int = field(default=0, repr=False, compare=False)
 
     # All non-standard / unknown fields
     extra: dict[str, str] = field(default_factory=dict, repr=False, compare=False)

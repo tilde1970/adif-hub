@@ -87,6 +87,7 @@ outputs:
   uaac:
     enabled: false
     path: "~/adif_hub_uaac.adi"
+    min_sources: 0
 
   lotw_upload:
     enabled: false

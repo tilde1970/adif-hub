@@ -132,6 +132,7 @@ def _row_to_qso(row: sqlite3.Row) -> QSO:
             qso.extra[k] = v
     qso._source = d.get("_source") or ""
     qso._db_id = d.get("id")
+    qso._merged = int(d.get("_merged") or 0)
     return qso
 
 
@@ -365,12 +366,19 @@ class QsoStore:
                 ).fetchone()
             ), "duplicate"
 
-    def get_all(self, order: str = "qso_date ASC, time_on ASC") -> list[QSO]:
+    def get_all(self, order: str = "qso_date ASC, time_on ASC",
+                min_sources: int = 0) -> list[QSO]:
         # Use the dedicated read connection so this never blocks writers.
         with self._rlock:
-            rows = self._rconn.execute(
-                f"SELECT * FROM qsos ORDER BY {order}"
-            ).fetchall()
+            if min_sources > 1:
+                rows = self._rconn.execute(
+                    f"SELECT * FROM qsos WHERE _merged >= ? ORDER BY {order}",
+                    (min_sources - 1,)
+                ).fetchall()
+            else:
+                rows = self._rconn.execute(
+                    f"SELECT * FROM qsos ORDER BY {order}"
+                ).fetchall()
         return [_row_to_qso(r) for r in rows]
 
     def delete(self, db_ids: list[int]) -> int:
