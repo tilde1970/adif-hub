@@ -162,6 +162,7 @@ class ConfigDialog(QDialog):
         tabs.addTab(self._tab_hamlogeu(),     "HamLog.eu")
         tabs.addTab(self._tab_wavelog(),      "Wavelog")
         tabs.addTab(self._tab_outputs(),      "Ausgaben")
+        tabs.addTab(self._tab_peer_sync(),    "Peer Sync")
         tabs.addTab(self._tab_logging(),      "Logging")
 
         buttons = QDialogButtonBox(
@@ -595,6 +596,48 @@ class ConfigDialog(QDialog):
         layout.addStretch()
         return w
 
+    def _tab_peer_sync(self) -> QWidget:
+        from PyQt6.QtWidgets import QTextEdit
+        from ..sync.peer import key_file_path
+        w = QWidget()
+        layout = QVBoxLayout(w)
+
+        srv_box = QGroupBox("Sync-Server (eingehende Verbindungen)")
+        sf = QFormLayout(srv_box)
+        self._sync_server_enabled = QCheckBox("Aktivieren")
+        sf.addRow(self._sync_server_enabled)
+        self._sync_server_port = QSpinBox()
+        self._sync_server_port.setRange(1024, 65535)
+        self._sync_server_port.setValue(7373)
+        sf.addRow("Port:", self._sync_server_port)
+        layout.addWidget(srv_box)
+
+        peer_box = QGroupBox("Peer (ausgehende Verbindung / Sync auslösen)")
+        pf = QFormLayout(peer_box)
+        self._sync_peer_host = QLineEdit()
+        self._sync_peer_host.setPlaceholderText("192.168.1.100")
+        pf.addRow("IP / Hostname:", self._sync_peer_host)
+        self._sync_peer_port = QSpinBox()
+        self._sync_peer_port.setRange(1024, 65535)
+        self._sync_peer_port.setValue(7373)
+        pf.addRow("Port:", self._sync_peer_port)
+        layout.addWidget(peer_box)
+
+        key_box = QGroupBox("Gemeinsamer Schlüssel")
+        kl = QVBoxLayout(key_box)
+        key_info = QLabel(
+            f"Der Schlüssel wird automatisch generiert und in\n"
+            f"{key_file_path()}\ngespeichert.\n\n"
+            "Kopiere diese Datei auf den anderen Rechner damit beide\n"
+            "Instanzen miteinander kommunizieren können."
+        )
+        key_info.setWordWrap(True)
+        kl.addWidget(key_info)
+        layout.addWidget(key_box)
+
+        layout.addStretch()
+        return w
+
     def _tab_logging(self) -> QWidget:
         w = QWidget()
         form = QFormLayout(w)
@@ -816,6 +859,13 @@ class ConfigDialog(QDialog):
         self._out_wl_station.setValue(wlcfg.get("station_profile_id", 1))
         self._out_wl_verify_ssl.setChecked(wlcfg.get("verify_ssl", True))
 
+        # Peer sync
+        sync_cfg = cfg.get("sync", {})
+        self._sync_server_enabled.setChecked(sync_cfg.get("server_enabled", False))
+        self._sync_server_port.setValue(sync_cfg.get("server_port", 7373))
+        self._set(self._sync_peer_host, sync_cfg.get("peer_host"))
+        self._sync_peer_port.setValue(sync_cfg.get("peer_port", 7373))
+
         # Logging
         level = log_cfg.get("level", "INFO")
         idx = self._log_level.findText(level)
@@ -951,6 +1001,12 @@ class ConfigDialog(QDialog):
                 "api_key":  self._hleu_key.text().strip(),
                 "callsign": self._hleu_call.text().strip().upper(),
             },
+        }
+        cfg["sync"] = {
+            "server_enabled": self._sync_server_enabled.isChecked(),
+            "server_port":    self._sync_server_port.value(),
+            "peer_host":      self._sync_peer_host.text().strip(),
+            "peer_port":      self._sync_peer_port.value(),
         }
         cfg["logging"] = {
             "level": self._log_level.currentText(),

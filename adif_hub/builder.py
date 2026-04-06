@@ -209,3 +209,16 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
         outputs.append(o)
 
     return outputs
+
+
+def build_sync_server(cfg: dict, hub) -> "PeerSyncServer | None":
+    """Start the peer sync HTTP server if configured. Returns the server or None."""
+    from .sync.peer import PeerSyncServer, load_or_create_key
+    sync_cfg = cfg.get("sync", {})
+    if not sync_cfg.get("server_enabled", False):
+        return None
+    key = load_or_create_key()
+    port = sync_cfg.get("server_port", 7373)
+    server = PeerSyncServer(hub, key=key, port=port)
+    server.start()
+    return server
