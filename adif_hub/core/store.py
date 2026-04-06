@@ -211,6 +211,8 @@ def _merge_into(existing: dict, incoming: QSO) -> tuple[dict, bool]:
                 changed = True
 
     # Merge extra fields (fill-if-empty)
+    # If a key matches a known QSO column that is currently NULL, promote it
+    # to the proper column rather than (only) storing it in _extra.
     if incoming.extra:
         existing_extra: dict = {}
         for part in (existing.get("_extra") or "").split("|"):
@@ -219,7 +221,13 @@ def _merge_into(existing: dict, incoming: QSO) -> tuple[dict, bool]:
                 existing_extra[k] = v
         before = dict(existing_extra)
         for k, v in incoming.extra.items():
-            if v and (k not in existing_extra or not existing_extra[k]):
+            if not v:
+                continue
+            if k in _QSO_FIELDS and not existing.get(k):
+                # Promote to proper column — visible to all consumers
+                existing[k] = v
+                changed = True
+            elif k not in existing_extra or not existing_extra[k]:
                 existing_extra[k] = v
         if existing_extra != before:
             existing["_extra"] = "|".join(
