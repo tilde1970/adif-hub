@@ -198,9 +198,7 @@ class EqslSource(BaseSource):
         log.debug("eQSL: GET %s", safe_url)
         try:
             with urllib.request.urlopen(url, timeout=30) as resp:
-                http_status = getattr(resp, "status", "?")
                 data = resp.read().decode("utf-8", errors="replace")
-            log.debug("eQSL: HTTP %s, response length %d chars", http_status, len(data))
 
             stripped = data.strip()
             first_line = stripped.splitlines()[0] if stripped else ""
@@ -211,14 +209,12 @@ class EqslSource(BaseSource):
             if "<html" in stripped[:200].lower() or "<title>" in stripped[:200].lower():
                 adif_url = _extract_adi_link(stripped, base_url=url)
                 if adif_url:
-                    log.debug("eQSL: HTML index page detected, following ADI link: %s", adif_url)
+                    log.debug("eQSL: HTML index detected, following ADI link: %s", adif_url)
                     with urllib.request.urlopen(adif_url, timeout=60) as resp2:
                         data = resp2.read().decode("utf-8", errors="replace")
                     stripped = data.strip()
-                    log.debug("eQSL: ADI file length %d chars", len(data))
                 else:
-                    log.warning("eQSL: HTML response but no .ADI link found — wrong credentials?")
-                    log.warning("eQSL: Response preview: %.500s", stripped[:500])
+                    log.warning("eQSL: HTML response but no .ADI link found — credentials prüfen")
                     self._set_error("Server returned HTML, no ADI link found — check username/password")
                     return
 

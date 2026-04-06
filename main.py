@@ -50,20 +50,31 @@ def setup_logging(cfg: dict) -> None:
     log_cfg = cfg.get("logging", {})
     level = getattr(logging, log_cfg.get("level", "INFO").upper(), logging.INFO)
     fmt = "%(asctime)s %(levelname)-8s %(name)s  %(message)s"
-    handlers: list[logging.Handler] = [logging.StreamHandler()]
-    log_file = log_cfg.get("file")
-    if log_file:
-        log_file = Path(log_file).expanduser()
-        log_file.parent.mkdir(parents=True, exist_ok=True)
-        handlers.append(
-            logging.handlers.RotatingFileHandler(
-                log_file,
-                maxBytes=log_cfg.get("max_bytes", 5_242_880),
-                backupCount=log_cfg.get("backup_count", 3),
-                encoding="utf-8",
+
+    root = logging.getLogger()
+    # Always update the root level so GUI config changes take effect at runtime
+    root.setLevel(level)
+
+    if not root.handlers:
+        # First call: set up handlers via basicConfig
+        handlers: list[logging.Handler] = [logging.StreamHandler()]
+        log_file = log_cfg.get("file")
+        if log_file:
+            log_file = Path(log_file).expanduser()
+            log_file.parent.mkdir(parents=True, exist_ok=True)
+            handlers.append(
+                logging.handlers.RotatingFileHandler(
+                    log_file,
+                    maxBytes=log_cfg.get("max_bytes", 5_242_880),
+                    backupCount=log_cfg.get("backup_count", 3),
+                    encoding="utf-8",
+                )
             )
-        )
-    logging.basicConfig(level=level, format=fmt, handlers=handlers)
+        logging.basicConfig(level=level, format=fmt, handlers=handlers)
+    else:
+        # Subsequent calls (config reload from GUI): just update the level
+        for h in root.handlers:
+            h.setLevel(level)
 
 
 

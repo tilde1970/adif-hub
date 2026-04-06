@@ -1238,6 +1238,9 @@ class MainWindow(QMainWindow):
         if dlg.exec():
             self._config = dlg.get_config()
             self._save_config()
+            # Apply new log level immediately (no restart needed)
+            from main import setup_logging
+            setup_logging(self._config)
             self._apply_config(self._config)
 
     def _on_start_all_sources(self) -> None:

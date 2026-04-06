@@ -145,7 +145,6 @@ class _SourceRow(QWidget):
         layout.addWidget(self.button, stretch=1)
 
         self._sync_label = QLabel()
-        self._sync_label.setVisible(False)
         self._sync_label.setFixedWidth(44)
         self._sync_label.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
@@ -169,14 +168,13 @@ class _SourceRow(QWidget):
 
     def _refresh_label(self) -> None:
         if self._last_active is None:
-            self._sync_label.setVisible(False)
+            self._sync_label.setText("")
             return
         txt = _ago(self._last_active)
         self._sync_label.setText(txt)
         self._sync_label.setToolTip(
             f"Zuletzt aktiv: {self._last_active.astimezone().strftime('%H:%M:%S')}"
         )
-        self._sync_label.setVisible(True)
 
 
 class SourceStatusPanel(QWidget):
