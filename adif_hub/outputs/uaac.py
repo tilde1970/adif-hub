@@ -25,9 +25,12 @@ class UaacOutput(BaseOutput):
     def __init__(self, hub: AdifHub, path: str | Path) -> None:
         super().__init__(hub, "uaac")
         self.path = Path(path)
-        self._qsos: list[QSO] = []
         self._lock = threading.Lock()
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Pre-populate with all QSOs already in the store
+        self._qsos: list[QSO] = hub.store.get_all()
+        if self._qsos:
+            self._write()
         self._set_status(SourceStatus.ACTIVE,
                          str(self.path).replace(str(Path.home()), "~"))
 
