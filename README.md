@@ -12,6 +12,8 @@ Sammelt QSOs aus mehreren Quellen in Echtzeit, normalisiert sie in ein gemeinsam
 |--------|-----------|----------|
 | **WSJT-X** | UDP | Dekodiert `QSO Logged`-Pakete (Schema v2) |
 | **WSJT-X ADIF** | Datei-Watch | Liest `wsjtx_log.adi` laufend mit |
+| **MSHV** | UDP | Identisches Protokoll wie WSJT-X (LZ2HV, VHF/Schwachlicht) |
+| **MSHV ADIF** | Datei-Watch | Liest `mshvlog.adi` laufend mit |
 | **FLdigi** | Datei-Watch | Verfolgt `~/.fldigi/logs/fldigi.adif` auf neue Einträge |
 | **CQRLOG** | MySQL-Poll | Liest `cqrlog_main` via `pymysql` |
 | **QLog** | SQLite-Poll | Liest QLog-Datenbank (read-only); erkennt Feldänderungen und synchronisiert sie zurück |

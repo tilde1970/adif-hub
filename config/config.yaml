@@ -11,6 +11,15 @@ sources:
     enabled: false
     path: "~/.local/share/WSJT-X/wsjtx_log.adi"
 
+  mshv:
+    enabled: false
+    host: "0.0.0.0"
+    port: 2237                # UDP-Port in MSHV: Extras → Einstellungen → Netzwerk
+
+  mshv_adif:
+    enabled: false
+    path: "~/.local/share/MSHV/mshvlog.adi"   # Linux-Standardpfad
+
   fldigi:
     enabled: false
     log_path: "~/.fldigi/logs/fldigi.adif"
