@@ -301,8 +301,31 @@ class QrzRuScraper:
         return _QRZRU_URL.format(cs)
 
     def lookup(self, callsign: str) -> dict[str, str]:
-        """Return a dict of QSO attr → value, or {} if not found."""
-        url = self._build_url(callsign)
+        """Return a dict of QSO attr → value, or {} if not found.
+
+        If a target language is configured, the Google Translate proxy is
+        tried first.  On failure it falls back to the original Russian page.
+        """
+        if self.lang:
+            try:
+                result = self._fetch_and_parse(self._build_url(callsign), callsign)
+                if result:
+                    log.debug("QRZ.ru %s: translate.goog (%s) erfolgreich",
+                              callsign, self.lang)
+                    return result
+                log.warning(
+                    "QRZ.ru %s: translate.goog lieferte keine Daten — "
+                    "Fallback auf russisches Original", callsign)
+            except Exception as exc:
+                log.warning(
+                    "QRZ.ru %s: translate.goog Fehler (%s) — "
+                    "Fallback auf russisches Original", callsign, exc)
+
+        # Direct Russian page (also serves as fallback when translation fails)
+        return self._fetch_and_parse(
+            _QRZRU_URL.format(urllib.parse.quote(callsign.upper())), callsign)
+
+    def _fetch_and_parse(self, url: str, callsign: str) -> dict[str, str]:
         accept = f"{self.lang},ru;q=0.8,en;q=0.5" if self.lang else "ru,en"
         req = urllib.request.Request(
             url, headers={"User-Agent": _BROWSER_UA, "Accept-Language": accept})
@@ -311,15 +334,14 @@ class QrzRuScraper:
                 body = resp.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
-                log.debug("QRZ.ru: %s nicht gefunden", callsign)
+                log.debug("QRZ.ru: %s nicht gefunden (%s)", callsign, url)
                 return {}
             raise
 
         # A valid callsign page always contains the infoBlock div.
         # Search results / error pages don't.
         if 'id="infoBlock"' not in body and "id='infoBlock'" not in body:
-            log.debug("QRZ.ru: %s — kein infoBlock, Rufzeichen nicht gefunden",
-                      callsign)
+            log.debug("QRZ.ru: %s — kein infoBlock (%s)", callsign, url)
             return {}
 
         return self._parse(body, callsign)
