@@ -11,7 +11,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from html.parser import HTMLParser
 
 log = logging.getLogger(__name__)
 
@@ -259,68 +258,28 @@ class HamqthXmlLookup:
 # ---------------------------------------------------------------------------
 # QRZ.ru — public HTML scraper (no credentials required)
 # ---------------------------------------------------------------------------
-
-# Lowercase Russian / English table label (without trailing colon)
-# → QSO attribute name
-_QRZRU_LABELS: dict[str, str] = {
-    "имя":                  "name",
-    "фио":                  "name",
-    "name":                 "name",
-    "город":                "qth",
-    "населённый пункт":     "qth",
-    "qth":                  "qth",
-    "регион":               "state",
-    "oblast":               "state",
-    "локатор":              "gridsquare",
-    "maidenhead":           "gridsquare",
-    "grid":                 "gridsquare",
-    "грид":                 "gridsquare",
-    "страна":               "country",
-    "country":              "country",
-    "dxcc":                 "dxcc",
-    "cq зона":              "cqz",
-    "cq zone":              "cqz",
-    "itu зона":             "ituz",
-    "itu zone":             "ituz",
-    "iota":                 "iota",
-    "e-mail":               "email",
-    "email":                "email",
-    "web":                  "web",
-    "сайт":                 "web",
-}
-
-
-class _CellCollector(HTMLParser):
-    """Collect visible text of every <td>/<th> cell in document order."""
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.cells: list[str] = []
-        self._buf: list[str] = []
-        self._depth = 0
-
-    def handle_starttag(self, tag: str, attrs: list) -> None:
-        if tag in ("td", "th"):
-            self._depth += 1
-            if self._depth == 1:
-                self._buf = []
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag in ("td", "th"):
-            self._depth -= 1
-            if self._depth == 0:
-                self.cells.append("".join(self._buf).strip())
-
-    def handle_data(self, data: str) -> None:
-        if self._depth > 0:
-            self._buf.append(data)
+#
+# Without login QRZ.ru shows only basic data inside a styled <div>:
+#
+#   <div style="font-family:Verdana,...">
+#       <b>Владимир Полянский</b>
+#       <br>
+#       Балашиха,    Московская обл.    Россия<br>
+#       …
+#   </div>
+#
+# Country (English) is available from the flag image URL:
+#   <img src="/images/flags/48/Russia.png" …>
+#
+# Detailed fields (locator, CQ/ITU zone, etc.) require login and are
+# therefore not available via this scraper.
 
 
 class QrzRuScraper:
     """Callsign lookup via QRZ.ru public HTML pages.
 
-    No account or credentials required. Parses the label-value table on
-    ``https://www.qrz.ru/db/<CALLSIGN>``.
+    No account or credentials required. Extracts name, QTH, region, and
+    country from ``https://www.qrz.ru/db/<CALLSIGN>``.
     """
 
     def __init__(self, timeout: float = 10.0) -> None:
@@ -340,38 +299,70 @@ class QrzRuScraper:
                 return {}
             raise
 
-        # Quick sanity check — login redirect or "not found" page
-        if "не найден" in body.lower() or "/login" in body[:2000].lower():
-            log.debug("QRZ.ru: %s nicht gefunden oder Login erforderlich",
+        # A valid callsign page always contains the infoBlock div.
+        # Search results / error pages don't.
+        if 'id="infoBlock"' not in body and "id='infoBlock'" not in body:
+            log.debug("QRZ.ru: %s — kein infoBlock, Rufzeichen nicht gefunden",
                       callsign)
             return {}
 
         return self._parse(body, callsign)
 
     def _parse(self, html: str, callsign: str) -> dict[str, str]:
-        p = _CellCollector()
-        p.feed(html)
-        cells = p.cells
-
         data: dict[str, str] = {}
-        _label_set = set(_QRZRU_LABELS)
 
-        for i, raw_label in enumerate(cells[:-1]):
-            # Normalise: strip colon + whitespace, lowercase
-            label = re.sub(r"\s+", " ",
-                           raw_label.rstrip(":").strip().lower())
-            qso_attr = _QRZRU_LABELS.get(label)
-            if not qso_attr or qso_attr in data:
-                continue
-            value = cells[i + 1].strip()
-            if not value:
-                continue
-            # Skip if the next cell itself looks like a known label (no value)
-            next_label = re.sub(r"\s+", " ",
-                                value.rstrip(":").strip().lower())
-            if next_label in _label_set:
-                continue
-            data[qso_attr] = value
+        # ── Name ──────────────────────────────────────────────────────
+        # Primary: first <b> inside the Verdana-font info div
+        #   <div style="font-family:Verdana,..."><b>Имя Фамилия</b>
+        m = re.search(
+            r'font-family\s*:\s*Verdana[^"\']*["\'][^>]*>\s*<b>(.*?)</b>',
+            html, re.DOTALL | re.IGNORECASE)
+        if m:
+            name = re.sub(r"\s+", " ", m.group(1)).strip()
+            if name:
+                data["name"] = name
 
-        log.debug("QRZ.ru %s: %d Felder gefunden", callsign, len(data))
+        # Fallback: page title "R3HX - Владимир Полянский :: …"
+        if "name" not in data:
+            m = re.search(
+                r"<title>\s*\S+\s*-\s*(.*?)\s*::", html, re.IGNORECASE)
+            if m:
+                name = re.sub(r"\s+", " ", m.group(1)).strip()
+                if name:
+                    data["name"] = name
+
+        # ── Country (English) ─────────────────────────────────────────
+        # /images/flags/48/Russia.png  →  "Russia"
+        m = re.search(r"/images/flags/\d+/([^.\"']+)\.png", html)
+        if m:
+            data["country"] = m.group(1)
+
+        # Russian country name used to strip it from the location line
+        # <div style="float:right;…"><img …> <b>Россия</b>
+        m = re.search(
+            r"float\s*:\s*right[^>]*>.*?<b>(.*?)</b>",
+            html, re.DOTALL | re.IGNORECASE)
+        country_ru = re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
+
+        # ── QTH / Region ──────────────────────────────────────────────
+        # Text node after </b><br> in the Verdana div:
+        #   "Балашиха,    Московская обл.    Россия"
+        m = re.search(
+            r"font-family\s*:\s*Verdana[^\"']*[\"'][^>]*>.*?</b>\s*<br[^>]*>\s*(.*?)\s*<br",
+            html, re.DOTALL | re.IGNORECASE)
+        if m:
+            loc = re.sub(r"\s+", " ", m.group(1)).strip()
+            # Strip Russian country name from the end
+            if country_ru and loc.endswith(country_ru):
+                loc = loc[: -len(country_ru)].strip()
+            if "," in loc:
+                city, region = loc.split(",", 1)
+                data["qth"] = city.strip()
+                region = region.strip()
+                if region:
+                    data["state"] = region
+            elif loc:
+                data["qth"] = loc
+
+        log.debug("QRZ.ru %s: %d Felder: %s", callsign, len(data), list(data))
         return data
