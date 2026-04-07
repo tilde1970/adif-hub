@@ -181,13 +181,24 @@ class QrzLogbookSource(BaseSource):
 
     def _run(self) -> None:
         self._set_status(SourceStatus.CONNECTING, "Verbinde mit QRZ.com…")
+        first_run = True
         while self._active:
             try:
-                total = self._fetch_all_new()
+                if first_run:
+                    self._begin_loading()
+                try:
+                    total = self._fetch_all_new()
+                finally:
+                    if first_run:
+                        self._end_loading()
+                        first_run = False
                 if total:
                     log.info("QRZ.com: %d QSO(s) abgerufen", total)
                 self._set_status(SourceStatus.ACTIVE, f"Zuletzt: {total} QSO(s)")
             except PermissionError as exc:
+                if first_run:
+                    self._end_loading()
+                    first_run = False
                 self._set_error(str(exc))
                 return          # no point retrying with wrong key
             except Exception as exc:

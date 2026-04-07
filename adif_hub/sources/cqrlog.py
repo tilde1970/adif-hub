@@ -159,17 +159,21 @@ class CqrlogSource(BaseSource):
                         log.info("CQRLOG: Store bereits befüllt, überspringe History")
                     else:
                         self._set_status(SourceStatus.CONNECTING, "Lade History...")
-                        with conn.cursor() as cur:
-                            cur.execute(_QUERY, (0,))
-                            rows = cur.fetchall()
-                        count = 0
-                        for row in rows:
-                            qso = _row_to_qso(row)
-                            qso._live = False
-                            self._last_id = max(self._last_id, int(row.get("id", 0)))
-                            self.hub.post(qso)
-                            count += 1
-                        log.info("CQRLOG: %d historische QSOs geladen", count)
+                        self._begin_loading()
+                        try:
+                            with conn.cursor() as cur:
+                                cur.execute(_QUERY, (0,))
+                                rows = cur.fetchall()
+                            count = 0
+                            for row in rows:
+                                qso = _row_to_qso(row)
+                                qso._live = False
+                                self._last_id = max(self._last_id, int(row.get("id", 0)))
+                                self.hub.post(qso)
+                                count += 1
+                            log.info("CQRLOG: %d historische QSOs geladen", count)
+                        finally:
+                            self._end_loading()
                     self._set_active()
 
                 with conn.cursor() as cur:

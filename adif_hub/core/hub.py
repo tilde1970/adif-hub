@@ -64,6 +64,11 @@ class AdifHub:
         self._worker: threading.Thread | None = None
         self._running = False
         self._lock = threading.Lock()
+        # Loading barrier — tracks sources that are still bulk-importing history.
+        # Outputs can register a callback via on_loading_complete() to be notified
+        # once the last source finishes its initial load.
+        self._loading_sources: set[str] = set()
+        self._loading_done_cbs: list[Callable[[], None]] = []
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -146,6 +151,48 @@ class AdifHub:
 
     def get_output_status(self, output_id: str) -> tuple[SourceStatus, str]:
         return self._output_status.get(output_id, (SourceStatus.INACTIVE, ""))
+
+    # ------------------------------------------------------------------
+    # Loading barrier
+    # ------------------------------------------------------------------
+
+    def begin_loading(self, source_id: str) -> None:
+        """Called by a source before it starts bulk-importing historical data."""
+        with self._lock:
+            self._loading_sources.add(source_id)
+        log.debug("Loading started: %s (%d active)", source_id,
+                  len(self._loading_sources))
+
+    def end_loading(self, source_id: str) -> None:
+        """Called by a source once its initial bulk-import is complete."""
+        fire: list[Callable[[], None]] = []
+        with self._lock:
+            self._loading_sources.discard(source_id)
+            log.debug("Loading done: %s (%d remaining)", source_id,
+                      len(self._loading_sources))
+            if not self._loading_sources:
+                fire = list(self._loading_done_cbs)
+                self._loading_done_cbs.clear()
+        for cb in fire:
+            threading.Thread(target=cb, daemon=True,
+                             name="loading-complete-cb").start()
+
+    @property
+    def is_loading(self) -> bool:
+        """True while at least one source is still in its initial load phase."""
+        with self._lock:
+            return bool(self._loading_sources)
+
+    def on_loading_complete(self, cb: Callable[[], None]) -> None:
+        """Register *cb* to be called (in a daemon thread) once all sources
+        have finished their initial load.  If no loading is active right now,
+        *cb* is called immediately in a daemon thread."""
+        with self._lock:
+            if self._loading_sources:
+                self._loading_done_cbs.append(cb)
+                return
+        threading.Thread(target=cb, daemon=True,
+                         name="loading-complete-cb").start()
 
     # ------------------------------------------------------------------
     # Worker

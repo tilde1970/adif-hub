@@ -86,3 +86,11 @@ class BaseSource(ABC):
 
     def _set_error(self, detail: str = "") -> None:
         self._set_status(SourceStatus.ERROR, detail)
+
+    def _begin_loading(self) -> None:
+        """Signal the hub that this source is starting its initial bulk import."""
+        self.hub.begin_loading(self.source_id)
+
+    def _end_loading(self) -> None:
+        """Signal the hub that this source has finished its initial bulk import."""
+        self.hub.end_loading(self.source_id)

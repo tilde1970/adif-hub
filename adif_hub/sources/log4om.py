@@ -294,20 +294,24 @@ class Log4omSource(BaseSource):
                         else:
                             self._set_status(SourceStatus.CONNECTING,
                                              "Lade History…")
-                            cur = conn.execute(
-                                f"SELECT * FROM {table} ORDER BY {id_col} ASC"
-                            )
-                            count = 0
-                            for row in cur:
-                                rid = row[id_col]
-                                self._last_id = max(self._last_id, rid)
-                                qso = _row_to_qso(row, col_map)
-                                if qso.call:
-                                    qso._live = False
-                                    self.hub.post(qso)
-                                    count += 1
-                            log.info("Log4OM: %d historische QSOs geladen",
-                                     count)
+                            self._begin_loading()
+                            try:
+                                cur = conn.execute(
+                                    f"SELECT * FROM {table} ORDER BY {id_col} ASC"
+                                )
+                                count = 0
+                                for row in cur:
+                                    rid = row[id_col]
+                                    self._last_id = max(self._last_id, rid)
+                                    qso = _row_to_qso(row, col_map)
+                                    if qso.call:
+                                        qso._live = False
+                                        self.hub.post(qso)
+                                        count += 1
+                                log.info("Log4OM: %d historische QSOs geladen",
+                                         count)
+                            finally:
+                                self._end_loading()
 
                     self._set_active()
 

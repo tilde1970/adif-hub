@@ -50,6 +50,8 @@ class UdpFeedOutput(BaseOutput):
         self._targets.append(UdpTarget(host, port))
 
     def handle(self, qso: QSO) -> None:
+        if not qso._live:
+            return
         payload = AdifWriter.record(qso).encode("utf-8")
         errors = []
         for target in self._targets:
