@@ -1015,7 +1015,7 @@ class MainWindow(QMainWindow):
         candidate: dict[str, str] = {}
         for qso in qsos:
             for f in dc_fields(qso):
-                if f.name.startswith("_") or f.name in ("extra",) | _PROTECTED:
+                if f.name.startswith("_") or f.name in _PROTECTED | {"extra"}:
                     continue
                 val = getattr(qso, f.name)
                 if val is None or val == "":
