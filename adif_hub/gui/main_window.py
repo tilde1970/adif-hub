@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import yaml
 from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer
-from PyQt6.QtGui import QAction, QIcon, QColor
+from PyQt6.QtGui import QAction, QIcon, QColor, QPalette
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QGroupBox, QTableWidget, QTableWidgetItem,
@@ -555,9 +555,14 @@ class MainWindow(QMainWindow):
         self._apply_column_widths()
         self._table.verticalHeader().setVisible(False)
         self._table.setAlternatingRowColors(True)
-        self._table.setStyleSheet(
-            "QTableView { alternate-background-color: #f3f6f9; background-color: #ffffff; }"
-        )
+        _pal = self._table.palette()
+        _base = _pal.color(QPalette.ColorRole.Base)
+        if _base.lightness() < 128:          # dark mode: slightly lighter
+            _alt = _base.lighter(130)
+        else:                                 # light mode: slightly darker
+            _alt = _base.darker(103)
+        _pal.setColor(QPalette.ColorRole.AlternateBase, _alt)
+        self._table.setPalette(_pal)
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._on_table_context_menu)
         self._apply_default_sort()
