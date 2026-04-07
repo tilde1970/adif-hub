@@ -235,15 +235,19 @@ def _merge_into(existing: dict, incoming: QSO) -> tuple[dict, bool]:
             )
             changed = True
 
-    # Track all contributing sources (e.g. "WSJT-X+QLog")
+    # Track all contributing sources (e.g. "WSJT-X+QLog").
+    # Both existing and incoming may already be compound strings — split
+    # both, merge into an ordered-unique list, then rejoin.
     incoming_src = incoming._source
-    if incoming_src:
-        current_src = existing.get("_source") or ""
-        sources = [s for s in current_src.split("+") if s]
-        if incoming_src not in sources:
-            sources.append(incoming_src)
-            existing["_source"] = "+".join(sources)
-            changed = True
+    current_src = existing.get("_source") or ""
+    all_parts = [s for s in current_src.split("+") if s]
+    for part in (s for s in incoming_src.split("+") if s):
+        if part not in all_parts:
+            all_parts.append(part)
+    new_src = "+".join(all_parts)
+    if new_src != current_src:
+        existing["_source"] = new_src
+        changed = True
 
     return existing, changed
 

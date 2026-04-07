@@ -1016,6 +1016,10 @@ class MainWindow(QMainWindow):
         for qso in qsos:
             for f in dc_fields(qso):
                 if f.name.startswith("_") or f.name in _PROTECTED | {"extra"}:
+                    # Special case: allow clearing the source label
+                    if f.name == "_source" and getattr(qso, "_source", ""):
+                        src_val = qso._source
+                        candidate["_source"] = f"Quellen  =  {src_val}"
                     continue
                 val = getattr(qso, f.name)
                 if val is None or val == "":
@@ -1097,7 +1101,11 @@ class MainWindow(QMainWindow):
         for qso in qsos:
             changed = False
             for key in to_clear:
-                if key.startswith("extra:"):
+                if key == "_source":
+                    if qso._source:
+                        qso._source = ""
+                        changed = True
+                elif key.startswith("extra:"):
                     ek = key[6:]
                     if ek in qso.extra:
                         del qso.extra[ek]
