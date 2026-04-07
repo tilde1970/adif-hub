@@ -9,8 +9,10 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import re
 import ssl
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -21,6 +23,12 @@ from .base import BaseOutput
 
 log = logging.getLogger(__name__)
 
+# How long to wait between successful uploads to avoid triggering rate limits.
+_INTER_UPLOAD_DELAY = 0.3   # seconds
+
+# Fallback wait time if a 429 response contains no parsable "Try again in N"
+_DEFAULT_RATE_LIMIT_WAIT = 60  # seconds
+
 
 def _make_ssl_context(verify: bool) -> ssl.SSLContext:
     ctx = ssl.create_default_context()
@@ -28,6 +36,12 @@ def _make_ssl_context(verify: bool) -> ssl.SSLContext:
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
     return ctx
+
+
+def _parse_retry_after(text: str) -> int:
+    """Extract seconds from a '…Try again in N seconds…' message."""
+    m = re.search(r"(\d+)\s+second", text, re.IGNORECASE)
+    return int(m.group(1)) if m else _DEFAULT_RATE_LIMIT_WAIT
 
 
 class WavelogOutput(BaseOutput):
@@ -72,9 +86,20 @@ class WavelogOutput(BaseOutput):
     def _worker(self) -> None:
         while True:
             qso = self._queue.get()
-            self._post(qso)
+            while True:
+                result = self._post(qso)
+                if result == "retry_later":
+                    # Queue was empty when rate-limited; wait already done in _post.
+                    break
+                if result == "rate_limited":
+                    # _post already slept; retry the same QSO
+                    continue
+                # success or duplicate or permanent error — move on
+                time.sleep(_INTER_UPLOAD_DELAY)
+                break
 
-    def _post(self, qso: QSO) -> None:
+    def _post(self, qso: QSO) -> str:
+        """Try to upload one QSO.  Returns 'ok', 'duplicate', 'rate_limited', or 'error'."""
         self._set_status(SourceStatus.CONNECTING, "Sende…")
         adif_string = AdifWriter.record(qso).strip()
         payload = json.dumps({
@@ -106,15 +131,15 @@ class WavelogOutput(BaseOutput):
         except ssl.SSLError as exc:
             log.error("Wavelog SSL error: %s", exc)
             self._set_error(f"SSL: {exc}")
-            return
+            return "error"
         except OSError as exc:
             log.error("Wavelog connection error: %s", exc)
             self._set_error(str(exc))
-            return
+            return "error"
 
-        self._handle_response(http_status, body, qso)
+        return self._handle_response(http_status, body, qso)
 
-    def _handle_response(self, http_status: int, body: str, qso: QSO) -> None:
+    def _handle_response(self, http_status: int, body: str, qso: QSO) -> str:
         try:
             data = json.loads(body)
             status_str = str(data.get("status", "")).lower()
@@ -122,6 +147,16 @@ class WavelogOutput(BaseOutput):
             data = {}
             status_str = ""
 
+        # ── 429 Rate limit ────────────────────────────────────────────────────
+        if http_status == 429:
+            wait = _parse_retry_after(body)
+            log.warning("Wavelog rate-limited — waiting %d s before retry", wait)
+            self._set_status(SourceStatus.CONNECTING,
+                             f"Rate-limit, warte {wait} s…")
+            time.sleep(wait)
+            return "rate_limited"
+
+        # ── 200/201 success ───────────────────────────────────────────────────
         if http_status in (200, 201) and status_str not in ("failed", "error", "abort"):
             self._uploaded += 1
             if status_str == "duplicate":
@@ -129,13 +164,23 @@ class WavelogOutput(BaseOutput):
             else:
                 log.info("Wavelog: logged %s", qso)
             self._set_active(f"{self._uploaded} hochgeladen")
-        else:
-            messages = data.get("messages", [])
-            reason = (
-                data.get("reason")
-                or data.get("message")
-                or "; ".join(m for m in messages if m)
-                or body[:200]
-            )
-            log.error("Wavelog upload failed (HTTP %d): %s", http_status, reason)
-            self._set_error(f"HTTP {http_status}: {reason[:100]}")
+            return "ok"
+
+        # ── 400 / other errors ────────────────────────────────────────────────
+        messages = data.get("messages", [])
+        reason = (
+            data.get("reason")
+            or data.get("message")
+            or "; ".join(m for m in messages if m)
+            or body[:200]
+        )
+
+        # Wavelog returns 400 for duplicates in some versions
+        if http_status == 400 and "duplicate" in reason.lower():
+            log.debug("Wavelog: duplicate skipped (HTTP 400): %s", reason.strip())
+            self._set_active(f"{self._uploaded} hochgeladen")
+            return "duplicate"
+
+        log.error("Wavelog upload failed (HTTP %d): %s", http_status, reason)
+        self._set_error(f"HTTP {http_status}: {reason[:100]}")
+        return "error"
