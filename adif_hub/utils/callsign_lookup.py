@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import re
+import html as _html
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -461,13 +462,17 @@ class QrzRuScraper:
                 data["qth"] = loc
 
         # ── Transliterate any remaining Cyrillic ──────────────────────
-        # translate.goog translates place names but leaves proper names
-        # (first/last name) in Cyrillic.  Apply GOST transliteration to
-        # every field that still contains Cyrillic characters.
+        # translate.goog sometimes encodes untranslated text as HTML entities
+        # (&#1042;&#1083;… instead of UTF-8).  Unescape first, then check for
+        # Cyrillic and apply GOST transliteration.
         for key in ("name", "qth", "state", "country"):
             val = data.get(key, "")
-            if val and any(ch in _CYR_MAP for ch in val):
-                data[key] = _translit(val)
+            if not val:
+                continue
+            val = _html.unescape(val)   # resolve &#xxxx; → real Unicode
+            if any(ch in _CYR_MAP for ch in val):
+                val = _translit(val)
+            data[key] = val
 
         log.debug("QRZ.ru %s: %d Felder: %s", callsign, len(data), list(data))
         return data
