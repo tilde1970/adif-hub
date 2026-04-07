@@ -555,6 +555,9 @@ class MainWindow(QMainWindow):
         self._apply_column_widths()
         self._table.verticalHeader().setVisible(False)
         self._table.setAlternatingRowColors(True)
+        self._table.setStyleSheet(
+            "QTableView { alternate-background-color: #e8eef4; background-color: #ffffff; }"
+        )
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._on_table_context_menu)
         self._apply_default_sort()
