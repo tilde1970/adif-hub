@@ -1008,6 +1008,7 @@ class MainWindow(QMainWindow):
         # Fields that must not be cleared (identity / core)
         _PROTECTED = frozenset({
             "call", "qso_date", "time_on", "band", "mode",
+            "freq", "rst_sent", "rst_rcvd",
         })
 
         # Collect all non-empty clearable fields across all selected QSOs.
