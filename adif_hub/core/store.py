@@ -415,6 +415,45 @@ class QsoStore:
         log.info("QsoStore: deleted %d QSO(s)", removed)
         return removed
 
+    def clear_fields(self, db_id: int, field_names: list[str]) -> None:
+        """Set the given fields to NULL for a single record.
+
+        This is the only way to erase a value — insert_or_merge silently
+        skips empty incoming values, so clearing requires an explicit UPDATE.
+        ``field_names`` may contain regular QSO column names or ``extra:<key>``
+        for fields stored in the ``_extra`` blob.
+        """
+        if not db_id:
+            return
+        col_names = [n for n in field_names
+                     if n in _QSO_FIELDS and not n.startswith("extra:")]
+        extra_keys = [n[6:] for n in field_names if n.startswith("extra:")]
+
+        with self._lock:
+            if col_names:
+                set_clause = ", ".join(f"{n} = NULL" for n in col_names)
+                self._conn.execute(
+                    f"UPDATE qsos SET {set_clause} WHERE id = ?", (db_id,))
+
+            if extra_keys:
+                row = self._conn.execute(
+                    "SELECT _extra FROM qsos WHERE id = ?", (db_id,)
+                ).fetchone()
+                if row:
+                    extra: dict[str, str] = {}
+                    for part in (row[0] or "").split("|"):
+                        if "=" in part:
+                            k, v = part.split("=", 1)
+                            extra[k] = v
+                    for k in extra_keys:
+                        extra.pop(k, None)
+                    new_extra = "|".join(f"{k}={v}" for k, v in extra.items()) or None
+                    self._conn.execute(
+                        "UPDATE qsos SET _extra = ? WHERE id = ?",
+                        (new_extra, db_id))
+
+            self._conn.commit()
+
     def clear(self) -> None:
         """Delete all QSOs from the store (irreversible)."""
         with self._lock:

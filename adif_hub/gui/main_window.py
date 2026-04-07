@@ -1111,8 +1111,10 @@ class MainWindow(QMainWindow):
                         current, str) else ""
                     setattr(qso, key, reset)
                     changed = True
-            if changed:
-                self.hub.store.insert_or_merge(qso)
+            if changed and qso._db_id is not None:
+                # insert_or_merge silently ignores empty values, so we need
+                # an explicit NULL-update for cleared fields.
+                self.hub.store.clear_fields(qso._db_id, to_clear)
                 changed_count += 1
 
         if changed_count:
@@ -1216,12 +1218,13 @@ class MainWindow(QMainWindow):
                 prev_fields, prev_err = summary.get(call, ([], None))
                 newly_filled: list[str] = list(prev_fields)
                 for attr, val in fields.items():
-                    if val and not getattr(qso, attr, ""):
+                    if val:
                         setattr(qso, attr, val)
                         changed = True
                         newly_filled.append(attr)
                 summary[call] = (newly_filled, prev_err)
                 if changed:
+                    qso._from_update = True   # overwrite existing DB values
                     updated_qso, _ = self.hub.store.insert_or_merge(qso)
                     results.append((self._qso_key(qso), updated_qso))
             self._bridge.lookup_results_ready.emit((results, summary))
