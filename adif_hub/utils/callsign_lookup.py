@@ -357,24 +357,20 @@ class QrzRuScraper:
         tried first.  On failure it falls back to the original Russian page.
         """
         if self.lang:
-            trans_url = self._build_url(callsign)
-            log.warning("QRZ.ru DIAG: versuche translate.goog → %s", trans_url)
             try:
-                result = self._fetch_and_parse(trans_url, callsign)
+                result = self._fetch_and_parse(self._build_url(callsign), callsign)
                 if result:
-                    log.warning("QRZ.ru DIAG: translate.goog OK → %s", result)
+                    log.debug("QRZ.ru %s: translate.goog (%s) erfolgreich",
+                              callsign, self.lang)
                     return result
-                log.warning(
-                    "QRZ.ru DIAG: translate.goog lieferte keine Daten → Fallback")
+                log.warning("QRZ.ru %s: translate.goog lieferte keine Daten"
+                            " — Fallback auf russisches Original", callsign)
             except Exception as exc:
-                log.warning(
-                    "QRZ.ru DIAG: translate.goog Fehler (%s) → Fallback", exc)
+                log.warning("QRZ.ru %s: translate.goog Fehler (%s)"
+                            " — Fallback auf russisches Original", callsign, exc)
 
-        direct_url = _QRZRU_URL.format(urllib.parse.quote(callsign.upper()))
-        log.warning("QRZ.ru DIAG: versuche direkt → %s", direct_url)
-        result = self._fetch_and_parse(direct_url, callsign)
-        log.warning("QRZ.ru DIAG: direkt Ergebnis → %s", result)
-        return result
+        return self._fetch_and_parse(
+            _QRZRU_URL.format(urllib.parse.quote(callsign.upper())), callsign)
 
     def _fetch_and_parse(self, url: str, callsign: str) -> dict[str, str]:
         accept = f"{self.lang},ru;q=0.8,en;q=0.5" if self.lang else "ru,en"
@@ -463,7 +459,6 @@ class QrzRuScraper:
                 data["qth"] = loc
 
         # ── Transliterate any remaining Cyrillic ──────────────────────
-        log.warning("QRZ.ru DIAG _parse roh: %s", dict(data))
         for key in ("name", "qth", "state", "country"):
             val = data.get(key, "")
             if not val:
@@ -472,6 +467,5 @@ class QrzRuScraper:
             if any(ch in _CYR_MAP for ch in val):
                 val = _translit(val)
             data[key] = val
-        log.warning("QRZ.ru DIAG _parse nach Translit: %s", dict(data))
         log.debug("QRZ.ru %s: %d Felder: %s", callsign, len(data), list(data))
         return data
