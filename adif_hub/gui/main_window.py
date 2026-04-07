@@ -1225,6 +1225,7 @@ class MainWindow(QMainWindow):
                 summary[call] = (newly_filled, prev_err)
                 if changed:
                     qso._from_update = True   # overwrite existing DB values
+                    qso._source = ""          # don't re-append source label
                     updated_qso, _ = self.hub.store.insert_or_merge(qso)
                     results.append((self._qso_key(qso), updated_qso))
             self._bridge.lookup_results_ready.emit((results, summary))
