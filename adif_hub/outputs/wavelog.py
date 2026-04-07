@@ -136,6 +136,13 @@ class WavelogOutput(BaseOutput):
             )
             self._track_conn.commit()
 
+    def _tracking_db_empty(self) -> bool:
+        with self._track_lock:
+            row = self._track_conn.execute(
+                "SELECT 1 FROM uploaded LIMIT 1"
+            ).fetchone()
+        return row is None
+
     # ------------------------------------------------------------------
     # Properties / label
     # ------------------------------------------------------------------
@@ -152,15 +159,39 @@ class WavelogOutput(BaseOutput):
     def _schedule_initial_sync(self) -> None:
         """Run after all sources have finished loading.
 
-        Queries the hub store for all QSOs not yet tracked as uploaded and
-        enqueues them for upload.  This fills any gap between the local log
-        and Wavelog without touching QSOs that are already there.
+        If the tracking DB is empty (first run / DB deleted), we cannot
+        know what is already in Wavelog.  A full upload would create
+        thousands of duplicates.  Instead we pause and ask the user to
+        import a Wavelog ADIF export via Tools → Wavelog ADIF-Baseline.
+
+        Once the tracking DB has entries we compute the diff and upload
+        only the QSOs that are missing.
         """
         try:
+            if self._tracking_db_empty():
+                store_count = len(self.hub.store.get_all())
+                if store_count > 0:
+                    log.warning(
+                        "Wavelog: Tracking-DB leer und %d QSO(s) im Store. "
+                        "Bitte ADIF-Export aus Wavelog einspielen "
+                        "(Tools → Wavelog ADIF-Baseline einspielen…).",
+                        store_count,
+                    )
+                    self._set_status(
+                        SourceStatus.ERROR,
+                        "Baseline fehlt — bitte Wavelog ADIF einspielen (Tools-Menü)",
+                    )
+                    return
+                # Store is also empty — nothing to sync yet
+                log.info("Wavelog: Store leer, kein Sync nötig")
+                self._set_active("Bereit")
+                return
+
             all_qsos = self.hub.store.get_all()
             pending = [q for q in all_qsos if not self._is_uploaded(q)]
             if not pending:
                 log.info("Wavelog initial sync: alle QSOs bereits hochgeladen")
+                self._set_active(f"{self._uploaded} hochgeladen")
                 return
             log.info("Wavelog initial sync: %d QSO(s) werden hochgeladen", len(pending))
             self._set_status(SourceStatus.CONNECTING,
@@ -169,6 +200,38 @@ class WavelogOutput(BaseOutput):
                 self._queue.put(qso)
         except Exception:
             log.exception("Wavelog initial sync error")
+
+    def import_adif_baseline(self, file_path: str | Path) -> int:
+        """Mark every QSO in *file_path* (a Wavelog ADIF export) as already
+        uploaded.  Returns the number of QSOs marked.
+
+        Call this once from the GUI when the user imports a Wavelog ADIF
+        export on first run.  Afterwards ``_schedule_initial_sync`` will
+        compute the diff and only upload genuinely missing QSOs.
+        """
+        from ..core.adif_parser import AdifParser
+        from pathlib import Path as _Path
+        count = 0
+        keys: list[str] = []
+        for qso in AdifParser.stream_file(_Path(file_path)):
+            if qso.call:
+                keys.append(_qso_key(qso))
+                count += 1
+        if keys:
+            with self._track_lock:
+                self._track_conn.executemany(
+                    "INSERT OR IGNORE INTO uploaded (key) VALUES (?)",
+                    [(k,) for k in keys],
+                )
+                self._track_conn.commit()
+        log.info("Wavelog baseline: %d QSOs aus %s markiert", count, file_path)
+        # Now that we have a baseline, trigger the diff-sync in a thread.
+        threading.Thread(
+            target=self._schedule_initial_sync,
+            name="wavelog-initial-sync",
+            daemon=True,
+        ).start()
+        return count
 
     # ------------------------------------------------------------------
     # Public handle (called by hub for every dispatched QSO)

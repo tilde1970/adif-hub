@@ -658,6 +658,14 @@ class MainWindow(QMainWindow):
 
         # Tools menu
         tools_menu = bar.addMenu("&Tools")
+        wl_baseline_action = QAction("Wavelog &ADIF-Baseline einspielen…", self)
+        wl_baseline_action.setToolTip(
+            "ADIF-Export aus Wavelog importieren, um die lokale Tracking-Datenbank\n"
+            "zu initialisieren. Danach werden nur noch fehlende QSOs hochgeladen.")
+        wl_baseline_action.triggered.connect(self._on_wavelog_baseline)
+        tools_menu.addAction(wl_baseline_action)
+        tools_menu.addSeparator()
+
         qlog_backup_action = QAction("Alle QSOs → &QLog schreiben (mit Backup)…", self)
         qlog_backup_action.setToolTip(
             "Schreibt alle QSOs aus dem Hub in die QLog-Datenbank.\n"
@@ -1309,6 +1317,39 @@ class MainWindow(QMainWindow):
         self.hub.store.clear()
         self._on_clear()
         log.info("Datenbank geleert")
+
+    def _on_wavelog_baseline(self) -> None:
+        """Import a Wavelog ADIF export to initialise the upload tracking DB."""
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+        from ..outputs.wavelog import WavelogOutput
+
+        wl = next((o for o in self.outputs if isinstance(o, WavelogOutput)), None)
+        if wl is None:
+            QMessageBox.information(
+                self, "Wavelog",
+                "Wavelog-Output ist nicht aktiv.\n"
+                "Bitte zuerst Wavelog in der Konfiguration aktivieren.",
+            )
+            return
+
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Wavelog ADIF-Export öffnen", str(Path.home()),
+            "ADIF-Dateien (*.adi *.adif);;Alle Dateien (*)",
+        )
+        if not path:
+            return
+
+        try:
+            count = wl.import_adif_baseline(path)
+        except Exception as exc:
+            QMessageBox.critical(self, "Fehler", f"Import fehlgeschlagen:\n{exc}")
+            return
+
+        QMessageBox.information(
+            self, "Wavelog Baseline",
+            f"{count} QSOs aus der ADIF-Datei als hochgeladen markiert.\n"
+            "Der Diff-Sync startet jetzt im Hintergrund.",
+        )
 
     def _on_export_adif(self) -> None:
         """Write every QSO from the hub store to a new ADIF file."""
