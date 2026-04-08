@@ -63,11 +63,11 @@ def _parse_retry_after(text: str) -> int:
 def _qso_key(qso: QSO) -> str:
     """Stable string key identifying a QSO for deduplication."""
     return "|".join([
-        (qso.call or "").upper().strip(),
-        (qso.qso_date or "").strip(),
-        (qso.time_on or "")[:4].strip(),   # HHMM — ignore seconds
-        (qso.band or "").lower().strip(),
-        (qso.mode or "").upper().strip(),
+        str(qso.call or "").upper().strip(),
+        str(qso.qso_date or "").strip(),
+        str(qso.time_on or "")[:4].strip(),   # HHMM — ignore seconds
+        str(qso.band or "").lower().strip(),
+        str(qso.mode or "").upper().strip(),
     ])
 
 
