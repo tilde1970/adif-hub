@@ -128,6 +128,7 @@ class _SourceRow(QWidget):
 
     def __init__(self, source_id: str, label: str, remote: bool = False,
                  on_toggle: Callable[[bool], None] | None = None,
+                 on_export: Callable[[], None] | None = None,
                  initially_enabled: bool = True,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -143,6 +144,19 @@ class _SourceRow(QWidget):
             initially_enabled=initially_enabled,
         )
         layout.addWidget(self.button, stretch=1)
+
+        if on_export is not None:
+            export_btn = QPushButton("↓")
+            export_btn.setFixedSize(22, 22)
+            export_btn.setToolTip("Jetzt in Datei schreiben")
+            export_btn.setStyleSheet(
+                "QPushButton { background:#2a5a8a; color:white; border:1px solid #1a3a6a;"
+                " border-radius:3px; font-weight:bold; }"
+                "QPushButton:hover { background:#3a6a9a; }"
+                "QPushButton:pressed { background:#1a4a7a; }"
+            )
+            export_btn.clicked.connect(on_export)
+            layout.addWidget(export_btn)
 
         self._sync_label = QLabel()
         self._sync_label.setFixedWidth(44)
@@ -197,6 +211,7 @@ class SourceStatusPanel(QWidget):
 
     def add_source(self, source_id: str, label: str, remote: bool = False,
                    on_toggle: Callable[[bool], None] | None = None,
+                   on_export: Callable[[], None] | None = None,
                    initially_enabled: bool = True) -> None:
         if remote and not self._has_remote:
             self._has_remote = True
@@ -206,7 +221,7 @@ class SourceStatusPanel(QWidget):
             self._layout.addWidget(_SectionHeader("Lokal"))
 
         row = _SourceRow(source_id, label, remote=remote, on_toggle=on_toggle,
-                         initially_enabled=initially_enabled)
+                         on_export=on_export, initially_enabled=initially_enabled)
         self._rows[source_id] = row
         self._layout.addWidget(row)
 

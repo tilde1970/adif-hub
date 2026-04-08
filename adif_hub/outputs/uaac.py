@@ -23,10 +23,11 @@ class UaacOutput(BaseOutput):
     """Maintains a UAAC-compatible ADIF export file."""
 
     def __init__(self, hub: AdifHub, path: str | Path,
-                 min_sources: int = 0) -> None:
+                 min_sources: int = 0, manual: bool = False) -> None:
         super().__init__(hub, "uaac")
         self.path = Path(path)
         self.min_sources = min_sources
+        self._manual = manual
         self._lock = threading.Lock()
         self._write_timer: threading.Timer | None = None
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -52,8 +53,22 @@ class UaacOutput(BaseOutput):
         key = qso._db_id if qso._db_id is not None else id(qso)
         with self._lock:
             self._qsos[key] = qso
-            self._schedule_write()
+            if not self._manual:
+                self._schedule_write()
         self._set_active(f"{len(self._qsos)} QSOs")
+
+    def write_now(self) -> None:
+        """Write the file immediately — for use as a manual export trigger."""
+        try:
+            with self._lock:
+                if self._write_timer is not None:
+                    self._write_timer.cancel()
+                    self._write_timer = None
+                self._write()
+            self._set_active(f"{len(self._qsos)} QSOs")
+        except Exception as exc:
+            log.error("UAAC write error: %s", exc)
+            self._set_error(str(exc))
 
     def set_enabled(self, enabled: bool) -> None:
         if not enabled:

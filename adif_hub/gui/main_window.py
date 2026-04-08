@@ -944,6 +944,13 @@ class MainWindow(QMainWindow):
 
         # Tools menu
         tools_menu = bar.addMenu("&Tools")
+        export_now_action = QAction("Lokale Outputs jetzt &schreiben", self)
+        export_now_action.setShortcut("Ctrl+E")
+        export_now_action.setToolTip(
+            "ADIF- und UAAC-Dateien sofort schreiben (auch im manuellen Modus)")
+        export_now_action.triggered.connect(self._on_export_now)
+        tools_menu.addAction(export_now_action)
+        tools_menu.addSeparator()
         wl_baseline_action = QAction("Wavelog &ADIF-Baseline einspielen…", self)
         wl_baseline_action.setToolTip(
             "ADIF-Export aus Wavelog importieren, um die lokale Tracking-Datenbank\n"
@@ -1053,7 +1060,9 @@ class MainWindow(QMainWindow):
 
             self._output_panel.add_source(
                 output.output_id, output.label, remote=output.remote,
-                on_toggle=_out_toggle, initially_enabled=initially_enabled)
+                on_toggle=_out_toggle,
+                on_export=getattr(output, "write_now", None),
+                initially_enabled=initially_enabled)
             status, detail = self.hub.get_output_status(output.output_id)
             self._output_panel.update_source(output.output_id, status, detail)
 
@@ -1679,6 +1688,21 @@ class MainWindow(QMainWindow):
                                   status: SourceStatus, detail: str) -> None:
         self._output_panel.update_source(output_id, status, detail)
 
+    def _on_export_now(self) -> None:
+        """Trigger write_now() on all local file outputs (Ctrl+E)."""
+        triggered = []
+        for out in self.outputs:
+            fn = getattr(out, "write_now", None)
+            if fn is not None and out._enabled:
+                fn()
+                triggered.append(out.label)
+        if triggered:
+            self.statusBar().showMessage(
+                "Exportiert: " + ", ".join(triggered), 4000)
+        else:
+            self.statusBar().showMessage(
+                "Keine lokalen Datei-Outputs aktiv", 3000)
+
     def _on_clear(self) -> None:
         self._table.setRowCount(0)
         self._qso_count = 0
@@ -2061,7 +2085,9 @@ class MainWindow(QMainWindow):
 
             self._output_panel.add_source(
                 out.output_id, out.label, remote=out.remote,
-                on_toggle=_out_toggle, initially_enabled=initially_enabled)
+                on_toggle=_out_toggle,
+                on_export=getattr(out, "write_now", None),
+                initially_enabled=initially_enabled)
             status, detail = self.hub.get_output_status(out.output_id)
             self._output_panel.update_source(out.output_id, status, detail)
             if not initially_enabled:
