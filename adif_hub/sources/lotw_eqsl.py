@@ -226,8 +226,17 @@ class EqslSource(BaseSource):
                 return
 
             count = 0
+            skipped = 0
             for qso in AdifParser.stream_string(data, source="eQSL"):
                 if not qso.call:
+                    continue
+                # Only accept eQSL confirmations for QSOs that already exist
+                # from a local source.  eQSL sometimes confirms QSOs that were
+                # never actually logged locally (busted calls, wrong band, etc.).
+                if self.hub.store.find_existing(qso) is None:
+                    log.debug("eQSL: kein lokaler QSO gefunden, überspringe %s %s %s",
+                              qso.call, qso.qso_date, qso.band)
+                    skipped += 1
                     continue
                 qso.eqsl_qsl_rcvd = "Y"
                 # eQSL ADIF exports QSL_RCVD/QSL_SENT as confirmation metadata,
@@ -238,7 +247,8 @@ class EqslSource(BaseSource):
                 self.hub.post(qso)
                 count += 1
 
-            log.info("eQSL: %d QSL(s) abgerufen (seit %s)", count, since)
+            log.info("eQSL: %d QSL(s) abgerufen, %d ohne lokalen QSO übersprungen (seit %s)",
+                     count, skipped, since)
             _save_since(self._state_file)
             self._set_active()
         except Exception as exc:

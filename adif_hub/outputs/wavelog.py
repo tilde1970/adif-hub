@@ -61,14 +61,28 @@ def _parse_retry_after(text: str) -> int:
 
 
 def _qso_key(qso: QSO) -> str:
-    """Stable string key identifying a QSO for deduplication."""
-    return "|".join([
-        str(qso.call or "").upper().strip(),
-        str(qso.qso_date or "").strip(),
-        str(qso.time_on or "")[:4].strip(),   # HHMM — ignore seconds
-        str(qso.band or "").lower().strip(),
-        str(qso.mode or "").upper().strip(),
-    ])
+    """Stable string key identifying a QSO for deduplication.
+
+    Normalises time/date regardless of whether they are stored as Python
+    date/time objects (store QSOs) or plain strings (ADIF-parsed QSOs).
+    """
+    call = str(qso.call or "").upper().strip()
+
+    date_val = qso.qso_date or ""
+    if hasattr(date_val, "strftime"):
+        date_str = date_val.strftime("%Y%m%d")
+    else:
+        date_str = str(date_val).replace("-", "")[:8].strip()
+
+    time_val = qso.time_on or ""
+    if hasattr(time_val, "strftime"):
+        time_str = time_val.strftime("%H%M")
+    else:
+        time_str = str(time_val).replace(":", "")[:4].strip()
+
+    band = str(qso.band or "").lower().strip()
+    mode = str(qso.mode or "").upper().strip()
+    return "|".join([call, date_str, time_str, band, mode])
 
 
 class WavelogOutput(BaseOutput):
@@ -233,6 +247,8 @@ class WavelogOutput(BaseOutput):
                 count += 1
         if keys:
             with self._track_lock:
+                # Clear first so stale keys from previous format don't linger.
+                self._track_conn.execute("DELETE FROM uploaded")
                 self._track_conn.executemany(
                     "INSERT OR IGNORE INTO uploaded (key) VALUES (?)",
                     [(k,) for k in keys],

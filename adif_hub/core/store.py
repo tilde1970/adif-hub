@@ -394,6 +394,50 @@ class QsoStore:
                 ).fetchall()
         return [_row_to_qso(r) for r in rows]
 
+    def find_existing(self, qso: QSO) -> QSO | None:
+        """Return the stored QSO matching *qso* by the dedup key, or None.
+
+        Uses the read connection — never blocks writers.
+        Returns None when no match is found (e.g. QSO only in remote source).
+        """
+        if not qso.call or not qso.qso_date:
+            return None
+        date_val = qso.qso_date
+        date_str = date_val.strftime("%Y%m%d") if hasattr(date_val, "strftime") else str(date_val)[:8]
+        generic_list = ",".join(f"'{m}'" for m in _GENERIC_MODES)
+        band_clause = "AND UPPER(band) = UPPER(?)" if qso.band else ""
+        band_params: tuple = (qso.band,) if qso.band else ()
+        if qso.time_on:
+            time_val = qso.time_on
+            if hasattr(time_val, "strftime"):
+                from datetime import datetime as _dt
+                dt = _dt.combine(date_val, time_val)
+            else:
+                from datetime import datetime as _dt
+                dt = _dt.strptime(f"{date_str}{str(time_val).replace(':','')[:6]:0<6}", "%Y%m%d%H%M%S")
+            lo = (dt - timedelta(seconds=self.time_window_s)).strftime("%Y%m%d%H%M%S")
+            hi = (dt + timedelta(seconds=self.time_window_s)).strftime("%Y%m%d%H%M%S")
+            time_clause = "(time_on IS NOT NULL AND (qso_date || time_on) BETWEEN ? AND ?) OR (time_on IS NULL AND qso_date = ?)"
+            time_params = (lo, hi, date_str)
+        else:
+            time_clause = "qso_date = ?"
+            time_params = (date_str,)
+        with self._rlock:
+            rows = self._rconn.execute(
+                f"""SELECT * FROM qsos
+                   WHERE UPPER(call) = UPPER(?)
+                     {band_clause}
+                     AND (
+                         UPPER(mode) = UPPER(?)
+                         OR UPPER(?) IN ({generic_list})
+                         OR UPPER(mode) IN ({generic_list})
+                     )
+                     AND ({time_clause})
+                """,
+                (qso.call,) + band_params + (qso.mode, qso.mode) + time_params,
+            ).fetchall()
+        return _row_to_qso(rows[0]) if rows else None
+
     def get_by_ids(self, db_ids: list[int]) -> list[QSO]:
         """Return fresh QSO objects for the given primary keys (preserves order)."""
         if not db_ids:
