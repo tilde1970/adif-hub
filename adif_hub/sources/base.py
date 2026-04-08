@@ -94,3 +94,18 @@ class BaseSource(ABC):
     def _end_loading(self) -> None:
         """Signal the hub that this source has finished its initial bulk import."""
         self.hub.end_loading(self.source_id)
+
+    def _wait_loading_complete(self) -> bool:
+        """Block until all local sources have finished their initial load.
+
+        Returns True when ready, False if stop() was called while waiting.
+        Remote sources call this at the top of their run loop so they don't
+        fetch online data before the local DB is fully populated.
+        """
+        ready = threading.Event()
+        self.hub.on_loading_complete(ready.set)
+        # Poll so that stop() / _stop_event can interrupt the wait.
+        while not ready.wait(timeout=1.0):
+            if not self._active:
+                return False
+        return self._active

@@ -180,6 +180,8 @@ class QrzLogbookSource(BaseSource):
     # ------------------------------------------------------------------
 
     def _run(self) -> None:
+        if not self._wait_loading_complete():
+            return
         self._set_status(SourceStatus.CONNECTING, "Verbinde mit QRZ.com…")
         first_run = True
         while self._active:

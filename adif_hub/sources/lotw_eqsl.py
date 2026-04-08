@@ -105,6 +105,8 @@ class LotwSource(BaseSource):
             self._thread.join(timeout=2)
 
     def _run(self) -> None:
+        if not self._wait_loading_complete():
+            return
         while self._active:
             self._fetch()
             self._stop_event.wait(self.poll_hours * 3600)
@@ -179,6 +181,8 @@ class EqslSource(BaseSource):
             self._thread.join(timeout=2)
 
     def _run(self) -> None:
+        if not self._wait_loading_complete():
+            return
         while self._active:
             self._fetch()
             self._stop_event.wait(self.poll_hours * 3600)
