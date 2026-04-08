@@ -97,12 +97,14 @@ class LotwUploadOutput(BaseOutput):
         while True:
             try:
                 qso = self._queue.get(timeout=self.batch_timeout)
+                if not self._enabled:
+                    continue
                 batch.append(qso)
                 if len(batch) >= self.batch_size:
                     self._upload(batch)
                     batch = []
             except queue.Empty:
-                if batch:
+                if batch and self._enabled:
                     self._upload(batch)
                     batch = []
 

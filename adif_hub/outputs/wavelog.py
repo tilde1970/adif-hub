@@ -148,19 +148,8 @@ class WavelogOutput(BaseOutput):
     # ------------------------------------------------------------------
 
     def set_enabled(self, enabled: bool) -> None:
-        super().set_enabled(enabled)
-        if not enabled:
-            # Drain any pending uploads so nothing goes out while disabled.
-            drained = 0
-            while True:
-                try:
-                    self._queue.get_nowait()
-                    drained += 1
-                except queue.Empty:
-                    break
-            if drained:
-                log.debug("Wavelog: %d ausstehende QSOs verworfen (deaktiviert)", drained)
-        else:
+        super().set_enabled(enabled)  # drains queue + sets INACTIVE status
+        if enabled:
             self._set_active(f"{self._uploaded} hochgeladen")
 
     @property

@@ -40,9 +40,26 @@ class BaseOutput(ABC):
     # ------------------------------------------------------------------
 
     def set_enabled(self, enabled: bool) -> None:
-        """Called by the GUI toggle.  Subclasses may override to drain queues."""
+        """Called by the GUI toggle.
+
+        Automatically drains ``self._queue`` (if present) when disabling so
+        that worker threads stop uploading immediately.  Subclasses may
+        override but should call ``super().set_enabled(enabled)``.
+        """
         self._enabled = enabled
         if not enabled:
+            q = getattr(self, "_queue", None)
+            if q is not None:
+                drained = 0
+                while True:
+                    try:
+                        q.get_nowait()
+                        drained += 1
+                    except Exception:
+                        break
+                if drained:
+                    log.debug("%s: %d ausstehende QSO(s) verworfen (deaktiviert)",
+                              self.output_id, drained)
             self._set_status(SourceStatus.INACTIVE, "Deaktiviert")
 
     def _set_status(self, status: SourceStatus, detail: str = "") -> None:
