@@ -36,8 +36,16 @@ _GENERIC_MODES = frozenset({
 # Non-standard / program-specific mode synonyms → canonical ADIF mode name.
 # Keys are compared case-insensitively at runtime.
 _MODE_ALIASES: dict[str, str] = {
-    # FSQ variants — some loggers use the full program name "FSQCALL"
+    # FSQ (Fast Simple QSO) variants.
+    # FSQCall software writes speed-submode directly as the MODE field
+    # (FT2 = FSQ2 / 2 baud,  FT4 = FSQ4 / 4 baud) instead of the
+    # canonical ADIF form MODE=FSQCALL SUBMODE=FT2.
+    # QLog and other loggers use MODE=FSQCALL.
+    # All three forms are normalised to the ADIF parent mode "FSQ".
+    # NOTE: "FT4" is also a standalone WSJT-X mode — only add this alias
+    # here if you do NOT log WSJT-X FT4 QSOs through this hub.
     "FSQCALL": "FSQ",
+    "FT2":     "FSQ",
     # Olivia with bandwidth/speed qualifiers
     "OLIVIA 4/125":   "OLIVIA",
     "OLIVIA 8/250":   "OLIVIA",
