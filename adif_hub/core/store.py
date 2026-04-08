@@ -112,6 +112,21 @@ _LONGER_WINS = frozenset({
     "my_gridsquare", "my_gridsquare_ext",
 })
 
+# Remote-station contact fields where lookup sources (tier > 1) are more
+# authoritative than raw ADIF logs from radio software (tier 1).
+# A QLog callsign lookup or an online service (QRZ.com, HamQTH, …) knows
+# the correct name, QTH, DXCC etc. — they may overwrite whatever a
+# tier-1 ADIF file wrote, even if that field was already non-empty.
+# (gridsquare is intentionally absent — handled by _LONGER_WINS instead.)
+_CONTACT_FIELDS = frozenset({
+    "name", "qth", "address", "email", "web", "age",
+    "country", "dxcc", "cont", "cqz", "ituz",
+    "state", "cnty", "cnty_alt", "region", "ve_prov",
+    "pfx", "arrl_sect",
+    "iota", "iota_island_id",
+    "lat", "lon", "distance",
+})
+
 # All ADIF field names from QSO dataclass (excluding private/meta)
 _QSO_FIELDS: list[str] = [
     f.name for f in dc_fields(QSO)
@@ -244,6 +259,17 @@ def _merge_into(existing: dict, incoming: QSO,
 
         elif name in _LONGER_WINS:
             if not current or len(str_val) > len(str(current)):
+                existing[name] = str_val
+                changed = True
+
+        elif name in _CONTACT_FIELDS:
+            # Lookup sources (tier 2: logbook programs, tier 3: online services)
+            # are more authoritative for contact data than raw radio logs (tier 1).
+            # Allow any lookup source to overwrite a previously stored value.
+            if incoming_tier > 1 and current != str_val:
+                existing[name] = str_val
+                changed = True
+            elif not current:
                 existing[name] = str_val
                 changed = True
 
