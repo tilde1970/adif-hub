@@ -145,6 +145,7 @@ class QSO:
     hamlogeu_qso_upload_date: str = ""
     hamqth_qso_upload_status: str = ""
     hamqth_qso_upload_date: str = ""
+    wavelog_qso_upload_status: str = ""
 
     # --- Contest ---
     contest_id: str = ""

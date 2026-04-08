@@ -45,6 +45,7 @@ _ALWAYS_UPDATE = frozenset({
     "qrzcom_qso_download_status","qrzcom_qso_download_date",
     "hamlogeu_qso_upload_status","hamlogeu_qso_upload_date",
     "hamqth_qso_upload_status",  "hamqth_qso_upload_date",
+    "wavelog_qso_upload_status",
 })
 
 # Fields where a longer value is better (e.g. 6-char grid > 4-char grid)

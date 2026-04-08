@@ -35,6 +35,12 @@ _QSL_STATUS_ATTRS = frozenset({
     "lotw_qsl_sent", "lotw_qsl_rcvd",
     "eqsl_qsl_sent", "eqsl_qsl_rcvd",
     "dcl_qsl_sent",  "dcl_qsl_rcvd",
+    "wavelog_qso_upload_status",
+    "clublog_qso_upload_status",
+    "hrdlog_qso_upload_status",
+    "qrzcom_qso_upload_status",
+    "hamlogeu_qso_upload_status",
+    "hamqth_qso_upload_status",
 })
 
 # ADIF QSL status value → (background QColor, foreground QColor)
@@ -189,6 +195,7 @@ _COLUMN_CATEGORIES: list[tuple[str, list[tuple[str, str]]]] = [
         ("HamLog.eu Date",   "hamlogeu_qso_upload_date"),
         ("HamQTH",           "hamqth_qso_upload_status"),
         ("HamQTH Date",      "hamqth_qso_upload_date"),
+        ("Wavelog",          "wavelog_qso_upload_status"),
     ]),
     ("Awards", [
         ("SOTA",              "sota_ref"),
@@ -298,6 +305,7 @@ _COL_WIDTHS: dict[str, int] = {
     "hamlogeu_qso_upload_date": 80,
     "hamqth_qso_upload_status": 65,
     "hamqth_qso_upload_date": 80,
+    "wavelog_qso_upload_status": 65,
     "tx_pwr": 65,   "rx_pwr": 65,
     "srx": 45,      "stx": 45,
     "a_index": 55,  "k_index": 55,  "sfi": 45,

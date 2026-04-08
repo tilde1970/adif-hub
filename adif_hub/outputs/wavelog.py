@@ -135,6 +135,13 @@ class WavelogOutput(BaseOutput):
                 "INSERT OR IGNORE INTO uploaded (key) VALUES (?)", (key,)
             )
             self._track_conn.commit()
+        # Feed upload status back into the store so the table column turns green.
+        from copy import copy as _copy
+        status_qso = _copy(qso)
+        status_qso.wavelog_qso_upload_status = "Y"
+        status_qso._live = False
+        status_qso._from_update = True
+        self.hub.post(status_qso)
 
     def _tracking_db_empty(self) -> bool:
         with self._track_lock:
