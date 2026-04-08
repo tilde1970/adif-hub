@@ -57,6 +57,24 @@ def _detect_encoding(head: bytes) -> str:
         return "latin-1"
 
 
+def _decode_field(value_bytes: bytes, encoding: str) -> str:
+    """Decode a field value, falling back to CP1252 on UTF-8 failures.
+
+    Many older logging programs (JTAlert, Ham Radio Deluxe, etc.) write
+    ADIF files in Windows-1252 / Latin-1 even though the ASCII-only header
+    passes a UTF-8 probe.  When the primary encoding produces U+FFFD
+    replacement characters (□) we retry with CP1252, which is a superset
+    of Latin-1 and covers all characters used in European call-sign names.
+    """
+    text = value_bytes.decode(encoding, errors="replace")
+    if "\ufffd" in text and encoding in ("utf-8", "utf-8-sig"):
+        try:
+            return value_bytes.decode("cp1252")
+        except UnicodeDecodeError:
+            return value_bytes.decode("latin-1", errors="replace")
+    return text
+
+
 def _parse_date(s: str) -> date | None:
     s = s.strip()
     try:
@@ -178,7 +196,7 @@ def _stream_bytes(
         value_bytes = data[pos : pos + field_len]
         pos += field_len
 
-        value = value_bytes.decode(encoding, errors="replace")
+        value = _decode_field(value_bytes, encoding)
         raw[tag_name] = value
 
     # Tolerate files that lack a final <EOR>
