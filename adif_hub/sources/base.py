@@ -98,9 +98,9 @@ class BaseSource(ABC):
     def _wait_loading_complete(self) -> bool:
         """Block until all local sources have finished their initial load.
 
-        Returns True when ready, False if stop() was called while waiting.
-        Remote sources call this at the top of their run loop so they don't
-        fetch online data before the local DB is fully populated.
+        Returns True when ready to proceed, False when the source should
+        abort (stop() was called, or the store is still empty after all
+        local sources finished — in that case there is nothing to enrich).
         """
         ready = threading.Event()
         self.hub.on_loading_complete(ready.set)
@@ -108,4 +108,13 @@ class BaseSource(ABC):
         while not ready.wait(timeout=1.0):
             if not self._active:
                 return False
-        return self._active
+        if not self._active:
+            return False
+        if self.hub.store.count() == 0:
+            log.info(
+                "%s: store is empty after local load — skipping online fetch",
+                self.source_id,
+            )
+            self._set_status(SourceStatus.INACTIVE, "Keine lokalen QSOs – übersprungen")
+            return False
+        return True
