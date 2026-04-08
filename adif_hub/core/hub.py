@@ -69,6 +69,9 @@ class AdifHub:
         # once the last source finishes its initial load.
         self._loading_sources: set[str] = set()
         self._loading_done_cbs: list[Callable[[], None]] = []
+        self._loading_progress_cbs: list[Callable[[int, int], None]] = []
+        self._loading_total: int = 0
+        self._loading_done_count: int = 0
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -158,21 +161,41 @@ class AdifHub:
 
     def begin_loading(self, source_id: str) -> None:
         """Called by a source before it starts bulk-importing historical data."""
+        progress_cbs: list[Callable[[int, int], None]] = []
         with self._lock:
             self._loading_sources.add(source_id)
+            self._loading_total += 1
+            total = self._loading_total
+            done = self._loading_done_count
+            progress_cbs = list(self._loading_progress_cbs)
         log.debug("Loading started: %s (%d active)", source_id,
                   len(self._loading_sources))
+        for cb in progress_cbs:
+            try:
+                cb(done, total)
+            except Exception:
+                log.exception("Loading progress callback error")
 
     def end_loading(self, source_id: str) -> None:
         """Called by a source once its initial bulk-import is complete."""
         fire: list[Callable[[], None]] = []
+        progress_cbs: list[Callable[[int, int], None]] = []
         with self._lock:
             self._loading_sources.discard(source_id)
+            self._loading_done_count += 1
+            total = self._loading_total
+            done = self._loading_done_count
+            progress_cbs = list(self._loading_progress_cbs)
             log.debug("Loading done: %s (%d remaining)", source_id,
                       len(self._loading_sources))
             if not self._loading_sources:
                 fire = list(self._loading_done_cbs)
                 self._loading_done_cbs.clear()
+        for cb in progress_cbs:
+            try:
+                cb(done, total)
+            except Exception:
+                log.exception("Loading progress callback error")
         for cb in fire:
             threading.Thread(target=cb, daemon=True,
                              name="loading-complete-cb").start()
@@ -193,6 +216,11 @@ class AdifHub:
                 return
         threading.Thread(target=cb, daemon=True,
                          name="loading-complete-cb").start()
+
+    def on_loading_progress(self, cb: Callable[[int, int], None]) -> None:
+        """Register *cb(done, total)* called on every begin/end_loading event."""
+        with self._lock:
+            self._loading_progress_cbs.append(cb)
 
     # ------------------------------------------------------------------
     # Worker

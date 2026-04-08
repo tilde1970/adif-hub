@@ -425,6 +425,7 @@ class _HubSignalBridge(QObject):
     output_status_changed  = pyqtSignal(str, object, str)  # output_id, SourceStatus, detail
     lookup_results_ready   = pyqtSignal(object)            # list[tuple[key, QSO]]
     sync_result            = pyqtSignal(str)               # result message string
+    loading_progress       = pyqtSignal(int, int)          # (done, total)
 
 
 # ---------------------------------------------------------------------------
@@ -600,7 +601,16 @@ class MainWindow(QMainWindow):
         splitter.addWidget(right)
         splitter.setStretchFactor(1, 1)
 
-        self.setStatusBar(QStatusBar())
+        sb = QStatusBar()
+        self.setStatusBar(sb)
+        from PyQt6.QtWidgets import QProgressBar
+        self._load_progress = QProgressBar()
+        self._load_progress.setFixedHeight(14)
+        self._load_progress.setFixedWidth(180)
+        self._load_progress.setTextVisible(True)
+        self._load_progress.setFormat("Lade… %v/%m")
+        self._load_progress.hide()
+        sb.addPermanentWidget(self._load_progress)
 
     def _apply_column_widths(self) -> None:
         for col_idx, (_, attr) in enumerate(self._active_cols):
@@ -733,12 +743,14 @@ class MainWindow(QMainWindow):
         self._bridge.sync_result.connect(
             lambda msg: self.statusBar().showMessage(msg, 8000)
         )
+        self._bridge.loading_progress.connect(self._on_loading_progress)
 
     def _register_with_hub(self) -> None:
         self.hub.add_output(self._bridge.qso_received.emit)
         self.hub.add_status_listener(self._bridge.status_changed.emit)
         self.hub.add_output_status_listener(
             self._bridge.output_status_changed.emit)
+        self.hub.on_loading_progress(self._bridge.loading_progress.emit)
 
         ui_cfg = self._config.get("ui", {})
         enabled_sources = set(ui_cfg.get("enabled_sources", []))
@@ -1296,6 +1308,17 @@ class MainWindow(QMainWindow):
             QMessageBox.information(
                 self, "Rufzeichen-Lookup — Ergebnis",
                 "\n".join(lines))
+
+    def _on_loading_progress(self, done: int, total: int) -> None:
+        if total == 0:
+            return
+        self._load_progress.setMaximum(total)
+        self._load_progress.setValue(done)
+        if done < total:
+            self._load_progress.show()
+        else:
+            self._load_progress.hide()
+            self.statusBar().showMessage("Alle Quellen geladen.", 4000)
 
     def _on_status_changed(self, source_id: str,
                            status: SourceStatus, detail: str) -> None:
