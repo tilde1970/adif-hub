@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
     QHeaderView, QAbstractItemView, QMenuBar, QMenu,
     QSystemTrayIcon, QApplication,
     QDialog, QTreeWidget, QTreeWidgetItem, QDialogButtonBox,
-    QListWidget, QListWidgetItem, QScrollArea,
+    QListWidget, QListWidgetItem, QScrollArea, QLineEdit,
 )
 
 from ..core.hub import AdifHub, SourceStatus
@@ -549,6 +549,32 @@ class MainWindow(QMainWindow):
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
 
+        # Search bar
+        search_row = QHBoxLayout()
+        self._search_box = QLineEdit()
+        self._search_box.setPlaceholderText("Rufzeichen suchen…  (Ctrl+F)")
+        self._search_box.setClearButtonEnabled(True)
+        self._search_box.textChanged.connect(self._on_search_changed)
+
+        # Escape clears search and returns focus to table
+        def _on_search_key(event):
+            from PyQt6.QtCore import Qt as _Qt
+            if event.key() == _Qt.Key.Key_Escape:
+                self._search_box.clear()
+                self._table.setFocus()
+            else:
+                QLineEdit.keyPressEvent(self._search_box, event)
+
+        self._search_box.keyPressEvent = _on_search_key  # type: ignore[assignment]
+        search_row.addWidget(self._search_box)
+        right_layout.addLayout(search_row)
+
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(200)
+        self._search_timer.timeout.connect(self._apply_search_filter)
+        self._search_text = ""
+
         self._table = QTableWidget(0, len(self._active_cols))
         self._table.setHorizontalHeaderLabels([c[0] for c in self._active_cols])
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -643,6 +669,44 @@ class MainWindow(QMainWindow):
                     new_all.append(qso)
         self._all_qsos = new_all
 
+    # ------------------------------------------------------------------
+    # Search / filter
+    # ------------------------------------------------------------------
+
+    def _focus_search(self) -> None:
+        self._search_box.setFocus()
+        self._search_box.selectAll()
+
+    def _on_search_changed(self, text: str) -> None:
+        self._search_text = text.strip().upper()
+        self._search_timer.start()
+
+    def _apply_search_filter(self) -> None:
+        needle = self._search_text
+        total = self._table.rowCount()
+        visible = 0
+        self._table.setUpdatesEnabled(False)
+        for row in range(total):
+            if not needle:
+                self._table.setRowHidden(row, False)
+                visible += 1
+                continue
+            # Check every column for a match
+            match = False
+            for col in range(self._table.columnCount()):
+                item = self._table.item(row, col)
+                if item and needle in item.text().upper():
+                    match = True
+                    break
+            self._table.setRowHidden(row, not match)
+            if match:
+                visible += 1
+        self._table.setUpdatesEnabled(True)
+        if needle:
+            self._count_label.setText(f"{visible} / {total} QSOs")
+        else:
+            self._count_label.setText(f"{self._qso_count} QSOs")
+
     def _build_menu(self) -> None:
         bar = self.menuBar()
 
@@ -664,6 +728,10 @@ class MainWindow(QMainWindow):
         cols_action.setShortcut("Ctrl+Shift+C")
         cols_action.triggered.connect(self._on_select_columns)
         view_menu.addAction(cols_action)
+        search_action = QAction("&Suchen…", self)
+        search_action.setShortcut("Ctrl+F")
+        search_action.triggered.connect(self._focus_search)
+        view_menu.addAction(search_action)
 
         # Sources menu
         src_menu = bar.addMenu("&Sources")
@@ -901,7 +969,11 @@ class MainWindow(QMainWindow):
         # _update_row() finds the correct row after the implicit re-sort.
         self._rebuild_row_by_key()
         self._qso_count += len(qsos)
-        self._count_label.setText(f"{self._qso_count} QSOs")
+        # If a search filter is active, apply it to newly inserted rows
+        if self._search_text:
+            self._search_timer.start()
+        else:
+            self._count_label.setText(f"{self._qso_count} QSOs")
 
     def _on_table_context_menu(self, pos) -> None:
         """Right-click context menu on the QSO table."""
