@@ -101,7 +101,7 @@ class QrzXmlLookup:
         })
         with urllib.request.urlopen(
                 f"{_QRZ_URL}?{params}", timeout=self.timeout) as resp:
-            body = resp.read().decode("latin-1", errors="replace")
+            body = resp.read()          # keep as bytes; ET reads encoding from XML decl.
         root = ET.fromstring(body)
         session = _find_local(root, "Session")
         if session is None:
@@ -132,7 +132,7 @@ class QrzXmlLookup:
         })
         with urllib.request.urlopen(
                 f"{_QRZ_URL}?{params}", timeout=self.timeout) as resp:
-            body = resp.read().decode("latin-1", errors="replace")
+            body = resp.read()          # keep as bytes; ET reads encoding from XML decl.
         root = ET.fromstring(body)
 
         session = _find_local(root, "Session")
