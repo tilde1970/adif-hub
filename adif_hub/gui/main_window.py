@@ -632,11 +632,18 @@ class MainWindow(QMainWindow):
         from PyQt6.QtWidgets import QProgressBar
         self._load_progress = QProgressBar()
         self._load_progress.setFixedHeight(14)
-        self._load_progress.setFixedWidth(180)
+        self._load_progress.setFixedWidth(200)
         self._load_progress.setTextVisible(True)
-        self._load_progress.setFormat("Lade… %v/%m")
+        self._load_progress.setFormat("Lade… %v / %m")
         self._load_progress.hide()
         sb.addPermanentWidget(self._load_progress)
+
+        # Timer that hides the progress bar a few seconds after loading completes
+        # so the "✓ Bereit" state stays visible long enough to read.
+        self._load_hide_timer = QTimer(self)
+        self._load_hide_timer.setSingleShot(True)
+        self._load_hide_timer.setInterval(10_000)
+        self._load_hide_timer.timeout.connect(self._load_progress.hide)
 
     def _apply_column_widths(self) -> None:
         for col_idx, (_, attr) in enumerate(self._active_cols):
@@ -880,13 +887,6 @@ class MainWindow(QMainWindow):
             self._insert_rows([qso])
             self._table.scrollToTop()
             self.statusBar().showMessage(f"Last: {qso}", 5000)
-            if self._tray:
-                self._tray.showMessage(
-                    "New QSO",
-                    f"{qso.call}  {qso.band}  {qso.mode}",
-                    QSystemTrayIcon.MessageIcon.Information,
-                    3000,
-                )
         else:
             key = self._qso_key(qso)
             if key in self._row_by_key:
@@ -901,8 +901,7 @@ class MainWindow(QMainWindow):
             return
         batch, self._pending = self._pending, []
         self._insert_rows(batch)
-        self.statusBar().showMessage(
-            f"Lade History... {self._qso_count} QSOs", 0)
+        self.statusBar().showMessage(f"Lade… {self._qso_count} QSOs", 1500)
 
     def _cell_text(self, qso: QSO, attr: str) -> str:
         val = qso._source if attr == "_source" else (
@@ -1384,13 +1383,18 @@ class MainWindow(QMainWindow):
     def _on_loading_progress(self, done: int, total: int) -> None:
         if total == 0:
             return
+        self._load_hide_timer.stop()
         self._load_progress.setMaximum(total)
         self._load_progress.setValue(done)
+        self._load_progress.show()
         if done < total:
-            self._load_progress.show()
+            self._load_progress.setFormat("Lade… %v / %m")
         else:
-            self._load_progress.hide()
-            self.statusBar().showMessage("Alle Quellen geladen.", 4000)
+            # All sources finished — show a clear "done" state for 10 s.
+            self._load_progress.setFormat("✓ Bereit")
+            self._load_hide_timer.start()
+            self.statusBar().showMessage(
+                f"Alle Quellen geladen — {self._qso_count} QSOs", 0)
 
     def _on_status_changed(self, source_id: str,
                            status: SourceStatus, detail: str) -> None:
