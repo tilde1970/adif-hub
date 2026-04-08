@@ -608,6 +608,109 @@ class MergeDialog(QDialog):
 
 
 # ---------------------------------------------------------------------------
+# Log viewer
+# ---------------------------------------------------------------------------
+
+_LOG_COLORS = {
+    logging.DEBUG:    "#888888",
+    logging.INFO:     "#cccccc",
+    logging.WARNING:  "#ffaa00",
+    logging.ERROR:    "#ff5555",
+    logging.CRITICAL: "#ff2222",
+}
+_LOG_MAX_LINES = 2000   # lines kept in the rolling buffer
+
+
+class LogViewerDialog(QDialog):
+    """Non-modal, scrollable log window.  Stays open while the user works."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("ADIF Hub — Log")
+        self.setMinimumSize(860, 480)
+        self.resize(1000, 560)
+        self.setWindowFlags(
+            self.windowFlags() | Qt.WindowType.WindowMinimizeButtonHint)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(6)
+
+        from PyQt6.QtWidgets import QTextEdit, QCheckBox
+        from PyQt6.QtGui import QFont
+
+        self._text = QTextEdit()
+        self._text.setReadOnly(True)
+        font = QFont("Monospace")
+        font.setStyleHint(QFont.StyleHint.Monospace)
+        font.setPointSize(9)
+        self._text.setFont(font)
+        self._text.setStyleSheet(
+            "QTextEdit { background:#1a1a1a; color:#cccccc; border:none; }")
+        layout.addWidget(self._text)
+
+        btn_row = QHBoxLayout()
+        self._auto_scroll = QCheckBox("Auto-Scroll")
+        self._auto_scroll.setChecked(True)
+        btn_row.addWidget(self._auto_scroll)
+        btn_row.addStretch()
+
+        copy_btn = QPushButton("Kopieren")
+        copy_btn.setFixedWidth(90)
+        copy_btn.clicked.connect(self._copy_all)
+        btn_row.addWidget(copy_btn)
+
+        clear_btn = QPushButton("Löschen")
+        clear_btn.setFixedWidth(90)
+        clear_btn.clicked.connect(self._text.clear)
+        btn_row.addWidget(clear_btn)
+
+        close_btn = QPushButton("Schließen")
+        close_btn.setFixedWidth(90)
+        close_btn.clicked.connect(self.hide)
+        btn_row.addWidget(close_btn)
+        layout.addLayout(btn_row)
+
+    def append_record(self, html_line: str) -> None:
+        """Append one pre-formatted HTML line (called from main thread only)."""
+        self._text.append(html_line)
+        # Trim to keep memory bounded
+        doc = self._text.document()
+        while doc.blockCount() > _LOG_MAX_LINES:
+            cursor = self._text.textCursor()
+            cursor.movePosition(cursor.MoveOperation.Start)
+            cursor.select(cursor.SelectionType.BlockUnderCursor)
+            cursor.removeSelectedText()
+            cursor.deleteChar()   # remove trailing newline
+        if self._auto_scroll.isChecked():
+            sb = self._text.verticalScrollBar()
+            sb.setValue(sb.maximum())
+
+    def _copy_all(self) -> None:
+        QApplication.clipboard().setText(self._text.toPlainText())
+
+
+class _GuiLogHandler(logging.Handler):
+    """Logging handler that forwards formatted records to a callable."""
+
+    _FMT = logging.Formatter(
+        "%(asctime)s %(levelname)-8s %(name)-28s %(message)s",
+        datefmt="%H:%M:%S",
+    )
+
+    def __init__(self, callback) -> None:
+        super().__init__()
+        self.setFormatter(self._FMT)
+        self._cb = callback
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            msg = self.format(record)
+            self._cb(msg, record.levelno)
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------------------
 # Signal bridge
 # ---------------------------------------------------------------------------
 
@@ -619,6 +722,7 @@ class _HubSignalBridge(QObject):
     lookup_results_ready   = pyqtSignal(object)            # list[tuple[key, QSO]]
     sync_result            = pyqtSignal(str)               # result message string
     loading_progress       = pyqtSignal(int, int)          # (done, total)
+    log_record             = pyqtSignal(str, int)          # (formatted_text, levelno)
 
 
 # ---------------------------------------------------------------------------
@@ -644,6 +748,11 @@ class MainWindow(QMainWindow):
         self._pending: list[QSO] = []   # batch buffer for history imports
         self._all_qsos: list[QSO] = []  # full list mirroring table rows
         self._row_by_key: dict[tuple, int] = {}  # (call,band,mode,date,time) → row index
+
+        # Log viewer (created lazily on first open; persists across opens)
+        self._log_viewer: LogViewerDialog | None = None
+        self._log_handler = _GuiLogHandler(self._bridge.log_record.emit)
+        logging.getLogger().addHandler(self._log_handler)
 
         # Active column list derived from config (or defaults)
         visible_attrs = self._config.get("columns", _DEFAULT_VISIBLE_ATTRS)
@@ -980,6 +1089,11 @@ class MainWindow(QMainWindow):
 
         # Help menu
         help_menu = bar.addMenu("&Help")
+        log_action = QAction("&Log anzeigen…", self)
+        log_action.setShortcut("Ctrl+L")
+        log_action.triggered.connect(self._on_show_log)
+        help_menu.addAction(log_action)
+        help_menu.addSeparator()
         about_action = QAction("&About", self)
         about_action.triggered.connect(self._on_about)
         help_menu.addAction(about_action)
@@ -1019,6 +1133,7 @@ class MainWindow(QMainWindow):
             lambda msg: self.statusBar().showMessage(msg, 8000)
         )
         self._bridge.loading_progress.connect(self._on_loading_progress)
+        self._bridge.log_record.connect(self._on_log_record)
 
     def _register_with_hub(self) -> None:
         self.hub.add_output(self._bridge.qso_received.emit)
@@ -1990,6 +2105,24 @@ class MainWindow(QMainWindow):
 
         threading.Thread(target=_run, name="peer-sync-client", daemon=True).start()
 
+    def _on_show_log(self) -> None:
+        """Open (or raise) the log viewer window."""
+        if self._log_viewer is None:
+            self._log_viewer = LogViewerDialog(parent=None)  # top-level window
+        self._log_viewer.show()
+        self._log_viewer.raise_()
+        self._log_viewer.activateWindow()
+
+    def _on_log_record(self, text: str, levelno: int) -> None:
+        """Append a log record to the viewer (main-thread slot)."""
+        if self._log_viewer is None:
+            return
+        color = _LOG_COLORS.get(levelno, "#cccccc")
+        import html as _html
+        safe = _html.escape(text)
+        self._log_viewer.append_record(
+            f'<span style="color:{color}; font-family:monospace;">{safe}</span>')
+
     def _on_about(self) -> None:
         from PyQt6.QtWidgets import QMessageBox
         QMessageBox.about(
@@ -2115,6 +2248,7 @@ class MainWindow(QMainWindow):
             event.accept()
 
     def _shutdown(self) -> None:
+        logging.getLogger().removeHandler(self._log_handler)
         self._flush_timer.stop()
         if self._sync_server:
             self._sync_server.stop()
