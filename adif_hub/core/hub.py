@@ -74,6 +74,11 @@ class AdifHub:
         self._loading_progress_cbs: list[Callable[[int, int], None]] = []
         self._loading_total: int = 0
         self._loading_done_count: int = 0
+        # Per-tier tracking: each tier fires on_tier_complete() once all its
+        # sources have called end_loading().  Tier 2 sources wait for tier 1
+        # and tier 3 sources wait for all via on_loading_complete().
+        self._tier_loading: dict[int, set[str]] = {}
+        self._tier_complete_cbs: dict[int, list[Callable[[], None]]] = {}
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -163,15 +168,18 @@ class AdifHub:
 
     def begin_loading(self, source_id: str) -> None:
         """Called by a source before it starts bulk-importing historical data."""
+        from .store import _source_tier
+        tier = _source_tier(source_id)
         progress_cbs: list[Callable[[int, int], None]] = []
         with self._lock:
             self._loading_sources.add(source_id)
+            self._tier_loading.setdefault(tier, set()).add(source_id)
             self._loading_total += 1
             total = self._loading_total
             done = self._loading_done_count
             progress_cbs = list(self._loading_progress_cbs)
-        log.debug("Loading started: %s (%d active)", source_id,
-                  len(self._loading_sources))
+        log.debug("Loading started: %s tier=%d (%d active)",
+                  source_id, tier, len(self._loading_sources))
         for cb in progress_cbs:
             try:
                 cb(done, total)
@@ -180,16 +188,22 @@ class AdifHub:
 
     def end_loading(self, source_id: str) -> None:
         """Called by a source once its initial bulk-import is complete."""
+        from .store import _source_tier
+        tier = _source_tier(source_id)
         fire: list[Callable[[], None]] = []
+        tier_fire: list[Callable[[], None]] = []
         progress_cbs: list[Callable[[int, int], None]] = []
         with self._lock:
             self._loading_sources.discard(source_id)
+            self._tier_loading.get(tier, set()).discard(source_id)
             self._loading_done_count += 1
             total = self._loading_total
             done = self._loading_done_count
             progress_cbs = list(self._loading_progress_cbs)
-            log.debug("Loading done: %s (%d remaining)", source_id,
-                      len(self._loading_sources))
+            log.debug("Loading done: %s tier=%d (%d remaining)",
+                      source_id, tier, len(self._loading_sources))
+            if not self._tier_loading.get(tier):
+                tier_fire = list(self._tier_complete_cbs.pop(tier, []))
             if not self._loading_sources:
                 fire = list(self._loading_done_cbs)
                 self._loading_done_cbs.clear()
@@ -198,6 +212,9 @@ class AdifHub:
                 cb(done, total)
             except Exception:
                 log.exception("Loading progress callback error")
+        for cb in tier_fire:
+            threading.Thread(target=cb, daemon=True,
+                             name=f"tier-{tier}-complete-cb").start()
         for cb in fire:
             threading.Thread(target=cb, daemon=True,
                              name="loading-complete-cb").start()
@@ -207,6 +224,20 @@ class AdifHub:
         """True while at least one source is still in its initial load phase."""
         with self._lock:
             return bool(self._loading_sources)
+
+    def on_tier_complete(self, tier: int, cb: Callable[[], None]) -> None:
+        """Register *cb* to be called once all tier-*tier* sources finish loading.
+
+        Fires immediately (in a daemon thread) when no tier-*tier* source has
+        registered any loading activity — i.e. when the tier is already done or
+        was never active.
+        """
+        with self._lock:
+            if self._tier_loading.get(tier):
+                self._tier_complete_cbs.setdefault(tier, []).append(cb)
+                return
+        threading.Thread(target=cb, daemon=True,
+                         name=f"tier-{tier}-complete-cb").start()
 
     def on_loading_complete(self, cb: Callable[[], None]) -> None:
         """Register *cb* to be called (in a daemon thread) once all sources

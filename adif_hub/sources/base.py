@@ -88,8 +88,25 @@ class BaseSource(ABC):
         self._set_status(SourceStatus.ERROR, detail)
 
     def _begin_loading(self) -> None:
-        """Signal the hub that this source is starting its initial bulk import."""
-        self.hub.begin_loading(self.source_id)
+        """Reserve a loading slot and wait for lower-priority tiers.
+
+        Registers this source with the hub's loading barrier first (so that
+        tier 3 / on_loading_complete cannot fire prematurely), then blocks
+        until every source whose tier is lower than ours has called
+        end_loading().  Tier 1 sources return immediately without waiting.
+        """
+        from ..core.store import _source_tier
+        self.hub.begin_loading(self.source_id)   # reserve slot before waiting
+        my_tier = _source_tier(self.source_id)
+        for tier in range(1, my_tier):
+            ready = threading.Event()
+            self.hub.on_tier_complete(tier, ready.set)
+            if not ready.is_set():
+                log.debug("%s (tier %d): waiting for tier %d to finish loading",
+                          self.source_id, my_tier, tier)
+            while not ready.wait(timeout=1.0):
+                if not self._active:
+                    return   # source was stopped; _end_loading() called by finally
 
     def _end_loading(self) -> None:
         """Signal the hub that this source has finished its initial bulk import."""
