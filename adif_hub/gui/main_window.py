@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
     QSystemTrayIcon, QApplication,
     QDialog, QTreeWidget, QTreeWidgetItem, QDialogButtonBox,
     QListWidget, QListWidgetItem, QScrollArea, QLineEdit,
+    QButtonGroup, QRadioButton,
 )
 
 from ..core.hub import AdifHub, SourceStatus
@@ -412,6 +413,198 @@ class ColumnPickerDialog(QDialog):
                 if child.checkState(0) == Qt.CheckState.Checked:
                     result.append(child.data(0, Qt.ItemDataRole.UserRole))
         return result
+
+
+# ---------------------------------------------------------------------------
+# Merge dialog
+# ---------------------------------------------------------------------------
+
+class MergeDialog(QDialog):
+    """Side-by-side dialog for manually merging two QSO rows.
+
+    The user picks:
+      1. Which row is the *keeper* (the other is deleted).
+      2. For each field that differs between the two QSOs: which value to keep.
+
+    Key/identity fields (call, band, mode, date, time) are always taken from
+    the keeper and cannot be overridden to avoid breaking the store key lookup.
+    """
+
+    # Fields that form the store dedup key — locked to the keeper.
+    _KEY_FIELDS = frozenset({"call", "band", "qso_date", "time_on", "mode"})
+
+    def __init__(self, qso_a: QSO, qso_b: QSO, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("QSOs zusammenführen")
+        self.setMinimumSize(740, 560)
+        self.resize(900, 660)
+
+        self._qso_a = qso_a
+        self._qso_b = qso_b
+        # fname → QButtonGroup (button id 0 = A, 1 = B)
+        self._groups: dict[str, QButtonGroup] = {}
+
+        layout = QVBoxLayout(self)
+
+        # --- Keeper choice --------------------------------------------------
+        id_a = self._qso_label(qso_a, "A")
+        id_b = self._qso_label(qso_b, "B")
+
+        keeper_box = QGroupBox("Welchen Datensatz behalten? (Der andere wird gelöscht)")
+        keeper_row = QHBoxLayout(keeper_box)
+        self._rb_keep_a = QRadioButton(id_a)
+        self._rb_keep_a.setChecked(True)
+        self._rb_keep_b = QRadioButton(id_b)
+        self._keep_group = QButtonGroup(self)
+        self._keep_group.addButton(self._rb_keep_a, 0)
+        self._keep_group.addButton(self._rb_keep_b, 1)
+        keeper_row.addWidget(self._rb_keep_a)
+        keeper_row.addWidget(self._rb_keep_b)
+        layout.addWidget(keeper_box)
+
+        layout.addWidget(QLabel(
+            "Grau hinterlegte Zeilen sind Schlüsselfelder (immer aus dem behaltenen Datensatz).\n"
+            "Bei abweichenden Werten die gewünschte Seite per Radio-Button wählen."
+        ))
+
+        # --- Field table ----------------------------------------------------
+        fields = self._collect_fields()
+
+        tbl = QTableWidget(len(fields), 3)
+        tbl.setHorizontalHeaderLabels(["Feld", id_a, id_b])
+        hdr = tbl.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        tbl.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        tbl.verticalHeader().setVisible(False)
+        tbl.setAlternatingRowColors(True)
+
+        dim = QColor(128, 128, 128)
+        key_bg = QColor(60, 60, 80)
+
+        for r, (fname, label, va, vb) in enumerate(fields):
+            name_item = QTableWidgetItem(label)
+            tbl.setItem(r, 0, name_item)
+
+            if fname in self._KEY_FIELDS:
+                # Locked — shown but not selectable
+                for item, val in [(name_item, None),
+                                  (QTableWidgetItem(va), va),
+                                  (QTableWidgetItem(vb), vb)]:
+                    item.setBackground(key_bg)
+                    item.setForeground(dim)
+                    item.setToolTip("Schlüsselfeld — aus dem behaltenen Datensatz")
+                tbl.setItem(r, 1, QTableWidgetItem(va))
+                tbl.setItem(r, 2, QTableWidgetItem(vb))
+                for col in range(3):
+                    it = tbl.item(r, col)
+                    if it:
+                        it.setBackground(key_bg)
+                        it.setForeground(dim)
+                        it.setToolTip("Schlüsselfeld — aus dem behaltenen Datensatz")
+
+            elif va == vb:
+                # Same value — no choice needed
+                item_a = QTableWidgetItem(va or "—")
+                item_b = QTableWidgetItem("(gleich)")
+                item_a.setForeground(dim)
+                item_b.setForeground(dim)
+                tbl.setItem(r, 1, item_a)
+                tbl.setItem(r, 2, item_b)
+
+            else:
+                # Different values — radio buttons
+                grp = QButtonGroup(self)
+                rb_a = QRadioButton(va if va else "—")
+                rb_b = QRadioButton(vb if vb else "—")
+                grp.addButton(rb_a, 0)
+                grp.addButton(rb_b, 1)
+                # Default: prefer non-empty; if both non-empty default to A
+                if not va and vb:
+                    rb_b.setChecked(True)
+                else:
+                    rb_a.setChecked(True)
+                tbl.setCellWidget(r, 1, self._wrap_radio(rb_a))
+                tbl.setCellWidget(r, 2, self._wrap_radio(rb_b))
+                self._groups[fname] = grp
+
+        tbl.resizeRowsToContents()
+        layout.addWidget(tbl)
+
+        # --- OK / Cancel ----------------------------------------------------
+        btns = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok |
+            QDialogButtonBox.StandardButton.Cancel
+        )
+        btns.accepted.connect(self.accept)
+        btns.rejected.connect(self.reject)
+        layout.addWidget(btns)
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _wrap_radio(rb: QRadioButton) -> QWidget:
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(6, 2, 6, 2)
+        lay.addWidget(rb)
+        lay.addStretch()
+        return w
+
+    @staticmethod
+    def _qso_label(qso: QSO, letter: str) -> str:
+        date_str = qso.qso_date.strftime("%Y-%m-%d") if qso.qso_date else "?"
+        time_str = qso.time_on.strftime("%H:%M") if qso.time_on else "?"
+        return (f"QSO {letter}:  {qso.call or '?'}  "
+                f"{date_str} {time_str}  {qso.band or '?'}  {qso.mode or '?'}")
+
+    def _collect_fields(self) -> list[tuple[str, str, str, str]]:
+        """Return [(fname, display_label, val_a, val_b)] for all relevant fields."""
+        from dataclasses import fields as dc_fields
+
+        def _fmt(val) -> str:
+            if val is None or val == "":
+                return ""
+            if hasattr(val, "strftime"):
+                if hasattr(val, "hour"):
+                    return val.strftime("%H:%M:%S")
+                return val.strftime("%Y-%m-%d")
+            if isinstance(val, float):
+                return f"{val:.4f}"
+            return str(val)
+
+        result: list[tuple[str, str, str, str]] = []
+
+        for f in dc_fields(self._qso_a):
+            if f.name.startswith("_") or f.name == "extra":
+                continue
+            va = _fmt(getattr(self._qso_a, f.name))
+            vb = _fmt(getattr(self._qso_b, f.name))
+            if va or vb:
+                label = f.name.replace("_", " ")
+                result.append((f.name, label, va, vb))
+
+        # Extra (non-standard) fields from either QSO
+        for k in sorted(set(self._qso_a.extra) | set(self._qso_b.extra)):
+            va = self._qso_a.extra.get(k, "")
+            vb = self._qso_b.extra.get(k, "")
+            if va or vb:
+                result.append((f"extra:{k}", f"{k} (extra)", va, vb))
+
+        return result
+
+    def result_choices(self) -> tuple[str, dict[str, str]]:
+        """Return (keeper: 'a'|'b', {fname: 'a'|'b'}) for user-selectable fields."""
+        keeper = "a" if self._keep_group.checkedId() == 0 else "b"
+        choices = {
+            fname: ("a" if grp.checkedId() == 0 else "b")
+            for fname, grp in self._groups.items()
+        }
+        return keeper, choices
 
 
 # ---------------------------------------------------------------------------
@@ -1020,6 +1213,11 @@ class MainWindow(QMainWindow):
         if qrz_lookup_action or hq_lookup_action or qrzru_action:
             menu.addSeparator()
 
+        # Merge only available for exactly 2 selected rows
+        merge_action = None
+        if n == 2:
+            merge_action = menu.addAction("Zeilen zusammenführen…")
+
         clear_fields_action = menu.addAction("Felder löschen…" + suffix)
         delete_action = menu.addAction("Löschen" + suffix)
 
@@ -1050,6 +1248,9 @@ class MainWindow(QMainWindow):
 
         elif chosen == qrzru_action:
             self._run_callsign_lookup([q for _, q in qsos], "qrzru")
+
+        elif chosen == merge_action and len(qsos) == 2:
+            self._merge_two_qsos(qsos[0][0], qsos[0][1], qsos[1][0], qsos[1][1])
 
         elif chosen == clear_fields_action:
             self._clear_qso_fields([q for _, q in qsos])
@@ -1290,6 +1491,80 @@ class MainWindow(QMainWindow):
         self._count_label.setText(f"{self._qso_count} QSOs")
         self.statusBar().showMessage(
             f"{n} QSO{'s' if n != 1 else ''} gelöscht", 4000)
+
+    def _merge_two_qsos(
+        self, row_a: int, qso_a: QSO, row_b: int, qso_b: QSO
+    ) -> None:
+        """Show MergeDialog for two selected QSOs, apply the result, delete the loser."""
+        dlg = MergeDialog(qso_a, qso_b, parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        keeper, choices = dlg.result_choices()
+
+        if keeper == "a":
+            base_qso, del_qso, del_row = qso_a, qso_b, row_b
+        else:
+            base_qso, del_qso, del_row = qso_b, qso_a, row_a
+
+        # Apply user's field choices to base_qso
+        from dataclasses import fields as dc_fields
+        dc_field_names = {
+            f.name for f in dc_fields(base_qso)
+            if not f.name.startswith("_") and f.name != "extra"
+        }
+        for fname, side in choices.items():
+            src = qso_a if side == "a" else qso_b
+            if fname.startswith("extra:"):
+                ek = fname[6:]
+                val = src.extra.get(ek, "")
+                if val:
+                    base_qso.extra[ek] = val
+            elif fname in dc_field_names:
+                val = getattr(src, fname)
+                if val is not None and val != "":
+                    setattr(base_qso, fname, val)
+
+        # Persist updated base QSO (force-overwrite existing DB fields)
+        base_qso._from_update = True
+        base_qso._source = ""
+        updated_qso, _ = self.hub.store.insert_or_merge(base_qso)
+
+        # Refresh the keeper row in the table
+        key_base = self._qso_key(base_qso)
+        if key_base in self._row_by_key:
+            self._update_row(key_base, updated_qso)
+            # Keep UserRole reference in sync
+            item0 = self._table.item(self._row_by_key[key_base], 0)
+            if item0:
+                item0.setData(Qt.ItemDataRole.UserRole, updated_qso)
+
+        # Delete the dropped QSO from DB
+        if del_qso._db_id is not None:
+            self.hub.store.delete([del_qso._db_id])
+
+        # Remove from internal state
+        del_key = self._qso_key(del_qso)
+        self._all_qsos = [q for q in self._all_qsos if self._qso_key(q) != del_key]
+        self._row_by_key.pop(del_key, None)
+
+        # Remove the row from the table
+        self._table.setSortingEnabled(False)
+        self._table.removeRow(del_row)
+        self._table.setSortingEnabled(True)
+
+        # Rebuild row-by-key after row removal
+        self._row_by_key.clear()
+        for r in range(self._table.rowCount()):
+            item = self._table.item(r, 0)
+            if item:
+                q = item.data(Qt.ItemDataRole.UserRole)
+                if q:
+                    self._row_by_key[self._qso_key(q)] = r
+
+        self._qso_count = self._table.rowCount()
+        self._count_label.setText(f"{self._qso_count} QSOs")
+        self.statusBar().showMessage("QSOs erfolgreich zusammengeführt", 4000)
 
     def _run_callsign_lookup(self, qsos: list[QSO], service: str) -> None:
         """Look up callsign data for a list of QSOs in a background thread."""
