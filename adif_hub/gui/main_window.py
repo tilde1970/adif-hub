@@ -760,6 +760,7 @@ class MainWindow(QMainWindow):
                     self.hub.add_output(out.handle)
                 else:
                     self.hub.remove_output(out.handle)
+                out.set_enabled(enabled)
                 self._update_enabled_list("enabled_outputs", out.output_id, enabled)
 
             self._output_panel.add_source(
@@ -1672,6 +1673,7 @@ class MainWindow(QMainWindow):
                     self.hub.add_output(o.handle)
                 else:
                     self.hub.remove_output(o.handle)
+                o.set_enabled(enabled)
                 self._update_enabled_list("enabled_outputs", o.output_id, enabled)
 
             self._output_panel.add_source(

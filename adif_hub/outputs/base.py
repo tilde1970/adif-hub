@@ -24,6 +24,7 @@ class BaseOutput(ABC):
     def __init__(self, hub: AdifHub, output_id: str) -> None:
         self.hub = hub
         self.output_id = output_id
+        self._enabled: bool = True
 
     @property
     @abstractmethod
@@ -37,6 +38,12 @@ class BaseOutput(ABC):
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    def set_enabled(self, enabled: bool) -> None:
+        """Called by the GUI toggle.  Subclasses may override to drain queues."""
+        self._enabled = enabled
+        if not enabled:
+            self._set_status(SourceStatus.INACTIVE, "Deaktiviert")
 
     def _set_status(self, status: SourceStatus, detail: str = "") -> None:
         self.hub.set_output_status(self.output_id, status, detail)

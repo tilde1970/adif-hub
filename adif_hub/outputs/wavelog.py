@@ -147,6 +147,22 @@ class WavelogOutput(BaseOutput):
     # Properties / label
     # ------------------------------------------------------------------
 
+    def set_enabled(self, enabled: bool) -> None:
+        super().set_enabled(enabled)
+        if not enabled:
+            # Drain any pending uploads so nothing goes out while disabled.
+            drained = 0
+            while True:
+                try:
+                    self._queue.get_nowait()
+                    drained += 1
+                except queue.Empty:
+                    break
+            if drained:
+                log.debug("Wavelog: %d ausstehende QSOs verworfen (deaktiviert)", drained)
+        else:
+            self._set_active(f"{self._uploaded} hochgeladen")
+
     @property
     def label(self) -> str:
         host = self.base_url.replace("https://", "").replace("http://", "")
@@ -168,6 +184,8 @@ class WavelogOutput(BaseOutput):
         only the QSOs that are missing.
         """
         try:
+            if not self._enabled:
+                return
             if self._tracking_db_empty():
                 store_count = len(self.hub.store.get_all())
                 if store_count > 0:
@@ -252,6 +270,8 @@ class WavelogOutput(BaseOutput):
     def _worker(self) -> None:
         while True:
             qso = self._queue.get()
+            if not self._enabled:
+                continue   # dropped — queue was drained but race; discard
             while True:
                 result = self._post(qso)
                 if result == "rate_limited":
