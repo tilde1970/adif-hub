@@ -782,6 +782,7 @@ class MainWindow(QMainWindow):
                     self.hub.remove_output(output.handle)
                 except ValueError:
                     pass
+                output.set_enabled(False)
 
         stored = self.hub.store.get_all()
         for qso in stored:
@@ -1694,6 +1695,7 @@ class MainWindow(QMainWindow):
                     self.hub.remove_output(out.handle)
                 except ValueError:
                     pass
+                out.set_enabled(False)
 
         log.info("Sources reloaded: %s", [s.source_id for s in self.sources])
         log.info("Outputs reloaded: %s", [o.output_id for o in self.outputs])

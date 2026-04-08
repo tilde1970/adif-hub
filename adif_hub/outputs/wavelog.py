@@ -239,7 +239,19 @@ class WavelogOutput(BaseOutput):
                 )
                 self._track_conn.commit()
         log.info("Wavelog baseline: %d QSOs aus %s markiert", count, file_path)
-        # Now that we have a baseline, trigger the diff-sync in a thread.
+        # Update wavelog_qso_upload_status = "Y" in the hub store for every
+        # QSO whose key is in the baseline so the table column turns green.
+        if keys:
+            key_set = set(keys)
+            from copy import copy as _copy
+            for qso in self.hub.store.get_all():
+                if _qso_key(qso) in key_set:
+                    status_qso = _copy(qso)
+                    status_qso.wavelog_qso_upload_status = "Y"
+                    status_qso._live = False
+                    status_qso._from_update = True
+                    self.hub.post(status_qso)
+        # Trigger diff-sync (uploads only QSOs missing from the baseline).
         threading.Thread(
             target=self._schedule_initial_sync,
             name="wavelog-initial-sync",
