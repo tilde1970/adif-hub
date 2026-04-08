@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -95,7 +94,7 @@ class ClublogSource(BaseSource):
     def _run(self) -> None:
         while self._active:
             self._fetch()
-            time.sleep(self.poll_hours * 3600)
+            self._stop_event.wait(self.poll_hours * 3600)
 
     def _fetch(self) -> None:
         self._set_status(SourceStatus.CONNECTING, "Fetching…")
