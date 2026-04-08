@@ -33,6 +33,18 @@ _GENERIC_MODES = frozenset({
     "DATA", "MFSK", "DIGI", "PKT",
 })
 
+# Non-standard / program-specific mode synonyms → canonical ADIF mode name.
+# Keys are compared case-insensitively at runtime.
+_MODE_ALIASES: dict[str, str] = {
+    # FSQ variants — some loggers use the full program name "FSQCALL"
+    "FSQCALL": "FSQ",
+    # Olivia with bandwidth/speed qualifiers
+    "OLIVIA 4/125":   "OLIVIA",
+    "OLIVIA 8/250":   "OLIVIA",
+    "OLIVIA 16/500":  "OLIVIA",
+    "OLIVIA 32/1000": "OLIVIA",
+}
+
 # Fields where the latest non-empty value always wins (QSL confirmations etc.)
 _ALWAYS_UPDATE = frozenset({
     "lotw_qsl_sent", "lotw_qsl_rcvd", "lotw_qslsdate", "lotw_qslrdate",
@@ -339,6 +351,13 @@ class QsoStore:
                         f'ALTER TABLE qsos ADD COLUMN "{name}" {col_type}'
                     )
                     log.info("Store: added column %s", name)
+            # Normalise any alias mode values already in the DB so that
+            # future dedup matches work correctly.
+            for alias, canonical in _MODE_ALIASES.items():
+                self._conn.execute(
+                    "UPDATE qsos SET mode = ? WHERE UPPER(mode) = UPPER(?)",
+                    (canonical, alias),
+                )
             self._conn.commit()
 
     # ------------------------------------------------------------------

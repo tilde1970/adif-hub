@@ -15,22 +15,24 @@ from pathlib import Path
 from typing import Callable
 
 from .qso import QSO
-from .store import _GENERIC_MODES
+from .store import _GENERIC_MODES, _MODE_ALIASES
 
 log = logging.getLogger(__name__)
 
-
 def _normalize_mode(qso: QSO) -> None:
-    """Promote MODE=DATA/MFSK + SUBMODE=FT8 → MODE=FT8.
+    """Normalise the MODE field before dedup.
 
-    Some loggers (e.g. LoTW) export a generic parent mode with the
-    specific name in SUBMODE.  Promote SUBMODE to MODE so that
-    deduplication against WSJT-X records (which use MODE=FT8 directly)
-    works correctly.
+    1. Promote MODE=DATA/MFSK + SUBMODE=FT8 → MODE=FT8 (LoTW style).
+    2. Map known non-standard / program-specific synonyms to the canonical
+       ADIF mode name so that records from different sources merge correctly.
     """
     if qso.mode.upper() in _GENERIC_MODES and qso.submode:
         qso.mode = qso.submode
         qso.submode = ""
+
+    canonical = _MODE_ALIASES.get(qso.mode.upper())
+    if canonical:
+        qso.mode = canonical
 
 _DEFAULT_DB = Path.home() / ".local" / "share" / "adif_hub" / "qsos.db"
 
