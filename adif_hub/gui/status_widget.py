@@ -13,37 +13,23 @@ from PyQt6.QtWidgets import (
 
 from ..core.hub import SourceStatus
 
-# Background colours per status (enabled button)
-_STATUS_BG: dict[SourceStatus, str] = {
-    SourceStatus.INACTIVE:   "#5a5a5a",
-    SourceStatus.CONNECTING: "#b87800",
-    SourceStatus.ACTIVE:     "#1a7a3a",
-    SourceStatus.ERROR:      "#9a1a1a",
+# Status indicator dot colours
+_STATUS_DOT: dict[SourceStatus, str] = {
+    SourceStatus.INACTIVE:   "#888888",
+    SourceStatus.CONNECTING: "#cc9900",
+    SourceStatus.ACTIVE:     "#22aa44",
+    SourceStatus.ERROR:      "#cc3333",
 }
 
-_DISABLED_STYLE = (
-    "QPushButton {"
-    "  background:#444; color:#888;"
-    "  border:1px solid #333; border-radius:4px;"
-    "  padding:4px 10px; text-align:left;"
-    "}"
-)
+_DISABLED_DOT_COLOR = "#444444"
 
 
-def _enabled_style(status: SourceStatus) -> str:
-    bg = _STATUS_BG.get(status, "#5a5a5a")
-    return (
-        f"QPushButton {{"
-        f"  background:{bg}; color:white;"
-        f"  border:1px solid rgba(0,0,0,0.4); border-radius:4px;"
-        f"  padding:4px 10px; text-align:left;"
-        f"}}"
-        f"QPushButton:hover {{ background:{bg}dd; }}"
-    )
+def _dot_style(color: str) -> str:
+    return f"QLabel {{ background:{color}; border-radius:5px; min-width:10px; max-width:10px; min-height:10px; max-height:10px; }}"
 
 
 def _ago(ts: datetime) -> str:
-    """Return a compact German relative time string."""
+    """Return a compact relative time string."""
     delta = int((datetime.now(timezone.utc) - ts).total_seconds())
     if delta < 60:
         return "eben"
@@ -78,10 +64,11 @@ class _SectionHeader(QWidget):
 
 
 class SourceButton(QPushButton):
-    """Checkable button for one source or output.
+    """Flat checkable button showing source/output name.
 
-    Checked (default) = enabled.  Background colour reflects live status.
-    Unchecked = manually disabled — dark grey.
+    Checked (default) = enabled — bright text.
+    Unchecked = manually disabled — dim text.
+    Status is shown via the sibling dot indicator in _SourceRow.
     The optional *on_toggle* callable is called with ``True``/``False``
     when the button is clicked by the user.
     """
@@ -96,7 +83,7 @@ class SourceButton(QPushButton):
         self._on_toggle_cb = on_toggle
         self.setCheckable(True)
         self.setChecked(initially_enabled)
-        self.setMinimumWidth(120)
+        self.setMinimumWidth(100)
         if remote:
             font = self.font()
             font.setItalic(True)
@@ -118,13 +105,25 @@ class SourceButton(QPushButton):
 
     def _apply_style(self) -> None:
         if self.isChecked():
-            self.setStyleSheet(_enabled_style(self._status))
+            self.setStyleSheet(
+                "QPushButton {"
+                "  background:transparent; color:#e0e0e0;"
+                "  border:none; padding:2px 2px; text-align:left;"
+                "}"
+                "QPushButton:hover { color:#ffffff; }"
+            )
         else:
-            self.setStyleSheet(_DISABLED_STYLE)
+            self.setStyleSheet(
+                "QPushButton {"
+                "  background:transparent; color:#666666;"
+                "  border:none; padding:2px 2px; text-align:left;"
+                "}"
+                "QPushButton:hover { color:#888888; }"
+            )
 
 
 class _SourceRow(QWidget):
-    """Button + compact 'last sync' timestamp in one horizontal row."""
+    """Dot indicator + button + optional export button + timestamp in one row."""
 
     def __init__(self, source_id: str, label: str, remote: bool = False,
                  on_toggle: Callable[[bool], None] | None = None,
@@ -138,9 +137,18 @@ class _SourceRow(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
 
+        # Status dot
+        self._dot = QLabel()
+        self._dot.setFixedSize(10, 10)
+        self._dot.setStyleSheet(_dot_style(
+            _STATUS_DOT.get(SourceStatus.INACTIVE, "#888888")
+            if initially_enabled else _DISABLED_DOT_COLOR
+        ))
+        layout.addWidget(self._dot)
+
         self.button = SourceButton(
             source_id, label, remote=remote,
-            on_toggle=on_toggle,
+            on_toggle=self._on_toggle_wrapper(on_toggle),
             initially_enabled=initially_enabled,
         )
         layout.addWidget(self.button, stretch=1)
@@ -170,8 +178,30 @@ class _SourceRow(QWidget):
         self._sync_label.setToolTip("Zuletzt aktiv")
         layout.addWidget(self._sync_label)
 
+    def _on_toggle_wrapper(self, cb: Callable[[bool], None] | None
+                           ) -> Callable[[bool], None] | None:
+        """Wrap the toggle callback to also update the dot when toggled."""
+        if cb is None:
+            def _update_only(checked: bool) -> None:
+                self._update_dot_for_enabled(checked)
+            return _update_only
+
+        def _wrapped(checked: bool) -> None:
+            self._update_dot_for_enabled(checked)
+            cb(checked)
+        return _wrapped
+
+    def _update_dot_for_enabled(self, enabled: bool) -> None:
+        if not enabled:
+            self._dot.setStyleSheet(_dot_style(_DISABLED_DOT_COLOR))
+
     def set_status(self, status: SourceStatus, detail: str = "") -> None:
         self.button.set_status(status, detail)
+        if self.button.isChecked():
+            color = _STATUS_DOT.get(status, "#888888")
+        else:
+            color = _DISABLED_DOT_COLOR
+        self._dot.setStyleSheet(_dot_style(color))
         if status == SourceStatus.ACTIVE:
             self._last_active = datetime.now(timezone.utc)
             self._refresh_label()
@@ -192,7 +222,7 @@ class _SourceRow(QWidget):
 
 
 class SourceStatusPanel(QWidget):
-    """Panel with one toggle button per registered source/output."""
+    """Panel with one row per registered source/output."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)

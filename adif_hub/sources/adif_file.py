@@ -63,10 +63,11 @@ class AdifFileSource(BaseSource):
     def _import(self) -> None:
         self._set_active()
         self._begin_loading()
+        source_name = self._label or self.file_path.name
         try:
             count = 0
             for qso in AdifParser.stream_file(self.file_path,
-                                              source=self.file_path.name):
+                                              source=source_name):
                 qso._live = False  # bulk import — suppress tray notifications
                 self.hub.post(qso)
                 count += 1
@@ -80,9 +81,9 @@ class AdifFileSource(BaseSource):
             self._end_loading()
 
     def _watch(self) -> None:
+        source_name = self._label or self.file_path.name
         # Initial import of existing content — only if store doesn't know this source yet
         if self.file_path.exists():
-            source_name = self._label or self.file_path.name
             if self.hub.store.has_source(source_name):
                 self._last_pos = self.file_path.stat().st_size
                 log.info("ADIF watch: Store bereits befüllt für %s, überspringe History",
@@ -119,7 +120,7 @@ class AdifFileSource(BaseSource):
                         chunk = fh.read()
                         self._last_pos = fh.tell()
                     for qso in AdifParser.stream_string(
-                            chunk, source=self.file_path.name):
+                            chunk, source=source_name):
                         self.hub.post(qso)
             except Exception as exc:
                 log.exception("ADIF watch error")

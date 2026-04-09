@@ -19,6 +19,30 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+# ---------------------------------------------------------------------------
+# Poll-time throttle helpers (shared by LoTW and eQSL)
+# ---------------------------------------------------------------------------
+
+
+def _poll_wait_seconds(poll_file: Path, poll_hours: float) -> float:
+    """Return seconds to wait before the next poll. 0 if overdue."""
+    try:
+        ts = float(poll_file.read_text().strip())
+        elapsed = time.time() - ts
+        remaining = poll_hours * 3600 - elapsed
+        return max(0.0, remaining)
+    except (OSError, ValueError):
+        return 0.0
+
+
+def _save_poll_time(poll_file: Path) -> None:
+    """Persist current Unix time as the last-poll timestamp."""
+    try:
+        poll_file.parent.mkdir(parents=True, exist_ok=True)
+        poll_file.write_text(str(time.time()))
+    except OSError:
+        log.warning("Could not save poll time to %s", poll_file)
+
 from ..core.adif_parser import AdifParser
 from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO
@@ -88,6 +112,7 @@ class LotwSource(BaseSource):
         self.since_days = since_days
         self.poll_hours = poll_hours
         self._state_file = _STATE_DIR / "lotw_since.txt"
+        self._poll_file = _STATE_DIR / "lotw_last_poll.txt"
         self._thread: threading.Thread | None = None
 
     @property
@@ -107,6 +132,14 @@ class LotwSource(BaseSource):
     def _run(self) -> None:
         if not self._wait_loading_complete():
             return
+        wait_s = _poll_wait_seconds(self._poll_file, self.poll_hours)
+        if wait_s > 0:
+            mins = int(wait_s / 60)
+            log.info("LoTW: nächster Abruf in %d Min. (Drosselung)", mins)
+            self._set_status(SourceStatus.INACTIVE,
+                             f"Nächster Abruf in {mins} Min.")
+            if self._stop_event.wait(wait_s):
+                return
         while self._active:
             self._fetch()
             self._stop_event.wait(self.poll_hours * 3600)
@@ -142,6 +175,7 @@ class LotwSource(BaseSource):
                 count += 1
             log.info("LoTW: %d QSLs abgerufen (seit %s)", count, since)
             _save_since(self._state_file)
+            _save_poll_time(self._poll_file)
             self._set_active()
         except Exception as exc:
             log.exception("LoTW fetch error")
@@ -164,6 +198,7 @@ class EqslSource(BaseSource):
         self.since_days = since_days
         self.poll_hours = poll_hours
         self._state_file = _STATE_DIR / "eqsl_since.txt"
+        self._poll_file = _STATE_DIR / "eqsl_last_poll.txt"
         self._thread: threading.Thread | None = None
 
     @property
@@ -183,6 +218,14 @@ class EqslSource(BaseSource):
     def _run(self) -> None:
         if not self._wait_loading_complete():
             return
+        wait_s = _poll_wait_seconds(self._poll_file, self.poll_hours)
+        if wait_s > 0:
+            mins = int(wait_s / 60)
+            log.info("eQSL: nächster Abruf in %d Min. (Drosselung)", mins)
+            self._set_status(SourceStatus.INACTIVE,
+                             f"Nächster Abruf in {mins} Min.")
+            if self._stop_event.wait(wait_s):
+                return
         while self._active:
             self._fetch()
             self._stop_event.wait(self.poll_hours * 3600)
@@ -254,6 +297,7 @@ class EqslSource(BaseSource):
             log.info("eQSL: %d QSL(s) abgerufen, %d ohne lokalen QSO übersprungen (seit %s)",
                      count, skipped, since)
             _save_since(self._state_file)
+            _save_poll_time(self._poll_file)
             self._set_active()
         except Exception as exc:
             log.exception("eQSL fetch error")
