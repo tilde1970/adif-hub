@@ -664,6 +664,11 @@ class LogViewerDialog(QDialog):
         clear_btn.clicked.connect(self._text.clear)
         btn_row.addWidget(clear_btn)
 
+        min_btn = QPushButton("Minimieren")
+        min_btn.setFixedWidth(90)
+        min_btn.clicked.connect(self.showMinimized)
+        btn_row.addWidget(min_btn)
+
         close_btn = QPushButton("Schließen")
         close_btn.setFixedWidth(90)
         close_btn.clicked.connect(self.hide)
