@@ -445,6 +445,7 @@ class QsoStore:
                     (canonical, alias),
                 )
             self._conn.commit()
+        self._migrate_source_names()
 
     # ------------------------------------------------------------------
     # Public API
@@ -751,6 +752,52 @@ class QsoStore:
             return diff <= self.time_window_s
         except (ValueError, IndexError):
             return False
+
+    def _migrate_source_names(self) -> None:
+        """Normalise legacy filename-based _source values to proper labels.
+
+        Before the label-consistency fix, AdifFileSource wrote QSOs with
+        the raw filename (e.g. ``wsjtx_log.adi``) instead of the configured
+        label (``WSJT-X ADIF``).  This one-time migration remaps those
+        parts in existing rows and deduplicates the result.
+
+        Idempotent: rows that don't contain any known filename are skipped.
+        """
+        # raw filename → proper label (AdifFileSource default labels)
+        remap = {
+            "wsjtx_log.adi": "WSJT-X ADIF",
+            "mshvlog.adi":   "MSHV ADIF",
+        }
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, _source FROM qsos WHERE _source IS NOT NULL"
+            ).fetchall()
+            updated = 0
+            for row in rows:
+                src = row[1] or ""
+                parts = [s for s in src.split("+") if s]
+                new_parts: list[str] = []
+                changed = False
+                for part in parts:
+                    mapped = remap.get(part)
+                    if mapped:
+                        if mapped not in new_parts:
+                            new_parts.append(mapped)
+                        changed = True
+                    else:
+                        if part not in new_parts:
+                            new_parts.append(part)
+                if changed:
+                    new_src = "+".join(new_parts)
+                    self._conn.execute(
+                        "UPDATE qsos SET _source = ? WHERE id = ?",
+                        (new_src, row[0]),
+                    )
+                    updated += 1
+            if updated:
+                self._conn.commit()
+                log.info("Store: _source-Migration: %d Zeile(n) bereinigt "
+                         "(wsjtx_log.adi/mshvlog.adi → korrekte Labels)", updated)
 
     def close(self) -> None:
         with self._lock:
