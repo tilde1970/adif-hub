@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import yaml
-from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer
-from PyQt6.QtGui import QAction, QIcon, QColor, QPalette
+from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer, QRectF, QSize
+from PyQt6.QtGui import QAction, QIcon, QColor, QPalette, QPainter
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QGroupBox, QTableWidget, QTableWidgetItem,
@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
     QDialog, QTreeWidget, QTreeWidgetItem, QDialogButtonBox,
     QListWidget, QListWidgetItem, QScrollArea, QLineEdit,
     QButtonGroup, QRadioButton,
+    QStyledItemDelegate, QStyleOptionViewItem, QStyle,
 )
 
 from ..core.hub import AdifHub, SourceStatus
@@ -52,6 +53,87 @@ _QSL_COLORS: dict[str, tuple] = {
     "N": (QColor( 90,  90,  90), QColor(210, 210, 210)),  # grey   — not sent/rcvd
     "I": (QColor(160,  40,  40), QColor(255, 255, 255)),  # red    — invalid
 }
+
+
+# Source label → (badge abbreviation, background colour hex)
+_SOURCE_BADGE_MAP: dict[str, tuple[str, str]] = {
+    "WSJT-X":      ("WX", "#1a7a2a"),  # tier-1 radio/modem
+    "WSJT-X ADIF": ("WA", "#1a7a2a"),
+    "MSHV":        ("MH", "#1a7a2a"),
+    "MSHV ADIF":   ("MA", "#1a7a2a"),
+    "FLdigi":      ("FL", "#1a6a3a"),
+    "QLog":        ("QL", "#1a4a8a"),  # tier-2 logbook programs
+    "Log4OM":      ("L4", "#1a4a8a"),
+    "CQRLOG":      ("CQ", "#1a4a8a"),
+    "LoTW":        ("LT", "#8a5a1a"),  # tier-3 online services
+    "eQSL":        ("EQ", "#7a6a1a"),
+    "ClubLog":     ("CL", "#5a1a8a"),
+    "QRZ.com":     ("QR", "#7a1a4a"),
+}
+_BADGE_H        = 14   # badge height in pixels
+_BADGE_PAD_X    = 4    # horizontal text padding inside badge
+_BADGE_GAP      = 3    # gap between badges
+_BADGE_MARGIN_X = 2    # left margin inside cell
+_BADGE_RADIUS   = 3    # corner radius
+
+
+class _SourceBadgeDelegate(QStyledItemDelegate):
+    """Paints coloured mini-badges for each contributing source in the Source column."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.source_col: int = -1  # updated by _rebuild_columns
+
+    def paint(self, painter: QPainter, option, index) -> None:
+        if index.column() != self.source_col or self.source_col < 0:
+            super().paint(painter, option, index)
+            return
+
+        text = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        if not text:
+            super().paint(painter, option, index)
+            return
+
+        # Draw standard Qt background (selection highlight, alternating rows, hover)
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        style = opt.widget.style() if opt.widget else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+
+        parts = [s.strip() for s in text.split("+") if s.strip()]
+        x = option.rect.left() + _BADGE_MARGIN_X
+        cy = option.rect.top() + (option.rect.height() - _BADGE_H) // 2
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        font = painter.font()
+        font.setPointSize(max(font.pointSize() - 2, 6))
+        font.setBold(True)
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+
+        for part in parts:
+            abbr, bg_hex = _SOURCE_BADGE_MAP.get(part, (part[:2].upper(), "#5a5a5a"))
+            w = fm.horizontalAdvance(abbr) + _BADGE_PAD_X * 2
+            rect = QRectF(x, cy, w, _BADGE_H)
+            painter.setBrush(QColor(bg_hex))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRoundedRect(rect, _BADGE_RADIUS, _BADGE_RADIUS)
+            painter.setPen(QColor(255, 255, 255))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, abbr)
+            x += w + _BADGE_GAP
+            if x > option.rect.right() - _BADGE_MARGIN_X:
+                break
+
+        painter.restore()
+
+    def sizeHint(self, option, index) -> QSize:
+        if index.column() != self.source_col or self.source_col < 0:
+            return super().sizeHint(option, index)
+        text = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        n = max(len([s for s in text.split("+") if s.strip()]), 1)
+        return QSize(n * (34 + _BADGE_GAP) + _BADGE_MARGIN_X * 2, 20)
 
 
 class _DateTimeItem(QTableWidgetItem):
@@ -933,6 +1015,10 @@ class MainWindow(QMainWindow):
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._on_table_context_menu)
         self._apply_default_sort()
+        self._badge_delegate = _SourceBadgeDelegate(self._table)
+        self._table.setItemDelegate(self._badge_delegate)
+        self._badge_delegate.source_col = next(
+            (i for i, (_, a) in enumerate(self._active_cols) if a == "_source"), -1)
         right_layout.addWidget(self._table)
 
         toolbar = QHBoxLayout()
@@ -1268,6 +1354,8 @@ class MainWindow(QMainWindow):
             if item:
                 item.setText(text)
                 self._apply_qsl_color(item, attr, text)
+                if attr == "_source" and text:
+                    item.setToolTip(text.replace("+", "  +  "))
                 if col == 0:
                     # Keep the UserRole QSO reference in sync — this is what
                     # the context menu reads for exports / lookups.
@@ -1275,6 +1363,8 @@ class MainWindow(QMainWindow):
             else:
                 new_item = QTableWidgetItem(text)
                 self._apply_qsl_color(new_item, attr, text)
+                if attr == "_source" and text:
+                    new_item.setToolTip(text.replace("+", "  +  "))
                 if col == 0:
                     new_item.setData(Qt.ItemDataRole.UserRole, qso)
                 self._table.setItem(row, col, new_item)
@@ -1303,6 +1393,8 @@ class MainWindow(QMainWindow):
                 else:
                     item = QTableWidgetItem(text)
                     self._apply_qsl_color(item, attr, text)
+                    if attr == "_source" and text:
+                        item.setToolTip(text.replace("+", "  +  "))
                 if col == 0:
                     item.setData(Qt.ItemDataRole.UserRole, qso)
                 self._table.setItem(row, col, item)
@@ -2004,6 +2096,8 @@ class MainWindow(QMainWindow):
         self._table.clearContents()
         self._table.setColumnCount(len(self._active_cols))
         self._table.setHorizontalHeaderLabels([c[0] for c in self._active_cols])
+        self._badge_delegate.source_col = next(
+            (i for i, (_, a) in enumerate(self._active_cols) if a == "_source"), -1)
         self._apply_column_widths()
         self._apply_default_sort()
         self._table.setRowCount(0)
