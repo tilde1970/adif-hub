@@ -671,28 +671,19 @@ class LogViewerDialog(QDialog):
         layout.addLayout(btn_row)
 
     def append_record(self, html_line: str) -> None:
-        """Append one pre-formatted HTML line (called from main thread only)."""
+        """Append one pre-formatted HTML line (called from main-thread timer only)."""
         self._text.append(html_line)
-        # Trim to keep memory bounded
-        doc = self._text.document()
-        while doc.blockCount() > _LOG_MAX_LINES:
-            cursor = self._text.textCursor()
-            cursor.movePosition(cursor.MoveOperation.Start)
-            cursor.select(cursor.SelectionType.BlockUnderCursor)
-            cursor.removeSelectedText()
-            cursor.deleteChar()   # remove trailing newline
         if self._auto_scroll.isChecked():
             sb = self._text.verticalScrollBar()
             sb.setValue(sb.maximum())
 
     def load_file_content(self, text: str) -> None:
-        """Populate the viewer with the full content of the log file."""
+        """Populate the viewer with the full content of the log file at once."""
         import html as _html
-        self._text.clear()
+        parts: list[str] = []
         for line in text.splitlines():
             if not line:
                 continue
-            # Pick colour from the level word in the standard format
             levelno = logging.INFO
             for lvl, no in (("DEBUG", logging.DEBUG), ("INFO", logging.INFO),
                             ("WARNING", logging.WARNING), ("ERROR", logging.ERROR),
@@ -701,10 +692,15 @@ class LogViewerDialog(QDialog):
                     levelno = no
                     break
             color = _LOG_COLORS.get(levelno, "#cccccc")
-            self._text.append(
-                f'<span style="color:{color}; font-family:monospace;">'
-                f'{_html.escape(line)}</span>')
-        # Scroll to end so the most recent entries are visible
+            parts.append(
+                f'<div style="color:{color};margin:0;padding:0;">'
+                f'{_html.escape(line)}</div>')
+        # Set all content in one call — avoids per-line document change signals
+        self._text.setHtml(
+            '<html><body style="background:#1a1a1a;font-family:monospace;'
+            'font-size:9pt;white-space:pre;">'
+            + "".join(parts) + "</body></html>"
+        )
         sb = self._text.verticalScrollBar()
         sb.setValue(sb.maximum())
 
@@ -2160,12 +2156,15 @@ class MainWindow(QMainWindow):
         if self._log_viewer is None or not self._log_buffer:
             return
         import html as _html
-        while self._log_buffer:
+        # Process at most 100 records per tick to keep the UI responsive.
+        for _ in range(100):
+            if not self._log_buffer:
+                break
             text, levelno = self._log_buffer.popleft()
             color = _LOG_COLORS.get(levelno, "#cccccc")
             safe = _html.escape(text)
             self._log_viewer.append_record(
-                f'<span style="color:{color}; font-family:monospace;">{safe}</span>')
+                f'<span style="color:{color};font-family:monospace;">{safe}</span>')
 
     def _on_about(self) -> None:
         from PyQt6.QtWidgets import QMessageBox
