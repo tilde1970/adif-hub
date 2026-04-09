@@ -685,6 +685,29 @@ class LogViewerDialog(QDialog):
             sb = self._text.verticalScrollBar()
             sb.setValue(sb.maximum())
 
+    def load_file_content(self, text: str) -> None:
+        """Populate the viewer with the full content of the log file."""
+        import html as _html
+        self._text.clear()
+        for line in text.splitlines():
+            if not line:
+                continue
+            # Pick colour from the level word in the standard format
+            levelno = logging.INFO
+            for lvl, no in (("DEBUG", logging.DEBUG), ("INFO", logging.INFO),
+                            ("WARNING", logging.WARNING), ("ERROR", logging.ERROR),
+                            ("CRITICAL", logging.CRITICAL)):
+                if lvl in line:
+                    levelno = no
+                    break
+            color = _LOG_COLORS.get(levelno, "#cccccc")
+            self._text.append(
+                f'<span style="color:{color}; font-family:monospace;">'
+                f'{_html.escape(line)}</span>')
+        # Scroll to end so the most recent entries are visible
+        sb = self._text.verticalScrollBar()
+        sb.setValue(sb.maximum())
+
     def _copy_all(self) -> None:
         QApplication.clipboard().setText(self._text.toPlainText())
 
@@ -736,12 +759,14 @@ class MainWindow(QMainWindow):
                  sources: list["BaseSource"] | None = None,
                  outputs: list | None = None,
                  config: dict | None = None,
-                 config_path: Path = _CONFIG_PATH) -> None:
+                 config_path: Path = _CONFIG_PATH,
+                 log_file: Path | None = None) -> None:
         super().__init__()
         self.hub = hub
         self.sources = sources or []
         self.outputs = outputs or []
         self._config = config or {}
+        self._log_file = log_file
         self._config_path = config_path
         self._bridge = _HubSignalBridge()
         self._qso_count = 0
@@ -2108,17 +2133,29 @@ class MainWindow(QMainWindow):
     def _on_show_log(self) -> None:
         """Open (or raise) the log viewer window."""
         if self._log_viewer is None:
-            self._log_viewer = LogViewerDialog(parent=None)  # top-level window
+            self._log_viewer = LogViewerDialog(parent=None)
+            # Pre-populate from the log file so the full run history is visible
+            if self._log_file and self._log_file.exists():
+                try:
+                    text = self._log_file.read_text(encoding="utf-8",
+                                                    errors="replace")
+                    self._log_viewer.load_file_content(text)
+                except OSError:
+                    pass
         self._log_viewer.show()
         self._log_viewer.raise_()
         self._log_viewer.activateWindow()
 
     def _on_log_record(self, text: str, levelno: int) -> None:
-        """Append a log record to the viewer (main-thread slot)."""
-        if self._log_viewer is None:
+        """Append a log record to the viewer (main-thread slot).
+
+        Records that arrive while the viewer is not yet open are silently
+        dropped — the log file ensures they are still visible on first open.
+        """
+        if self._log_viewer is None or not self._log_viewer.isVisible():
             return
-        color = _LOG_COLORS.get(levelno, "#cccccc")
         import html as _html
+        color = _LOG_COLORS.get(levelno, "#cccccc")
         safe = _html.escape(text)
         self._log_viewer.append_record(
             f'<span style="color:{color}; font-family:monospace;">{safe}</span>')
