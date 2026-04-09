@@ -2134,25 +2134,21 @@ class MainWindow(QMainWindow):
         """Open (or raise) the log viewer window."""
         if self._log_viewer is None:
             self._log_viewer = LogViewerDialog(parent=None)
-            # Pre-populate from the log file so the full run history is visible
-            if self._log_file and self._log_file.exists():
-                try:
-                    text = self._log_file.read_text(encoding="utf-8",
-                                                    errors="replace")
-                    self._log_viewer.load_file_content(text)
-                except OSError:
-                    pass
+        # Always reload from file so any records missed while the window was
+        # hidden/closed are shown; live records then append via _on_log_record.
+        if self._log_file and self._log_file.exists():
+            try:
+                text = self._log_file.read_text(encoding="utf-8", errors="replace")
+                self._log_viewer.load_file_content(text)
+            except OSError:
+                pass
         self._log_viewer.show()
         self._log_viewer.raise_()
         self._log_viewer.activateWindow()
 
     def _on_log_record(self, text: str, levelno: int) -> None:
-        """Append a log record to the viewer (main-thread slot).
-
-        Records that arrive while the viewer is not yet open are silently
-        dropped — the log file ensures they are still visible on first open.
-        """
-        if self._log_viewer is None or not self._log_viewer.isVisible():
+        """Append a live log record to the viewer (main-thread slot)."""
+        if self._log_viewer is None:
             return
         import html as _html
         color = _LOG_COLORS.get(levelno, "#cccccc")
