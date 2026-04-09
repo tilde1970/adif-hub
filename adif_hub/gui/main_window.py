@@ -666,10 +666,7 @@ class LogViewerDialog(QDialog):
         clear_btn.clicked.connect(self._text.clear)
         btn_row.addWidget(clear_btn)
 
-        close_btn = QPushButton("Schließen")
-        close_btn.setFixedWidth(90)
-        close_btn.clicked.connect(self.hide)
-        btn_row.addWidget(close_btn)
+
         layout.addLayout(btn_row)
 
     def append_record(self, html_line: str) -> None:
