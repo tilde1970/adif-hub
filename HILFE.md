@@ -1,0 +1,421 @@
+# ADIF Hub — Bedienungsanleitung
+
+## Inhaltsverzeichnis
+
+1. [Was ist ADIF Hub?](#was-ist-adif-hub)
+2. [Schnellstart](#schnellstart)
+3. [Hauptfenster](#hauptfenster)
+4. [Quellen-Panel (Sources)](#quellen-panel-sources)
+5. [QSO-Tabelle](#qso-tabelle)
+6. [Ausgaben-Panel (Outputs)](#ausgaben-panel-outputs)
+7. [Rechtsklick-Menü](#rechtsklick-menü)
+8. [Tastenkürzel](#tastenkürzel)
+9. [Konfigurationsdialog](#konfigurationsdialog)
+10. [Log-Viewer](#log-viewer)
+11. [Dateipfade](#dateipfade)
+12. [Fehlerbehebung](#fehlerbehebung)
+
+---
+
+## Was ist ADIF Hub?
+
+ADIF Hub ist ein zentraler ADIF-Aggregator für Amateurfunk unter Linux und Windows. Er sammelt QSOs gleichzeitig aus mehreren Logging-Programmen, Logbüchern und Online-Diensten, normalisiert sie in ein gemeinsames Datenmodell und leitet sie weiter an ADIF-Dateien, UDP-Feeds, Online-Logbücher und andere Ausgaben.
+
+**Kernprinzipien:**
+- QSOs werden **niemals gelöscht oder überschrieben** — eingehende Daten werden mit bestehenden QSOs zusammengeführt (Merge-Logik)
+- Felder mit höherer Quellenpriorität (Tier 1: Radio-Software) überschreiben Felder niedrigerer Priorität (Tier 3: Online-Dienste)
+- Bestehende Felder werden **nur dann überschrieben**, wenn die neue Quelle höhere Autorität hat
+- Alle QSOs werden lokal in einer SQLite-Datenbank gespeichert
+
+---
+
+## Schnellstart
+
+1. **Programm starten** — `./run.sh` (Linux) oder `ADIF-Hub.exe` (Windows)
+2. **WSJT-X konfigurieren** — in WSJT-X unter *Datei → Einstellungen → Meldung*: UDP-Serveradresse `127.0.0.1`, Port `2237`
+3. **Quellen aktivieren** — im linken Panel auf die gewünschten Quellen-Schaltflächen klicken (grün = aktiv)
+4. **Erste QSO erscheint** — sobald WSJT-X ein QSO loggt, taucht es in der Tabelle auf
+
+Für weitere Dienste (LoTW, eQSL, Logbuch-Programme): *Datei → Konfigurieren…* öffnen.
+
+---
+
+## Hauptfenster
+
+Das Hauptfenster ist in drei Bereiche aufgeteilt:
+
+```
+┌─────────────────────────────────────────────────────────┐
+│  Menüleiste  (Datei | Werkzeuge | Sync | Hilfe)         │
+├──────────────┬──────────────────────────────────────────┤
+│ Quellen      │                                          │
+│ (Sources)    │         QSO-Tabelle                      │
+│              │                                          │
+│ Ausgaben     │                                          │
+│ (Outputs)    │                                          │
+├──────────────┴──────────────────────────────────────────┤
+│  Statusleiste                                           │
+└─────────────────────────────────────────────────────────┘
+```
+
+Das Splitter-Trennstück zwischen Panel und Tabelle ist mit der Maus verschiebbar.
+
+### Menüleiste
+
+| Menü | Eintrag | Funktion |
+|------|---------|---------|
+| Datei | Konfigurieren… | Konfigurationsdialog öffnen |
+| Datei | Beenden | Programm beenden |
+| Werkzeuge | Spalten… | Tabellenspalten auswählen und anordnen |
+| Werkzeuge | Lokale Outputs jetzt schreiben | ADIF/UAAC sofort schreiben (`Strg+E`) |
+| Werkzeuge | Alle Quellen starten | Alle Quellen aktivieren |
+| Werkzeuge | Alle Quellen stoppen | Alle Quellen deaktivieren |
+| Sync | Jetzt synchronisieren | Peer-Sync auslösen (`Strg+Shift+S`) |
+| Hilfe | Log anzeigen… | Log-Viewer öffnen (`Strg+L`) |
+| Hilfe | Über… | Versionsinformation |
+
+---
+
+## Quellen-Panel (Sources)
+
+Das linke Panel zeigt alle konfigurierten Quellen und Ausgaben als kompakte Zeilen.
+
+### Aufbau einer Quellenzeile
+
+```
+● WSJT-X ADIF     [↓]  eben
+▲   ▲              ▲    ▲
+│   │              │    └── Zeitstempel (letzter Empfang)
+│   │              └─────── Export-Schaltfläche (nur bei Datei-Ausgaben)
+│   └────────────────────── Name der Quelle (Klick = Ein/Aus)
+└────────────────────────── Farbiger Status-Punkt
+```
+
+### Status-Punkt Farben
+
+| Farbe | Bedeutung |
+|-------|-----------|
+| 🟢 Grün | Aktiv — empfängt Daten |
+| 🟡 Gelb/Amber | Verbindet — Datei wird geladen, API-Anmeldung läuft |
+| ⚫ Grau (hell) | Inaktiv — gestartet, wartet auf Daten |
+| 🔴 Rot | Fehler — Details im Tooltip (Maus über Schaltfläche) |
+| ⚫ Grau (dunkel) | Manuell deaktiviert |
+
+### Quelle ein- und ausschalten
+
+Klick auf die Namens-Schaltfläche schaltet die Quelle ein oder aus. Der Zustand wird beim Beenden gespeichert und beim nächsten Start wiederhergestellt.
+
+### Zeitstempel
+
+Neben jeder aktiven Quelle steht die Relativzeit seit dem letzten empfangenen QSO:
+- `eben` = vor weniger als 1 Minute
+- `5 Min.` = vor ca. 5 Minuten
+- `2 Std.` = vor ca. 2 Stunden
+- `1d` = vor ca. 1 Tag
+
+### Abschnitte
+
+Das Panel ist in zwei Abschnitte unterteilt:
+- **Lokal** — Radio-Software und Logbuch-Programme (WSJT-X, QLog, FLdigi …)
+- **Online** — Internet-Dienste (LoTW, eQSL, QRZ.com …)
+
+Online-Quellen werden nach dem ersten Abruf **gedrosselt**: nach einem erfolgreichen Abruf wartet die Quelle mindestens `poll_hours` (Standard: 6 Stunden) bis zum nächsten Abruf — auch nach einem Programmneustart. Der Status zeigt während der Wartezeit „Nächster Abruf in N Min."
+
+---
+
+## QSO-Tabelle
+
+### Spalten
+
+Welche Spalten angezeigt werden, ist über **Werkzeuge → Spalten…** (`Strg+W`) einstellbar. Standardmäßig sichtbar sind: Datum, Zeit, Rufzeichen, Band, Mode, Name, QTH, Grid, Source.
+
+Spalten sind per Drag & Drop im Tabellenkopf umsortierbar. Breiten werden automatisch gespeichert.
+
+### Sortierung
+
+Klick auf den Spaltenkopf sortiert auf- oder absteigend. Standard: nach Datum absteigend (neueste oben). Die Sortierung nach der Datumsspalte berücksichtigt automatisch die Uhrzeit als sekundäres Sortierkriterium.
+
+### Suche / Filter
+
+Das Suchfeld oben rechts filtert die Tabelle nach allen sichtbaren Feldern. Die Suche ist Groß-/Kleinschreibung-unabhängig und beginnt 300 ms nach dem letzten Tastendruck.
+
+### Source-Badges (Quellen-Kennzeichen)
+
+Die **Source**-Spalte zeigt für jedes QSO farbige Mini-Badges, die alle Quellen anzeigen, die zu diesem QSO beigetragen haben:
+
+| Badge | Quelle | Bedeutung |
+|-------|--------|-----------|
+| `WX` 🟢 | WSJT-X | UDP-Echtzeit-Empfang |
+| `WA` 🟢 | WSJT-X ADIF | ADIF-Datei-Watch |
+| `MH` 🟢 | MSHV | UDP-Echtzeit-Empfang |
+| `MA` 🟢 | MSHV ADIF | ADIF-Datei-Watch |
+| `FL` 🟢 | FLdigi | Datei-Watch |
+| `QL` 🔵 | QLog | SQLite-Datenbankpoll |
+| `L4` 🔵 | Log4OM | SQLite-Datenbankpoll |
+| `CQ` 🔵 | CQRLOG | MySQL-Datenbankpoll |
+| `LT` 🟠 | LoTW | ARRL Logbook of the World |
+| `EQ` 🟡 | eQSL | eQSL.cc |
+| `CL` 🟣 | ClubLog | Club Log |
+| `QR` 🔴 | QRZ.com | QRZ.com Logbuch |
+
+Grüne Badges = Tier-1 (Radio-Software), Blaue = Tier-2 (Logbuch-Programme), Warme Farben = Tier-3 (Online-Dienste).
+
+Hovern über eine Source-Zelle zeigt den vollständigen Quelltext als Tooltip.
+
+### QSL-Status-Farben
+
+QSL-Statusfelder (QSL Sent/Rcvd, LoTW, eQSL, Wavelog, ClubLog …) werden farbig hinterlegt:
+
+| Farbe | ADIF-Wert | Bedeutung |
+|-------|-----------|-----------|
+| 🟢 Grün | `Y` | Bestätigt / Empfangen |
+| 🟩 Dunkelgrün | `V` | Verifiziert |
+| 🟡 Amber | `R` | Angefragt |
+| ⚫ Grau | `N` | Nicht gesendet / nicht empfangen |
+| 🔴 Rot | `I` | Ungültig |
+
+### Zeilen auswählen
+
+- Einzelklick: Zeile auswählen
+- `Strg+Klick`: Mehrfachauswahl
+- `Shift+Klick`: Bereich auswählen
+- `Strg+A`: Alle auswählen
+
+---
+
+## Ausgaben-Panel (Outputs)
+
+Ausgaben funktionieren wie Quellen — Schaltfläche klicken zum Ein-/Ausschalten.
+
+### Manueller Exportmodus
+
+ADIF- und UAAC-Ausgaben können auf manuellen Export umgeschaltet werden (`manual: true` in der Konfiguration). In diesem Modus wird die Datei **nicht automatisch bei jedem QSO** geschrieben. Stattdessen gibt es zwei Wege zum manuellen Schreiben:
+
+1. **↓-Schaltfläche** neben der Ausgabe im Panel — schreibt nur diese Ausgabe
+2. **Strg+E** — schreibt alle aktivierten manuellen Ausgaben gleichzeitig
+
+`write_now()` erstellt immer einen **vollständigen Snapshot** aller QSOs aus der Datenbank, unabhängig vom Modus.
+
+---
+
+## Rechtsklick-Menü
+
+Rechtsklick auf eine oder mehrere markierte Tabellenzeilen öffnet das Kontextmenü.
+
+### Einzelnes QSO ausgewählt
+
+| Eintrag | Funktion |
+|---------|---------|
+| Felder löschen… | Dialog zum Leeren einzelner Felder |
+| In QLog schreiben | QSO direkt in QLog-Datenbank exportieren |
+| Rufzeichen nachschlagen → QRZ.com | Fehlende Felder aus QRZ.com-XML-API befüllen |
+| Rufzeichen nachschlagen → HamQTH | Fehlende Felder aus HamQTH-XML-API befüllen |
+| QSO löschen | QSO aus der Datenbank entfernen (nicht rückgängig machbar) |
+
+### Zwei QSOs ausgewählt
+
+| Eintrag | Funktion |
+|---------|---------|
+| Zeilen zusammenführen… | Merge-Dialog: Keeper wählen + Felder einzeln auswählen |
+| In QLog schreiben | Beide QSOs in QLog exportieren |
+| QSOs löschen | Beide QSOs löschen |
+
+### Mehrere QSOs ausgewählt
+
+| Eintrag | Funktion |
+|---------|---------|
+| In QLog schreiben (N QSOs) | Alle markierten QSOs exportieren |
+| Rufzeichen nachschlagen → … | Alle markierten Rufzeichen nachschlagen (gecacht pro Call) |
+| QSOs löschen (N) | Alle markierten QSOs löschen |
+
+### Zeilen zusammenführen (Merge-Dialog)
+
+Wenn genau zwei Zeilen ausgewählt sind, öffnet „Zeilen zusammenführen…" einen Dialog:
+
+- **Keeper**: Das QSO das als Basis dient (Pflichtfelder Call, Band, Datum, Mode bleiben erhalten)
+- **Felder**: Für jeden unterschiedlichen Feldwert können Radio-Buttons zwischen QSO A und QSO B wählen
+- Nach Bestätigung wird das nicht-gewählte QSO gelöscht
+
+### Rufzeichen-Lookup
+
+Für den QRZ.com-Lookup werden **Benutzername und Passwort** (nicht der Logbuch-API-Key!) benötigt — unter *Konfigurieren → QRZ.com Logbook → Benutzername/Passwort*.
+
+Für HamQTH werden Benutzername und Passwort unter *Konfigurieren → HamQTH* eingetragen.
+
+Der Lookup befüllt **nur leere Felder** — bestehende Werte werden nicht überschrieben. Befüllte Felder: Name, QTH, Grid, Country, DXCC, CQ/ITU-Zone, State, Continent, IOTA, Lat/Lon, E-Mail, Web.
+
+---
+
+## Tastenkürzel
+
+| Tastenkürzel | Funktion |
+|-------------|---------|
+| `Strg+E` | Alle manuellen Outputs jetzt schreiben |
+| `Strg+L` | Log-Viewer öffnen |
+| `Strg+W` | Spalten-Auswahldialog öffnen |
+| `Strg+Shift+S` | Peer-Sync jetzt auslösen |
+| `Strg+A` | Alle Tabellenzeilen auswählen |
+| `Entf` | Ausgewählte QSOs löschen (mit Bestätigung) |
+
+---
+
+## Konfigurationsdialog
+
+Öffnen über **Datei → Konfigurieren…**. Die Konfiguration wird sofort nach dem Schließen gespeichert.
+
+### Tabs Übersicht
+
+| Tab | Inhalt |
+|-----|--------|
+| Allgemein | Log-Level, Datenbank-Pfad, Deduplizierungsfenster |
+| WSJT-X | Host und Port für UDP-Empfang |
+| WSJT-X ADIF | Pfad zur `wsjtx_log.adi`, aktivieren |
+| MSHV | Host und Port |
+| MSHV ADIF | Pfad zur `mshvlog.adi` |
+| FLdigi | Pfad zur FLdigi-ADIF-Datei |
+| QLog | Pfad zur QLog-SQLite-Datenbankdatei |
+| Log4OM | Pfad zur Log4OM-SQLite-Datenbankdatei |
+| CQRLOG | MySQL-Verbindungsdaten |
+| ADIF-Datei-Ausgabe | Ausgabepfad, manueller Modus |
+| UAAC | UAAC-Ausgabepfad, Mindestquellen, manueller Modus |
+| LoTW | Benutzername, Passwort, Abrufintervall |
+| eQSL | Benutzername, Passwort, Abrufintervall |
+| QRZ.com Logbook | API-Key, Abrufintervall, Benutzername/Passwort für Lookup |
+| Club Log Upload | API-Key, E-Mail, Passwort, Rufzeichen |
+| Club Log Quelle | Dieselben Zugangsdaten, Abrufintervall |
+| HamQTH | Benutzername, Passwort, Rufzeichen |
+| HamLog.eu | API-Key, Rufzeichen |
+| Wavelog | URL, API-Key, Station Profile ID |
+| LoTW Upload | tqsl-Pfad, Station Location, Batch-Größe |
+| QRZ.com Upload | Logbuch-API-Key |
+| Peer Sync | Sync-Server, Peer-Host/-Port |
+
+### Log-Level
+
+Unter *Allgemein → Log-Level* kann der Detailgrad der Logmeldungen geändert werden:
+- `INFO` (Standard) — normale Betriebsmeldungen
+- `DEBUG` — ausführliche Diagnosemeldungen (für Fehlersuche)
+- `WARNING` / `ERROR` — nur Warnungen oder Fehler
+
+Der Log-Level wird **sofort** wirksam, ohne Neustart.
+
+---
+
+## Log-Viewer
+
+Öffnen über **Hilfe → Log anzeigen…** (`Strg+L`).
+
+Der Log-Viewer zeigt:
+- **Alle Meldungen seit Programmstart** (aus der Log-Datei geladen)
+- **Neue Meldungen live** (werden alle 500 ms aktualisiert)
+
+### Farbcodierung
+
+| Farbe | Level |
+|-------|-------|
+| Grau | DEBUG |
+| Weiß | INFO |
+| Gelb | WARNING |
+| Rot | ERROR / CRITICAL |
+
+Das Fenster kann minimiert werden (Titelleisten-Schaltfläche) und bleibt im Hintergrund aktiv.
+
+---
+
+## Dateipfade
+
+### Linux
+
+| Datei | Pfad |
+|-------|------|
+| Konfiguration | `~/.config/adif_hub/config.yaml` |
+| Datenbank | `~/.local/share/adif_hub/qsos.db` |
+| Log-Datei | `~/.local/share/adif_hub/adif_hub.log` (oder `~/adif_hub.log` falls konfiguriert) |
+| LoTW State | `~/.local/share/adif_hub/lotw_since.txt` |
+| eQSL State | `~/.local/share/adif_hub/eqsl_since.txt` |
+| LoTW Poll-Zeit | `~/.local/share/adif_hub/lotw_last_poll.txt` |
+| eQSL Poll-Zeit | `~/.local/share/adif_hub/eqsl_last_poll.txt` |
+| Sync-Schlüssel | `~/.config/adif_hub/sync_key.txt` |
+
+### Windows
+
+Dieselbe Struktur unter `C:\Users\<Benutzername>\.config\adif_hub\` bzw. `C:\Users\<Benutzername>\.local\share\adif_hub\`.
+
+### Konfiguration zurücksetzen
+
+Zum vollständigen Zurücksetzen auf Werkseinstellungen:
+
+```bash
+rm ~/.config/adif_hub/config.yaml
+# Beim nächsten Start wird die Vorlage aus config/config.yaml kopiert
+```
+
+---
+
+## Fehlerbehebung
+
+### WSJT-X sendet keine QSOs
+
+1. In WSJT-X: *Datei → Einstellungen → Meldung* — UDP-Serveradresse muss `127.0.0.1` sein, Port `2237`
+2. Sicherstellen, dass ADIF Hub **vor** dem Loggen in WSJT-X läuft
+3. WSJT-X Quelle im Panel muss aktiviert sein (grüner Punkt oder eingeschaltete Schaltfläche)
+4. Log-Viewer öffnen (`Strg+L`) — eventuelle Fehler erscheinen in Rot
+
+### LoTW / eQSL-Abruf schlägt fehl
+
+- Credentials in *Konfigurieren → LoTW / eQSL* prüfen
+- Internetzugang sicherstellen
+- Log-Viewer zeigt den genauen Fehlertext
+- **Throttling**: Nach einem Neustart innerhalb des Poll-Fensters wartet die Quelle automatisch. Status zeigt „Nächster Abruf in N Min." — das ist kein Fehler
+
+### QSL-Status fehlt nach LoTW-Import
+
+- LoTW setzt `lotw_qsl_rcvd`, nicht `qsl_rcvd` — die Spalten „LoTW Rcvd" und „QSL Rcvd" sind getrennte Felder
+- Spalten „LoTW Sent" und „LoTW Rcvd" in *Werkzeuge → Spalten…* aktivieren
+
+### Source-Spalte zeigt „wsjtx_log.adi" statt „WSJT-X ADIF"
+
+Das war ein Fehler in älteren Versionen. Beim Start der aktuellen Version wird die Datenbank automatisch bereinigt. Falls das Problem weiterhin auftritt:
+1. Log-Viewer öffnen → nach „_source-Migration" suchen
+2. Wenn die Meldung fehlt, ist die Datenbank möglicherweise sehr alt — Neustart hilft
+
+### Programm startet, aber GUI erscheint nicht
+
+- Headless-Modus aktiv? `python main.py` ohne `--no-gui` starten
+- Auf Linux ohne Display: `DISPLAY=:0 python main.py`
+
+### Datenbank zurücksetzen (alle QSOs löschen)
+
+```bash
+rm ~/.local/share/adif_hub/qsos.db
+# Beim nächsten Start wird eine neue leere Datenbank erstellt
+```
+
+> **Achtung:** Alle QSOs gehen verloren. Vorher per Strg+E eine vollständige ADIF-Datei exportieren.
+
+### Log-Datei analysieren
+
+```bash
+tail -f ~/.local/share/adif_hub/adif_hub.log
+# oder
+grep ERROR ~/.local/share/adif_hub/adif_hub.log
+```
+
+---
+
+## Kommandozeilenoptionen
+
+```
+python main.py [Optionen]
+
+Optionen:
+  --config PFAD      Alternative Konfigurationsdatei verwenden
+  --no-gui           Headless-Modus (kein Fenster, Strg+C zum Beenden)
+  --log-level LEVEL  Log-Level überschreiben (DEBUG|INFO|WARNING|ERROR)
+```
+
+Beispiel für headless-Betrieb auf einem Server:
+
+```bash
+python main.py --no-gui --log-level INFO
+```
