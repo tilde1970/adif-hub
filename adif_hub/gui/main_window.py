@@ -630,7 +630,9 @@ class LogViewerDialog(QDialog):
         self.setMinimumSize(860, 480)
         self.resize(1000, 560)
         self.setWindowFlags(
-            self.windowFlags() | Qt.WindowType.WindowMinimizeButtonHint)
+            Qt.WindowType.Window |
+            Qt.WindowType.WindowMinimizeButtonHint |
+            Qt.WindowType.WindowCloseButtonHint)
 
         layout = QVBoxLayout(self)
         layout.setSpacing(6)
@@ -663,11 +665,6 @@ class LogViewerDialog(QDialog):
         clear_btn.setFixedWidth(90)
         clear_btn.clicked.connect(self._text.clear)
         btn_row.addWidget(clear_btn)
-
-        min_btn = QPushButton("Minimieren")
-        min_btn.setFixedWidth(90)
-        min_btn.clicked.connect(self.showMinimized)
-        btn_row.addWidget(min_btn)
 
         close_btn = QPushButton("Schließen")
         close_btn.setFixedWidth(90)
