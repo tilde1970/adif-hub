@@ -713,22 +713,26 @@ class LogViewerDialog(QDialog):
 
 
 class _GuiLogHandler(logging.Handler):
-    """Logging handler that forwards formatted records to a callable."""
+    """Logging handler that appends formatted records to a thread-safe deque.
+
+    Using a deque + QTimer poll instead of cross-thread signal emission
+    avoids PyQt6 threading pitfalls when records arrive from background threads.
+    """
 
     _FMT = logging.Formatter(
         "%(asctime)s %(levelname)-8s %(name)-28s %(message)s",
         datefmt="%H:%M:%S",
     )
 
-    def __init__(self, callback) -> None:
+    def __init__(self, buffer: "collections.deque") -> None:
         super().__init__()
         self.setFormatter(self._FMT)
-        self._cb = callback
+        self._buffer = buffer
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
             msg = self.format(record)
-            self._cb(msg, record.levelno)
+            self._buffer.append((msg, record.levelno))
         except Exception:
             pass
 
@@ -745,7 +749,6 @@ class _HubSignalBridge(QObject):
     lookup_results_ready   = pyqtSignal(object)            # list[tuple[key, QSO]]
     sync_result            = pyqtSignal(str)               # result message string
     loading_progress       = pyqtSignal(int, int)          # (done, total)
-    log_record             = pyqtSignal(str, int)          # (formatted_text, levelno)
 
 
 # ---------------------------------------------------------------------------
@@ -774,10 +777,17 @@ class MainWindow(QMainWindow):
         self._all_qsos: list[QSO] = []  # full list mirroring table rows
         self._row_by_key: dict[tuple, int] = {}  # (call,band,mode,date,time) → row index
 
-        # Log viewer (created lazily on first open; persists across opens)
+        # Log viewer — deque buffer captures records from all threads; a QTimer
+        # drains it into the viewer widget every 500 ms on the main thread.
+        import collections
+        self._log_buffer: collections.deque = collections.deque(maxlen=5000)
         self._log_viewer: LogViewerDialog | None = None
-        self._log_handler = _GuiLogHandler(self._bridge.log_record.emit)
+        self._log_handler = _GuiLogHandler(self._log_buffer)
         logging.getLogger().addHandler(self._log_handler)
+        self._log_drain_timer = QTimer(self)
+        self._log_drain_timer.setInterval(500)
+        self._log_drain_timer.timeout.connect(self._drain_log_buffer)
+        self._log_drain_timer.start()
 
         # Active column list derived from config (or defaults)
         visible_attrs = self._config.get("columns", _DEFAULT_VISIBLE_ATTRS)
@@ -1158,7 +1168,6 @@ class MainWindow(QMainWindow):
             lambda msg: self.statusBar().showMessage(msg, 8000)
         )
         self._bridge.loading_progress.connect(self._on_loading_progress)
-        self._bridge.log_record.connect(self._on_log_record)
 
     def _register_with_hub(self) -> None:
         self.hub.add_output(self._bridge.qso_received.emit)
@@ -2146,15 +2155,17 @@ class MainWindow(QMainWindow):
         self._log_viewer.raise_()
         self._log_viewer.activateWindow()
 
-    def _on_log_record(self, text: str, levelno: int) -> None:
-        """Append a live log record to the viewer (main-thread slot)."""
-        if self._log_viewer is None:
+    def _drain_log_buffer(self) -> None:
+        """Poll the log buffer and append new records to the viewer (main-thread timer)."""
+        if self._log_viewer is None or not self._log_buffer:
             return
         import html as _html
-        color = _LOG_COLORS.get(levelno, "#cccccc")
-        safe = _html.escape(text)
-        self._log_viewer.append_record(
-            f'<span style="color:{color}; font-family:monospace;">{safe}</span>')
+        while self._log_buffer:
+            text, levelno = self._log_buffer.popleft()
+            color = _LOG_COLORS.get(levelno, "#cccccc")
+            safe = _html.escape(text)
+            self._log_viewer.append_record(
+                f'<span style="color:{color}; font-family:monospace;">{safe}</span>')
 
     def _on_about(self) -> None:
         from PyQt6.QtWidgets import QMessageBox
@@ -2282,6 +2293,7 @@ class MainWindow(QMainWindow):
 
     def _shutdown(self) -> None:
         logging.getLogger().removeHandler(self._log_handler)
+        self._log_drain_timer.stop()
         self._flush_timer.stop()
         if self._sync_server:
             self._sync_server.stop()
