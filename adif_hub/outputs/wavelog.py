@@ -45,6 +45,26 @@ _DEFAULT_RATE_LIMIT_WAIT = 60  # seconds
 _THROTTLE_FACTOR   = 3.0
 _MAX_UPLOAD_DELAY  = 10.0  # seconds
 
+# Extra-dict field filters: Wavelog's PHP crashes (HTTP 500) on fields it
+# doesn't know.  QLog (and other loggers) write non-standard fields into the
+# ADIF that ADIF Hub stores in qso.extra and would otherwise forward verbatim.
+#
+# Rule 1: drop any field whose lowercased name ends with one of these suffixes.
+_WL_BLOCKED_SUFFIXES: tuple[str, ...] = (
+    "_qso_upload_status",   # CLUBLOG_, HRDLOG_, QRZCOM_, … → internal only
+    "_intl",                # ADDRESS_INTL, NAME_INTL, MY_CITY_INTL, …
+)
+# Rule 2: drop these exact field names (lowercased).
+_WL_BLOCKED_FIELDS: frozenset[str] = frozenset({
+    "dcl_qsl_sent",
+    "dcl_qsl_rcvd",
+    "my_darc_dok",
+    "swl",
+    "qso_complete",
+    "a_index",
+    "sfi",
+})
+
 _STATE_DIR = Path.home() / ".local" / "share" / "adif_hub"
 
 
@@ -379,11 +399,17 @@ class WavelogOutput(BaseOutput):
     def _post(self, qso: QSO) -> str:
         """Try to upload one QSO.  Returns 'ok', 'duplicate', 'rate_limited', or 'error'."""
         self._set_status(SourceStatus.CONNECTING, "Sende…")
-        # Strip internal tracking fields before sending — Wavelog does not
-        # know about wavelog_qso_upload_status and returns HTTP 500 for it.
+        # Strip internal tracking fields and non-standard extras before
+        # sending — Wavelog's PHP crashes (HTTP 500) on unknown ADIF fields.
         from copy import copy as _copy
         send_qso = _copy(qso)
         send_qso.wavelog_qso_upload_status = ""
+        # Filter extra fields by suffix and exact-name blocklists.
+        send_qso.extra = {
+            k: v for k, v in (qso.extra or {}).items()
+            if not any(k.lower().endswith(s) for s in _WL_BLOCKED_SUFFIXES)
+            and k.lower() not in _WL_BLOCKED_FIELDS
+        }
         adif_string = AdifWriter.record(send_qso).strip()
         log.debug("Wavelog ADIF für %s: %s", qso.call, adif_string)
         self._last_adif = adif_string   # kept for error reporting
