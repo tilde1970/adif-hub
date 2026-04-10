@@ -339,13 +339,29 @@ class WavelogOutput(BaseOutput):
             qso = self._queue.get()
             if not self._enabled:
                 continue   # dropped — queue was drained but race; discard
+            retries = 0
             while True:
                 result = self._post(qso)
                 if result == "rate_limited":
                     # _post already slept; retry the same QSO
                     continue
+                if result == "server_error" and retries < 3:
+                    retries += 1
+                    wait = (5, 15, 30)[retries - 1]
+                    log.warning(
+                        "Wavelog: HTTP 500 für %s — Retry %d/3 in %d s…",
+                        qso.call, retries, wait,
+                    )
+                    time.sleep(wait)
+                    continue
                 if result in ("ok", "duplicate"):
                     self._mark_uploaded(qso)
+                elif result == "server_error":
+                    log.error(
+                        "Wavelog: %s nach 3 Versuchen übersprungen "
+                        "(Wavelog-Server meldet dauerhaft HTTP 500)",
+                        qso.call,
+                    )
                 time.sleep(_INTER_UPLOAD_DELAY)
                 break
 
@@ -417,13 +433,14 @@ class WavelogOutput(BaseOutput):
             self._set_active(f"{self._uploaded} hochgeladen")
             return "ok"
 
-        # ── 400 / other errors ────────────────────────────────────────────────
+        # ── 400 / 500 / other errors ──────────────────────────────────────────
         messages = data.get("messages", [])
         reason = (
             data.get("reason")
             or data.get("message")
             or "; ".join(m for m in messages if m)
             or body[:200]
+            or "(leere Antwort)"
         )
 
         # Wavelog returns 400 for duplicates in some versions — mark as done
@@ -432,6 +449,13 @@ class WavelogOutput(BaseOutput):
             self._set_active(f"{self._uploaded} hochgeladen")
             return "duplicate"
 
-        log.error("Wavelog upload failed (HTTP %d): %s", http_status, reason)
+        # 500 = transient server error → worker will retry
+        if http_status == 500:
+            log.warning("Wavelog HTTP 500 für %s: %s", qso.call, reason)
+            self._set_status(SourceStatus.CONNECTING, f"HTTP 500 — Retry…")
+            return "server_error"
+
+        log.error("Wavelog upload failed (HTTP %d) für %s: %s",
+                  http_status, qso.call, reason)
         self._set_error(f"HTTP {http_status}: {reason[:100]}")
         return "error"
