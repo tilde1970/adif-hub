@@ -62,6 +62,8 @@ jobs:
           sys.path.insert(0, '.')
           os.makedirs('resources', exist_ok=True)
           try:
+              from PyQt6.QtWidgets import QApplication
+              _app = QApplication.instance() or QApplication(sys.argv)
               from adif_hub.resources.icon import make_icon
               from PIL import Image
               import io
