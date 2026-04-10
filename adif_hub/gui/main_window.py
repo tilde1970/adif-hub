@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import yaml
-from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer
-from PyQt6.QtGui import QAction, QIcon, QColor
+from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer, QRectF, QSize
+from PyQt6.QtGui import QAction, QIcon, QColor, QPalette, QPainter
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QGroupBox, QTableWidget, QTableWidgetItem,
@@ -17,6 +17,9 @@ from PyQt6.QtWidgets import (
     QHeaderView, QAbstractItemView, QMenuBar, QMenu,
     QSystemTrayIcon, QApplication,
     QDialog, QTreeWidget, QTreeWidgetItem, QDialogButtonBox,
+    QListWidget, QListWidgetItem, QScrollArea, QLineEdit,
+    QButtonGroup, QRadioButton,
+    QStyledItemDelegate, QStyleOptionViewItem, QStyle,
 )
 
 from ..core.hub import AdifHub, SourceStatus
@@ -34,6 +37,12 @@ _QSL_STATUS_ATTRS = frozenset({
     "lotw_qsl_sent", "lotw_qsl_rcvd",
     "eqsl_qsl_sent", "eqsl_qsl_rcvd",
     "dcl_qsl_sent",  "dcl_qsl_rcvd",
+    "wavelog_qso_upload_status",
+    "clublog_qso_upload_status",
+    "hrdlog_qso_upload_status",
+    "qrzcom_qso_upload_status",
+    "hamlogeu_qso_upload_status",
+    "hamqth_qso_upload_status",
 })
 
 # ADIF QSL status value → (background QColor, foreground QColor)
@@ -44,6 +53,87 @@ _QSL_COLORS: dict[str, tuple] = {
     "N": (QColor( 90,  90,  90), QColor(210, 210, 210)),  # grey   — not sent/rcvd
     "I": (QColor(160,  40,  40), QColor(255, 255, 255)),  # red    — invalid
 }
+
+
+# Source label → (badge abbreviation, background colour hex)
+_SOURCE_BADGE_MAP: dict[str, tuple[str, str]] = {
+    "WSJT-X":      ("WX", "#1a7a2a"),  # tier-1 radio/modem
+    "WSJT-X ADIF": ("WA", "#1a7a2a"),
+    "MSHV":        ("MH", "#1a7a2a"),
+    "MSHV ADIF":   ("MA", "#1a7a2a"),
+    "FLdigi":      ("FL", "#1a6a3a"),
+    "QLog":        ("QL", "#1a4a8a"),  # tier-2 logbook programs
+    "Log4OM":      ("L4", "#1a4a8a"),
+    "CQRLOG":      ("CQ", "#1a4a8a"),
+    "LoTW":        ("LT", "#8a5a1a"),  # tier-3 online services
+    "eQSL":        ("EQ", "#7a6a1a"),
+    "ClubLog":     ("CL", "#5a1a8a"),
+    "QRZ.com":     ("QR", "#7a1a4a"),
+}
+_BADGE_H        = 14   # badge height in pixels
+_BADGE_PAD_X    = 4    # horizontal text padding inside badge
+_BADGE_GAP      = 3    # gap between badges
+_BADGE_MARGIN_X = 2    # left margin inside cell
+_BADGE_RADIUS   = 3    # corner radius
+
+
+class _SourceBadgeDelegate(QStyledItemDelegate):
+    """Paints coloured mini-badges for each contributing source in the Source column."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.source_col: int = -1  # updated by _rebuild_columns
+
+    def paint(self, painter: QPainter, option, index) -> None:
+        if index.column() != self.source_col or self.source_col < 0:
+            super().paint(painter, option, index)
+            return
+
+        text = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        if not text:
+            super().paint(painter, option, index)
+            return
+
+        # Draw standard Qt background (selection highlight, alternating rows, hover)
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        style = opt.widget.style() if opt.widget else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+
+        parts = [s.strip() for s in text.split("+") if s.strip()]
+        x = option.rect.left() + _BADGE_MARGIN_X
+        cy = option.rect.top() + (option.rect.height() - _BADGE_H) // 2
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        font = painter.font()
+        font.setPointSize(max(font.pointSize() - 2, 6))
+        font.setBold(True)
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+
+        for part in parts:
+            abbr, bg_hex = _SOURCE_BADGE_MAP.get(part, (part[:2].upper(), "#5a5a5a"))
+            w = fm.horizontalAdvance(abbr) + _BADGE_PAD_X * 2
+            rect = QRectF(x, cy, w, _BADGE_H)
+            painter.setBrush(QColor(bg_hex))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRoundedRect(rect, _BADGE_RADIUS, _BADGE_RADIUS)
+            painter.setPen(QColor(255, 255, 255))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, abbr)
+            x += w + _BADGE_GAP
+            if x > option.rect.right() - _BADGE_MARGIN_X:
+                break
+
+        painter.restore()
+
+    def sizeHint(self, option, index) -> QSize:
+        if index.column() != self.source_col or self.source_col < 0:
+            return super().sizeHint(option, index)
+        text = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        n = max(len([s for s in text.split("+") if s.strip()]), 1)
+        return QSize(n * (34 + _BADGE_GAP) + _BADGE_MARGIN_X * 2, 20)
 
 
 class _DateTimeItem(QTableWidgetItem):
@@ -188,6 +278,7 @@ _COLUMN_CATEGORIES: list[tuple[str, list[tuple[str, str]]]] = [
         ("HamLog.eu Date",   "hamlogeu_qso_upload_date"),
         ("HamQTH",           "hamqth_qso_upload_status"),
         ("HamQTH Date",      "hamqth_qso_upload_date"),
+        ("Wavelog",          "wavelog_qso_upload_status"),
     ]),
     ("Awards", [
         ("SOTA",              "sota_ref"),
@@ -297,6 +388,7 @@ _COL_WIDTHS: dict[str, int] = {
     "hamlogeu_qso_upload_date": 80,
     "hamqth_qso_upload_status": 65,
     "hamqth_qso_upload_date": 80,
+    "wavelog_qso_upload_status": 65,
     "tx_pwr": 65,   "rx_pwr": 65,
     "srx": 45,      "stx": 45,
     "a_index": 55,  "k_index": 55,  "sfi": 45,
@@ -406,6 +498,323 @@ class ColumnPickerDialog(QDialog):
 
 
 # ---------------------------------------------------------------------------
+# Merge dialog
+# ---------------------------------------------------------------------------
+
+class MergeDialog(QDialog):
+    """Side-by-side dialog for manually merging two QSO rows.
+
+    The user picks:
+      1. Which row is the *keeper* (the other is deleted).
+      2. For each field that differs between the two QSOs: which value to keep.
+
+    Key/identity fields (call, band, mode, date, time) are always taken from
+    the keeper and cannot be overridden to avoid breaking the store key lookup.
+    """
+
+    # Fields that form the store dedup key — locked to the keeper.
+    _KEY_FIELDS = frozenset({"call", "band", "qso_date", "time_on", "mode"})
+
+    def __init__(self, qso_a: QSO, qso_b: QSO, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("QSOs zusammenführen")
+        self.setMinimumSize(740, 560)
+        self.resize(900, 660)
+
+        self._qso_a = qso_a
+        self._qso_b = qso_b
+        # fname → QButtonGroup (button id 0 = A, 1 = B)
+        self._groups: dict[str, QButtonGroup] = {}
+
+        layout = QVBoxLayout(self)
+
+        # --- Keeper choice --------------------------------------------------
+        id_a = self._qso_label(qso_a, "A")
+        id_b = self._qso_label(qso_b, "B")
+
+        keeper_box = QGroupBox("Welchen Datensatz behalten? (Der andere wird gelöscht)")
+        keeper_row = QHBoxLayout(keeper_box)
+        self._rb_keep_a = QRadioButton(id_a)
+        self._rb_keep_a.setChecked(True)
+        self._rb_keep_b = QRadioButton(id_b)
+        self._keep_group = QButtonGroup(self)
+        self._keep_group.addButton(self._rb_keep_a, 0)
+        self._keep_group.addButton(self._rb_keep_b, 1)
+        keeper_row.addWidget(self._rb_keep_a)
+        keeper_row.addWidget(self._rb_keep_b)
+        layout.addWidget(keeper_box)
+
+        layout.addWidget(QLabel(
+            "Grau hinterlegte Zeilen sind Schlüsselfelder (immer aus dem behaltenen Datensatz).\n"
+            "Bei abweichenden Werten die gewünschte Seite per Radio-Button wählen."
+        ))
+
+        # --- Field table ----------------------------------------------------
+        fields = self._collect_fields()
+
+        tbl = QTableWidget(len(fields), 3)
+        tbl.setHorizontalHeaderLabels(["Feld", id_a, id_b])
+        hdr = tbl.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        tbl.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        tbl.verticalHeader().setVisible(False)
+        tbl.setAlternatingRowColors(True)
+
+        dim = QColor(128, 128, 128)
+        key_bg = QColor(60, 60, 80)
+
+        for r, (fname, label, va, vb) in enumerate(fields):
+            name_item = QTableWidgetItem(label)
+            tbl.setItem(r, 0, name_item)
+
+            if fname in self._KEY_FIELDS:
+                # Locked — shown but not selectable
+                for item, val in [(name_item, None),
+                                  (QTableWidgetItem(va), va),
+                                  (QTableWidgetItem(vb), vb)]:
+                    item.setBackground(key_bg)
+                    item.setForeground(dim)
+                    item.setToolTip("Schlüsselfeld — aus dem behaltenen Datensatz")
+                tbl.setItem(r, 1, QTableWidgetItem(va))
+                tbl.setItem(r, 2, QTableWidgetItem(vb))
+                for col in range(3):
+                    it = tbl.item(r, col)
+                    if it:
+                        it.setBackground(key_bg)
+                        it.setForeground(dim)
+                        it.setToolTip("Schlüsselfeld — aus dem behaltenen Datensatz")
+
+            elif va == vb:
+                # Same value — no choice needed
+                item_a = QTableWidgetItem(va or "—")
+                item_b = QTableWidgetItem("(gleich)")
+                item_a.setForeground(dim)
+                item_b.setForeground(dim)
+                tbl.setItem(r, 1, item_a)
+                tbl.setItem(r, 2, item_b)
+
+            else:
+                # Different values — radio buttons
+                grp = QButtonGroup(self)
+                rb_a = QRadioButton(va if va else "—")
+                rb_b = QRadioButton(vb if vb else "—")
+                grp.addButton(rb_a, 0)
+                grp.addButton(rb_b, 1)
+                # Default: prefer non-empty; if both non-empty default to A
+                if not va and vb:
+                    rb_b.setChecked(True)
+                else:
+                    rb_a.setChecked(True)
+                tbl.setCellWidget(r, 1, self._wrap_radio(rb_a))
+                tbl.setCellWidget(r, 2, self._wrap_radio(rb_b))
+                self._groups[fname] = grp
+
+        tbl.resizeRowsToContents()
+        layout.addWidget(tbl)
+
+        # --- OK / Cancel ----------------------------------------------------
+        btns = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok |
+            QDialogButtonBox.StandardButton.Cancel
+        )
+        btns.accepted.connect(self.accept)
+        btns.rejected.connect(self.reject)
+        layout.addWidget(btns)
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _wrap_radio(rb: QRadioButton) -> QWidget:
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(6, 2, 6, 2)
+        lay.addWidget(rb)
+        lay.addStretch()
+        return w
+
+    @staticmethod
+    def _qso_label(qso: QSO, letter: str) -> str:
+        date_str = qso.qso_date.strftime("%Y-%m-%d") if qso.qso_date else "?"
+        time_str = qso.time_on.strftime("%H:%M") if qso.time_on else "?"
+        return (f"QSO {letter}:  {qso.call or '?'}  "
+                f"{date_str} {time_str}  {qso.band or '?'}  {qso.mode or '?'}")
+
+    def _collect_fields(self) -> list[tuple[str, str, str, str]]:
+        """Return [(fname, display_label, val_a, val_b)] for all relevant fields."""
+        from dataclasses import fields as dc_fields
+
+        def _fmt(val) -> str:
+            if val is None or val == "":
+                return ""
+            if hasattr(val, "strftime"):
+                if hasattr(val, "hour"):
+                    return val.strftime("%H:%M:%S")
+                return val.strftime("%Y-%m-%d")
+            if isinstance(val, float):
+                return f"{val:.4f}"
+            return str(val)
+
+        result: list[tuple[str, str, str, str]] = []
+
+        for f in dc_fields(self._qso_a):
+            if f.name.startswith("_") or f.name == "extra":
+                continue
+            va = _fmt(getattr(self._qso_a, f.name))
+            vb = _fmt(getattr(self._qso_b, f.name))
+            if va or vb:
+                label = f.name.replace("_", " ")
+                result.append((f.name, label, va, vb))
+
+        # Extra (non-standard) fields from either QSO
+        for k in sorted(set(self._qso_a.extra) | set(self._qso_b.extra)):
+            va = self._qso_a.extra.get(k, "")
+            vb = self._qso_b.extra.get(k, "")
+            if va or vb:
+                result.append((f"extra:{k}", f"{k} (extra)", va, vb))
+
+        return result
+
+    def result_choices(self) -> tuple[str, dict[str, str]]:
+        """Return (keeper: 'a'|'b', {fname: 'a'|'b'}) for user-selectable fields."""
+        keeper = "a" if self._keep_group.checkedId() == 0 else "b"
+        choices = {
+            fname: ("a" if grp.checkedId() == 0 else "b")
+            for fname, grp in self._groups.items()
+        }
+        return keeper, choices
+
+
+# ---------------------------------------------------------------------------
+# Log viewer
+# ---------------------------------------------------------------------------
+
+_LOG_COLORS = {
+    logging.DEBUG:    "#888888",
+    logging.INFO:     "#cccccc",
+    logging.WARNING:  "#ffaa00",
+    logging.ERROR:    "#ff5555",
+    logging.CRITICAL: "#ff2222",
+}
+_LOG_MAX_LINES = 2000   # lines kept in the rolling buffer
+
+
+class LogViewerDialog(QDialog):
+    """Non-modal, scrollable log window.  Stays open while the user works."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("ADIF Hub — Log")
+        self.setMinimumSize(860, 480)
+        self.resize(1000, 560)
+        self.setWindowFlags(
+            Qt.WindowType.Window |
+            Qt.WindowType.WindowMinimizeButtonHint |
+            Qt.WindowType.WindowCloseButtonHint)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(6)
+
+        from PyQt6.QtWidgets import QTextEdit, QCheckBox
+        from PyQt6.QtGui import QFont
+
+        self._text = QTextEdit()
+        self._text.setReadOnly(True)
+        font = QFont("Monospace")
+        font.setStyleHint(QFont.StyleHint.Monospace)
+        font.setPointSize(9)
+        self._text.setFont(font)
+        self._text.setStyleSheet(
+            "QTextEdit { background:#1a1a1a; color:#cccccc; border:none; }")
+        layout.addWidget(self._text)
+
+        btn_row = QHBoxLayout()
+        self._auto_scroll = QCheckBox("Auto-Scroll")
+        self._auto_scroll.setChecked(True)
+        btn_row.addWidget(self._auto_scroll)
+        btn_row.addStretch()
+
+        copy_btn = QPushButton("Kopieren")
+        copy_btn.setFixedWidth(90)
+        copy_btn.clicked.connect(self._copy_all)
+        btn_row.addWidget(copy_btn)
+
+        clear_btn = QPushButton("Löschen")
+        clear_btn.setFixedWidth(90)
+        clear_btn.clicked.connect(self._text.clear)
+        btn_row.addWidget(clear_btn)
+
+
+        layout.addLayout(btn_row)
+
+    def append_record(self, html_line: str) -> None:
+        """Append one pre-formatted HTML line (called from main-thread timer only)."""
+        self._text.append(html_line)
+        if self._auto_scroll.isChecked():
+            sb = self._text.verticalScrollBar()
+            sb.setValue(sb.maximum())
+
+    def load_file_content(self, text: str) -> None:
+        """Populate the viewer with the full content of the log file at once."""
+        import html as _html
+        parts: list[str] = []
+        for line in text.splitlines():
+            if not line:
+                continue
+            levelno = logging.INFO
+            for lvl, no in (("DEBUG", logging.DEBUG), ("INFO", logging.INFO),
+                            ("WARNING", logging.WARNING), ("ERROR", logging.ERROR),
+                            ("CRITICAL", logging.CRITICAL)):
+                if lvl in line:
+                    levelno = no
+                    break
+            color = _LOG_COLORS.get(levelno, "#cccccc")
+            parts.append(
+                f'<div style="color:{color};margin:0;padding:0;">'
+                f'{_html.escape(line)}</div>')
+        # Set all content in one call — avoids per-line document change signals
+        self._text.setHtml(
+            '<html><body style="background:#1a1a1a;font-family:monospace;'
+            'font-size:9pt;white-space:pre;">'
+            + "".join(parts) + "</body></html>"
+        )
+        sb = self._text.verticalScrollBar()
+        sb.setValue(sb.maximum())
+
+    def _copy_all(self) -> None:
+        QApplication.clipboard().setText(self._text.toPlainText())
+
+
+class _GuiLogHandler(logging.Handler):
+    """Logging handler that appends formatted records to a thread-safe deque.
+
+    Using a deque + QTimer poll instead of cross-thread signal emission
+    avoids PyQt6 threading pitfalls when records arrive from background threads.
+    """
+
+    _FMT = logging.Formatter(
+        "%(asctime)s %(levelname)-8s %(name)-28s %(message)s",
+        datefmt="%H:%M:%S",
+    )
+
+    def __init__(self, buffer: "collections.deque") -> None:
+        super().__init__()
+        self.setFormatter(self._FMT)
+        self._buffer = buffer
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            msg = self.format(record)
+            self._buffer.append((msg, record.levelno))
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------------------
 # Signal bridge
 # ---------------------------------------------------------------------------
 
@@ -416,6 +825,7 @@ class _HubSignalBridge(QObject):
     output_status_changed  = pyqtSignal(str, object, str)  # output_id, SourceStatus, detail
     lookup_results_ready   = pyqtSignal(object)            # list[tuple[key, QSO]]
     sync_result            = pyqtSignal(str)               # result message string
+    loading_progress       = pyqtSignal(int, int)          # (done, total)
 
 
 # ---------------------------------------------------------------------------
@@ -429,18 +839,32 @@ class MainWindow(QMainWindow):
                  sources: list["BaseSource"] | None = None,
                  outputs: list | None = None,
                  config: dict | None = None,
-                 config_path: Path = _CONFIG_PATH) -> None:
+                 config_path: Path = _CONFIG_PATH,
+                 log_file: Path | None = None) -> None:
         super().__init__()
         self.hub = hub
         self.sources = sources or []
         self.outputs = outputs or []
         self._config = config or {}
+        self._log_file = log_file
         self._config_path = config_path
         self._bridge = _HubSignalBridge()
         self._qso_count = 0
         self._pending: list[QSO] = []   # batch buffer for history imports
         self._all_qsos: list[QSO] = []  # full list mirroring table rows
         self._row_by_key: dict[tuple, int] = {}  # (call,band,mode,date,time) → row index
+
+        # Log viewer — deque buffer captures records from all threads; a QTimer
+        # drains it into the viewer widget every 500 ms on the main thread.
+        import collections
+        self._log_buffer: collections.deque = collections.deque(maxlen=5000)
+        self._log_viewer: LogViewerDialog | None = None
+        self._log_handler = _GuiLogHandler(self._log_buffer)
+        logging.getLogger().addHandler(self._log_handler)
+        self._log_drain_timer = QTimer(self)
+        self._log_drain_timer.setInterval(500)
+        self._log_drain_timer.timeout.connect(self._drain_log_buffer)
+        self._log_drain_timer.start()
 
         # Active column list derived from config (or defaults)
         visible_attrs = self._config.get("columns", _DEFAULT_VISIBLE_ATTRS)
@@ -539,6 +963,32 @@ class MainWindow(QMainWindow):
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
 
+        # Search bar
+        search_row = QHBoxLayout()
+        self._search_box = QLineEdit()
+        self._search_box.setPlaceholderText("Rufzeichen suchen…  (Ctrl+F)")
+        self._search_box.setClearButtonEnabled(True)
+        self._search_box.textChanged.connect(self._on_search_changed)
+
+        # Escape clears search and returns focus to table
+        def _on_search_key(event):
+            from PyQt6.QtCore import Qt as _Qt
+            if event.key() == _Qt.Key.Key_Escape:
+                self._search_box.clear()
+                self._table.setFocus()
+            else:
+                QLineEdit.keyPressEvent(self._search_box, event)
+
+        self._search_box.keyPressEvent = _on_search_key  # type: ignore[assignment]
+        search_row.addWidget(self._search_box)
+        right_layout.addLayout(search_row)
+
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(200)
+        self._search_timer.timeout.connect(self._apply_search_filter)
+        self._search_text = ""
+
         self._table = QTableWidget(0, len(self._active_cols))
         self._table.setHorizontalHeaderLabels([c[0] for c in self._active_cols])
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -554,9 +1004,21 @@ class MainWindow(QMainWindow):
         self._apply_column_widths()
         self._table.verticalHeader().setVisible(False)
         self._table.setAlternatingRowColors(True)
+        _pal = self._table.palette()
+        _base = _pal.color(QPalette.ColorRole.Base)
+        if _base.lightness() < 128:          # dark mode: slightly lighter
+            _alt = _base.lighter(130)
+        else:                                 # light mode: slightly darker
+            _alt = _base.darker(103)
+        _pal.setColor(QPalette.ColorRole.AlternateBase, _alt)
+        self._table.setPalette(_pal)
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._on_table_context_menu)
         self._apply_default_sort()
+        self._badge_delegate = _SourceBadgeDelegate(self._table)
+        self._table.setItemDelegate(self._badge_delegate)
+        self._badge_delegate.source_col = next(
+            (i for i, (_, a) in enumerate(self._active_cols) if a == "_source"), -1)
         right_layout.addWidget(self._table)
 
         toolbar = QHBoxLayout()
@@ -583,7 +1045,23 @@ class MainWindow(QMainWindow):
         splitter.addWidget(right)
         splitter.setStretchFactor(1, 1)
 
-        self.setStatusBar(QStatusBar())
+        sb = QStatusBar()
+        self.setStatusBar(sb)
+        from PyQt6.QtWidgets import QProgressBar
+        self._load_progress = QProgressBar()
+        self._load_progress.setFixedHeight(14)
+        self._load_progress.setFixedWidth(200)
+        self._load_progress.setTextVisible(True)
+        self._load_progress.setFormat("Lade… %v / %m")
+        self._load_progress.hide()
+        sb.addPermanentWidget(self._load_progress)
+
+        # Timer that hides the progress bar a few seconds after loading completes
+        # so the "✓ Bereit" state stays visible long enough to read.
+        self._load_hide_timer = QTimer(self)
+        self._load_hide_timer.setSingleShot(True)
+        self._load_hide_timer.setInterval(10_000)
+        self._load_hide_timer.timeout.connect(self._load_progress.hide)
 
     def _apply_column_widths(self) -> None:
         for col_idx, (_, attr) in enumerate(self._active_cols):
@@ -616,6 +1094,44 @@ class MainWindow(QMainWindow):
                     new_all.append(qso)
         self._all_qsos = new_all
 
+    # ------------------------------------------------------------------
+    # Search / filter
+    # ------------------------------------------------------------------
+
+    def _focus_search(self) -> None:
+        self._search_box.setFocus()
+        self._search_box.selectAll()
+
+    def _on_search_changed(self, text: str) -> None:
+        self._search_text = text.strip().upper()
+        self._search_timer.start()
+
+    def _apply_search_filter(self) -> None:
+        needle = self._search_text
+        total = self._table.rowCount()
+        visible = 0
+        self._table.setUpdatesEnabled(False)
+        for row in range(total):
+            if not needle:
+                self._table.setRowHidden(row, False)
+                visible += 1
+                continue
+            # Check every column for a match
+            match = False
+            for col in range(self._table.columnCount()):
+                item = self._table.item(row, col)
+                if item and needle in item.text().upper():
+                    match = True
+                    break
+            self._table.setRowHidden(row, not match)
+            if match:
+                visible += 1
+        self._table.setUpdatesEnabled(True)
+        if needle:
+            self._count_label.setText(f"{visible} / {total} QSOs")
+        else:
+            self._count_label.setText(f"{self._qso_count} QSOs")
+
     def _build_menu(self) -> None:
         bar = self.menuBar()
 
@@ -637,6 +1153,10 @@ class MainWindow(QMainWindow):
         cols_action.setShortcut("Ctrl+Shift+C")
         cols_action.triggered.connect(self._on_select_columns)
         view_menu.addAction(cols_action)
+        search_action = QAction("&Suchen…", self)
+        search_action.setShortcut("Ctrl+F")
+        search_action.triggered.connect(self._focus_search)
+        view_menu.addAction(search_action)
 
         # Sources menu
         src_menu = bar.addMenu("&Sources")
@@ -649,6 +1169,21 @@ class MainWindow(QMainWindow):
 
         # Tools menu
         tools_menu = bar.addMenu("&Tools")
+        export_now_action = QAction("Lokale Outputs jetzt &schreiben", self)
+        export_now_action.setShortcut("Ctrl+E")
+        export_now_action.setToolTip(
+            "ADIF- und UAAC-Dateien sofort schreiben (auch im manuellen Modus)")
+        export_now_action.triggered.connect(self._on_export_now)
+        tools_menu.addAction(export_now_action)
+        tools_menu.addSeparator()
+        wl_baseline_action = QAction("Wavelog &ADIF-Baseline einspielen…", self)
+        wl_baseline_action.setToolTip(
+            "ADIF-Export aus Wavelog importieren, um die lokale Tracking-Datenbank\n"
+            "zu initialisieren. Danach werden nur noch fehlende QSOs hochgeladen.")
+        wl_baseline_action.triggered.connect(self._on_wavelog_baseline)
+        tools_menu.addAction(wl_baseline_action)
+        tools_menu.addSeparator()
+
         qlog_backup_action = QAction("Alle QSOs → &QLog schreiben (mit Backup)…", self)
         qlog_backup_action.setToolTip(
             "Schreibt alle QSOs aus dem Hub in die QLog-Datenbank.\n"
@@ -670,6 +1205,11 @@ class MainWindow(QMainWindow):
 
         # Help menu
         help_menu = bar.addMenu("&Help")
+        log_action = QAction("&Log anzeigen…", self)
+        log_action.setShortcut("Ctrl+L")
+        log_action.triggered.connect(self._on_show_log)
+        help_menu.addAction(log_action)
+        help_menu.addSeparator()
         about_action = QAction("&About", self)
         about_action.triggered.connect(self._on_about)
         help_menu.addAction(about_action)
@@ -708,12 +1248,14 @@ class MainWindow(QMainWindow):
         self._bridge.sync_result.connect(
             lambda msg: self.statusBar().showMessage(msg, 8000)
         )
+        self._bridge.loading_progress.connect(self._on_loading_progress)
 
     def _register_with_hub(self) -> None:
         self.hub.add_output(self._bridge.qso_received.emit)
         self.hub.add_status_listener(self._bridge.status_changed.emit)
         self.hub.add_output_status_listener(
             self._bridge.output_status_changed.emit)
+        self.hub.on_loading_progress(self._bridge.loading_progress.emit)
 
         ui_cfg = self._config.get("ui", {})
         enabled_sources = set(ui_cfg.get("enabled_sources", []))
@@ -743,11 +1285,14 @@ class MainWindow(QMainWindow):
                     self.hub.add_output(out.handle)
                 else:
                     self.hub.remove_output(out.handle)
+                out.set_enabled(enabled)
                 self._update_enabled_list("enabled_outputs", out.output_id, enabled)
 
             self._output_panel.add_source(
                 output.output_id, output.label, remote=output.remote,
-                on_toggle=_out_toggle, initially_enabled=initially_enabled)
+                on_toggle=_out_toggle,
+                on_export=getattr(output, "write_now", None),
+                initially_enabled=initially_enabled)
             status, detail = self.hub.get_output_status(output.output_id)
             self._output_panel.update_source(output.output_id, status, detail)
 
@@ -756,6 +1301,7 @@ class MainWindow(QMainWindow):
                     self.hub.remove_output(output.handle)
                 except ValueError:
                     pass
+                output.set_enabled(False)
 
         stored = self.hub.store.get_all()
         for qso in stored:
@@ -773,13 +1319,6 @@ class MainWindow(QMainWindow):
             self._insert_rows([qso])
             self._table.scrollToTop()
             self.statusBar().showMessage(f"Last: {qso}", 5000)
-            if self._tray:
-                self._tray.showMessage(
-                    "New QSO",
-                    f"{qso.call}  {qso.band}  {qso.mode}",
-                    QSystemTrayIcon.MessageIcon.Information,
-                    3000,
-                )
         else:
             key = self._qso_key(qso)
             if key in self._row_by_key:
@@ -794,8 +1333,7 @@ class MainWindow(QMainWindow):
             return
         batch, self._pending = self._pending, []
         self._insert_rows(batch)
-        self.statusBar().showMessage(
-            f"Lade History... {self._qso_count} QSOs", 0)
+        self.statusBar().showMessage(f"Lade… {self._qso_count} QSOs", 1500)
 
     def _cell_text(self, qso: QSO, attr: str) -> str:
         val = qso._source if attr == "_source" else (
@@ -816,6 +1354,8 @@ class MainWindow(QMainWindow):
             if item:
                 item.setText(text)
                 self._apply_qsl_color(item, attr, text)
+                if attr == "_source" and text:
+                    item.setToolTip(text.replace("+", "  +  "))
                 if col == 0:
                     # Keep the UserRole QSO reference in sync — this is what
                     # the context menu reads for exports / lookups.
@@ -823,6 +1363,8 @@ class MainWindow(QMainWindow):
             else:
                 new_item = QTableWidgetItem(text)
                 self._apply_qsl_color(new_item, attr, text)
+                if attr == "_source" and text:
+                    new_item.setToolTip(text.replace("+", "  +  "))
                 if col == 0:
                     new_item.setData(Qt.ItemDataRole.UserRole, qso)
                 self._table.setItem(row, col, new_item)
@@ -851,6 +1393,8 @@ class MainWindow(QMainWindow):
                 else:
                     item = QTableWidgetItem(text)
                     self._apply_qsl_color(item, attr, text)
+                    if attr == "_source" and text:
+                        item.setToolTip(text.replace("+", "  +  "))
                 if col == 0:
                     item.setData(Qt.ItemDataRole.UserRole, qso)
                 self._table.setItem(row, col, item)
@@ -862,7 +1406,11 @@ class MainWindow(QMainWindow):
         # _update_row() finds the correct row after the implicit re-sort.
         self._rebuild_row_by_key()
         self._qso_count += len(qsos)
-        self._count_label.setText(f"{self._qso_count} QSOs")
+        # If a search filter is active, apply it to newly inserted rows
+        if self._search_text:
+            self._search_timer.start()
+        else:
+            self._count_label.setText(f"{self._qso_count} QSOs")
 
     def _on_table_context_menu(self, pos) -> None:
         """Right-click context menu on the QSO table."""
@@ -904,9 +1452,18 @@ class MainWindow(QMainWindow):
             hq_lookup_action = menu.addAction(
                 "Rufzeichen nachschlagen → HamQTH" + suffix)
 
-        if qrz_lookup_action or hq_lookup_action:
+        # QRZ.ru — always available, no credentials required
+        qrzru_action = menu.addAction("Rufzeichen nachschlagen → QRZ.ru" + suffix)
+
+        if qrz_lookup_action or hq_lookup_action or qrzru_action:
             menu.addSeparator()
 
+        # Merge only available for exactly 2 selected rows
+        merge_action = None
+        if n == 2:
+            merge_action = menu.addAction("Zeilen zusammenführen…")
+
+        clear_fields_action = menu.addAction("Felder löschen…" + suffix)
         delete_action = menu.addAction("Löschen" + suffix)
 
         chosen = menu.exec(self._table.viewport().mapToGlobal(pos))
@@ -933,6 +1490,15 @@ class MainWindow(QMainWindow):
 
         elif chosen == hq_lookup_action:
             self._run_callsign_lookup([q for _, q in qsos], "hamqth")
+
+        elif chosen == qrzru_action:
+            self._run_callsign_lookup([q for _, q in qsos], "qrzru")
+
+        elif chosen == merge_action and len(qsos) == 2:
+            self._merge_two_qsos(qsos[0][0], qsos[0][1], qsos[1][0], qsos[1][1])
+
+        elif chosen == clear_fields_action:
+            self._clear_qso_fields([q for _, q in qsos])
 
         elif chosen == delete_action:
             self._delete_qsos(rows, [q for _, q in qsos])
@@ -989,6 +1555,141 @@ class MainWindow(QMainWindow):
             self, "In QLog geschrieben", "\n".join(parts) or "Keine QSOs."
         )
 
+    def _clear_qso_fields(self, qsos: list[QSO]) -> None:
+        """Show a dialog to select individual fields for clearing."""
+        from dataclasses import fields as dc_fields
+        from PyQt6.QtWidgets import QMessageBox
+
+        # Fields that must not be cleared (identity / core)
+        _PROTECTED = frozenset({
+            "call", "qso_date", "time_on", "band", "mode",
+            "freq", "rst_sent", "rst_rcvd",
+        })
+
+        # Collect all non-empty clearable fields across all selected QSOs.
+        # Key: field name → display label + example value
+        candidate: dict[str, str] = {}
+        for qso in qsos:
+            for f in dc_fields(qso):
+                if f.name.startswith("_") or f.name in _PROTECTED | {"extra"}:
+                    # Special case: allow clearing the source label
+                    if f.name == "_source" and getattr(qso, "_source", ""):
+                        src_val = qso._source
+                        candidate["_source"] = f"Quellen  =  {src_val}"
+                    continue
+                val = getattr(qso, f.name)
+                if val is None or val == "":
+                    continue
+                label = f.name.replace("_", " ")
+                example = str(val)
+                if len(example) > 40:
+                    example = example[:37] + "…"
+                candidate[f.name] = f"{label}  =  {example}"
+            for k, v in qso.extra.items():
+                if v:
+                    example = str(v)
+                    if len(example) > 40:
+                        example = example[:37] + "…"
+                    candidate[f"extra:{k}"] = f"{k} (extra)  =  {example}"
+
+        if not candidate:
+            QMessageBox.information(self, "Felder löschen",
+                                    "Keine löschbaren Felder vorhanden.")
+            return
+
+        # Build dialog
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Felder löschen")
+        dlg.setMinimumWidth(420)
+        layout = QVBoxLayout(dlg)
+
+        n = len(qsos)
+        layout.addWidget(QLabel(
+            f"Felder zum Löschen wählen ({n} QSO{'s' if n != 1 else ''}):\n"
+            "Geschützte Felder (Rufzeichen, Datum, Band, Mode) sind nicht aufgeführt."
+        ))
+
+        lst = QListWidget()
+        lst.setAlternatingRowColors(True)
+        for key, label in sorted(candidate.items()):
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            lst.addItem(item)
+        layout.addWidget(lst)
+
+        # Select-all / none buttons
+        btn_row = QHBoxLayout()
+        btn_all = QPushButton("Alle auswählen")
+        btn_none = QPushButton("Keine")
+        btn_all.clicked.connect(
+            lambda: [lst.item(i).setCheckState(Qt.CheckState.Checked)
+                     for i in range(lst.count())])
+        btn_none.clicked.connect(
+            lambda: [lst.item(i).setCheckState(Qt.CheckState.Unchecked)
+                     for i in range(lst.count())])
+        btn_row.addWidget(btn_all)
+        btn_row.addWidget(btn_none)
+        btn_row.addStretch()
+        layout.addLayout(btn_row)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok |
+            QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        layout.addWidget(buttons)
+
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        # Collect chosen field names
+        to_clear = [
+            lst.item(i).data(Qt.ItemDataRole.UserRole)
+            for i in range(lst.count())
+            if lst.item(i).checkState() == Qt.CheckState.Checked
+        ]
+        if not to_clear:
+            return
+
+        # Apply to all selected QSOs
+        changed_count = 0
+        for qso in qsos:
+            changed = False
+            for key in to_clear:
+                if key == "_source":
+                    if qso._source:
+                        qso._source = ""
+                        changed = True
+                elif key.startswith("extra:"):
+                    ek = key[6:]
+                    if ek in qso.extra:
+                        del qso.extra[ek]
+                        changed = True
+                else:
+                    current = getattr(qso, key, None)
+                    if current is None or current == "":
+                        continue
+                    # Reset to None for Optional fields, "" for str fields
+                    reset = None if current is not None and not isinstance(
+                        current, str) else ""
+                    setattr(qso, key, reset)
+                    changed = True
+            if changed and qso._db_id is not None:
+                # insert_or_merge silently ignores empty values, so we need
+                # an explicit NULL-update for cleared fields.
+                self.hub.store.clear_fields(qso._db_id, to_clear)
+                changed_count += 1
+
+        if changed_count:
+            for qso in qsos:
+                key = self._qso_key(qso)
+                if key in self._row_by_key:
+                    self._update_row(key, qso)
+            self.statusBar().showMessage(
+                f"{len(to_clear)} Feld(er) bei {changed_count} QSO(s) gelöscht.",
+                4000)
+
     def _delete_qsos(self, rows: list[int], qsos: list[QSO]) -> None:
         """Remove QSOs from the store and from the table."""
         from PyQt6.QtWidgets import QMessageBox
@@ -1036,15 +1737,92 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             f"{n} QSO{'s' if n != 1 else ''} gelöscht", 4000)
 
+    def _merge_two_qsos(
+        self, row_a: int, qso_a: QSO, row_b: int, qso_b: QSO
+    ) -> None:
+        """Show MergeDialog for two selected QSOs, apply the result, delete the loser."""
+        dlg = MergeDialog(qso_a, qso_b, parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        keeper, choices = dlg.result_choices()
+
+        if keeper == "a":
+            base_qso, del_qso, del_row = qso_a, qso_b, row_b
+        else:
+            base_qso, del_qso, del_row = qso_b, qso_a, row_a
+
+        # Apply user's field choices to base_qso
+        from dataclasses import fields as dc_fields
+        dc_field_names = {
+            f.name for f in dc_fields(base_qso)
+            if not f.name.startswith("_") and f.name != "extra"
+        }
+        for fname, side in choices.items():
+            src = qso_a if side == "a" else qso_b
+            if fname.startswith("extra:"):
+                ek = fname[6:]
+                val = src.extra.get(ek, "")
+                if val:
+                    base_qso.extra[ek] = val
+            elif fname in dc_field_names:
+                val = getattr(src, fname)
+                if val is not None and val != "":
+                    setattr(base_qso, fname, val)
+
+        # Persist updated base QSO (force-overwrite existing DB fields)
+        base_qso._from_update = True
+        base_qso._source = ""
+        updated_qso, _ = self.hub.store.insert_or_merge(base_qso)
+
+        # Refresh the keeper row in the table
+        key_base = self._qso_key(base_qso)
+        if key_base in self._row_by_key:
+            self._update_row(key_base, updated_qso)
+            # Keep UserRole reference in sync
+            item0 = self._table.item(self._row_by_key[key_base], 0)
+            if item0:
+                item0.setData(Qt.ItemDataRole.UserRole, updated_qso)
+
+        # Delete the dropped QSO from DB
+        if del_qso._db_id is not None:
+            self.hub.store.delete([del_qso._db_id])
+
+        # Remove from internal state
+        del_key = self._qso_key(del_qso)
+        self._all_qsos = [q for q in self._all_qsos if self._qso_key(q) != del_key]
+        self._row_by_key.pop(del_key, None)
+
+        # Remove the row from the table
+        self._table.setSortingEnabled(False)
+        self._table.removeRow(del_row)
+        self._table.setSortingEnabled(True)
+
+        # Rebuild row-by-key after row removal
+        self._row_by_key.clear()
+        for r in range(self._table.rowCount()):
+            item = self._table.item(r, 0)
+            if item:
+                q = item.data(Qt.ItemDataRole.UserRole)
+                if q:
+                    self._row_by_key[self._qso_key(q)] = r
+
+        self._qso_count = self._table.rowCount()
+        self._count_label.setText(f"{self._qso_count} QSOs")
+        self.statusBar().showMessage("QSOs erfolgreich zusammengeführt", 4000)
+
     def _run_callsign_lookup(self, qsos: list[QSO], service: str) -> None:
         """Look up callsign data for a list of QSOs in a background thread."""
         import threading
-        from ..utils.callsign_lookup import QrzXmlLookup, HamqthXmlLookup
+        from ..utils.callsign_lookup import QrzXmlLookup, HamqthXmlLookup, QrzRuScraper
 
         if service == "qrz":
             cfg = self._config.get("sources", {}).get("qrz_logbook", {})
             lookup = QrzXmlLookup(cfg["username"], cfg["password"])
             label = "QRZ.com"
+        elif service == "qrzru":
+            lookup = QrzRuScraper()
+            label = "QRZ.ru"
         else:
             cfg = self._config.get("outputs", {}).get("hamqth_upload", {})
             lookup = HamqthXmlLookup(cfg["username"], cfg["password"])
@@ -1078,12 +1856,14 @@ class MainWindow(QMainWindow):
                 prev_fields, prev_err = summary.get(call, ([], None))
                 newly_filled: list[str] = list(prev_fields)
                 for attr, val in fields.items():
-                    if val and not getattr(qso, attr, ""):
+                    if val:
                         setattr(qso, attr, val)
                         changed = True
                         newly_filled.append(attr)
                 summary[call] = (newly_filled, prev_err)
                 if changed:
+                    qso._from_update = True   # overwrite existing DB values
+                    qso._source = ""          # don't re-append source label
                     updated_qso, _ = self.hub.store.insert_or_merge(qso)
                     results.append((self._qso_key(qso), updated_qso))
             self._bridge.lookup_results_ready.emit((results, summary))
@@ -1120,6 +1900,22 @@ class MainWindow(QMainWindow):
                 self, "Rufzeichen-Lookup — Ergebnis",
                 "\n".join(lines))
 
+    def _on_loading_progress(self, done: int, total: int) -> None:
+        if total == 0:
+            return
+        self._load_hide_timer.stop()
+        self._load_progress.setMaximum(total)
+        self._load_progress.setValue(done)
+        self._load_progress.show()
+        if done < total:
+            self._load_progress.setFormat("Lade… %v / %m")
+        else:
+            # All sources finished — show a clear "done" state for 10 s.
+            self._load_progress.setFormat("✓ Bereit")
+            self._load_hide_timer.start()
+            self.statusBar().showMessage(
+                f"Alle Quellen geladen — {self._qso_count} QSOs", 0)
+
     def _on_status_changed(self, source_id: str,
                            status: SourceStatus, detail: str) -> None:
         self._status_panel.update_source(source_id, status, detail)
@@ -1127,6 +1923,21 @@ class MainWindow(QMainWindow):
     def _on_output_status_changed(self, output_id: str,
                                   status: SourceStatus, detail: str) -> None:
         self._output_panel.update_source(output_id, status, detail)
+
+    def _on_export_now(self) -> None:
+        """Trigger write_now() on all local file outputs (Ctrl+E)."""
+        triggered = []
+        for out in self.outputs:
+            fn = getattr(out, "write_now", None)
+            if fn is not None and out._enabled:
+                fn()
+                triggered.append(out.label)
+        if triggered:
+            self.statusBar().showMessage(
+                "Exportiert: " + ", ".join(triggered), 4000)
+        else:
+            self.statusBar().showMessage(
+                "Keine lokalen Datei-Outputs aktiv", 3000)
 
     def _on_clear(self) -> None:
         self._table.setRowCount(0)
@@ -1150,6 +1961,39 @@ class MainWindow(QMainWindow):
         self.hub.store.clear()
         self._on_clear()
         log.info("Datenbank geleert")
+
+    def _on_wavelog_baseline(self) -> None:
+        """Import a Wavelog ADIF export to initialise the upload tracking DB."""
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+        from ..outputs.wavelog import WavelogOutput
+
+        wl = next((o for o in self.outputs if isinstance(o, WavelogOutput)), None)
+        if wl is None:
+            QMessageBox.information(
+                self, "Wavelog",
+                "Wavelog-Output ist nicht aktiv.\n"
+                "Bitte zuerst Wavelog in der Konfiguration aktivieren.",
+            )
+            return
+
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Wavelog ADIF-Export öffnen", str(Path.home()),
+            "ADIF-Dateien (*.adi *.adif);;Alle Dateien (*)",
+        )
+        if not path:
+            return
+
+        try:
+            count = wl.import_adif_baseline(path)
+        except Exception as exc:
+            QMessageBox.critical(self, "Fehler", f"Import fehlgeschlagen:\n{exc}")
+            return
+
+        QMessageBox.information(
+            self, "Wavelog Baseline",
+            f"{count} QSOs aus der ADIF-Datei als hochgeladen markiert.\n"
+            "Der Diff-Sync startet jetzt im Hintergrund.",
+        )
 
     def _on_export_adif(self) -> None:
         """Write every QSO from the hub store to a new ADIF file."""
@@ -1252,6 +2096,8 @@ class MainWindow(QMainWindow):
         self._table.clearContents()
         self._table.setColumnCount(len(self._active_cols))
         self._table.setHorizontalHeaderLabels([c[0] for c in self._active_cols])
+        self._badge_delegate.source_col = next(
+            (i for i, (_, a) in enumerate(self._active_cols) if a == "_source"), -1)
         self._apply_column_widths()
         self._apply_default_sort()
         self._table.setRowCount(0)
@@ -1382,6 +2228,37 @@ class MainWindow(QMainWindow):
 
         threading.Thread(target=_run, name="peer-sync-client", daemon=True).start()
 
+    def _on_show_log(self) -> None:
+        """Open (or raise) the log viewer window."""
+        if self._log_viewer is None:
+            self._log_viewer = LogViewerDialog(parent=None)
+        # Always reload from file so any records missed while the window was
+        # hidden/closed are shown; live records then append via _on_log_record.
+        if self._log_file and self._log_file.exists():
+            try:
+                text = self._log_file.read_text(encoding="utf-8", errors="replace")
+                self._log_viewer.load_file_content(text)
+            except OSError:
+                pass
+        self._log_viewer.show()
+        self._log_viewer.raise_()
+        self._log_viewer.activateWindow()
+
+    def _drain_log_buffer(self) -> None:
+        """Poll the log buffer and append new records to the viewer (main-thread timer)."""
+        if self._log_viewer is None or not self._log_buffer:
+            return
+        import html as _html
+        # Process at most 100 records per tick to keep the UI responsive.
+        for _ in range(100):
+            if not self._log_buffer:
+                break
+            text, levelno = self._log_buffer.popleft()
+            color = _LOG_COLORS.get(levelno, "#cccccc")
+            safe = _html.escape(text)
+            self._log_viewer.append_record(
+                f'<span style="color:{color};font-family:monospace;">{safe}</span>')
+
     def _on_about(self) -> None:
         from PyQt6.QtWidgets import QMessageBox
         QMessageBox.about(
@@ -1472,11 +2349,14 @@ class MainWindow(QMainWindow):
                     self.hub.add_output(o.handle)
                 else:
                     self.hub.remove_output(o.handle)
+                o.set_enabled(enabled)
                 self._update_enabled_list("enabled_outputs", o.output_id, enabled)
 
             self._output_panel.add_source(
                 out.output_id, out.label, remote=out.remote,
-                on_toggle=_out_toggle, initially_enabled=initially_enabled)
+                on_toggle=_out_toggle,
+                on_export=getattr(out, "write_now", None),
+                initially_enabled=initially_enabled)
             status, detail = self.hub.get_output_status(out.output_id)
             self._output_panel.update_source(out.output_id, status, detail)
             if not initially_enabled:
@@ -1484,6 +2364,7 @@ class MainWindow(QMainWindow):
                     self.hub.remove_output(out.handle)
                 except ValueError:
                     pass
+                out.set_enabled(False)
 
         log.info("Sources reloaded: %s", [s.source_id for s in self.sources])
         log.info("Outputs reloaded: %s", [o.output_id for o in self.outputs])
@@ -1503,6 +2384,8 @@ class MainWindow(QMainWindow):
             event.accept()
 
     def _shutdown(self) -> None:
+        logging.getLogger().removeHandler(self._log_handler)
+        self._log_drain_timer.stop()
         self._flush_timer.stop()
         if self._sync_server:
             self._sync_server.stop()

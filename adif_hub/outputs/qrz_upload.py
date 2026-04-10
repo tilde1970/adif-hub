@@ -69,6 +69,8 @@ class QrzUploadOutput(BaseOutput):
     def _worker(self) -> None:
         while True:
             qso = self._queue.get()
+            if not self._enabled:
+                continue
             self._post(qso)
 
     def _post(self, qso: QSO) -> None:

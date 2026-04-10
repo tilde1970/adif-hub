@@ -1,12 +1,14 @@
-"""Callsign lookup via QRZ.com XML API and HamQTH XML API.
+"""Callsign lookup via QRZ.com XML API, HamQTH XML API, and QRZ.ru HTML.
 
-Both classes cache the session key and refresh it automatically on timeout.
-Only stdlib dependencies (urllib, xml.etree.ElementTree).
+Only stdlib dependencies (urllib, xml.etree.ElementTree, html.parser, re).
 """
 
 from __future__ import annotations
 
 import logging
+import re
+import html as _html
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -15,7 +17,12 @@ log = logging.getLogger(__name__)
 
 _QRZ_URL    = "https://xmldata.qrz.com/xml/current/"
 _HAMQTH_URL = "https://www.hamqth.com/xml.php"
+_QRZRU_URL       = "https://www.qrz.ru/db/{}"
+_QRZRU_TRANS_URL = ("https://www-qrz-ru.translate.goog/db/{}"
+                    "?_x_tr_sl=ru&_x_tr_tl={lang}&_x_tr_hl={lang}")
 _AGENT      = "ADIF-Hub"
+_BROWSER_UA = ("Mozilla/5.0 (X11; Linux x86_64; rv:124.0) "
+               "Gecko/20100101 Firefox/124.0")
 
 
 def _find_local(parent: ET.Element, local_name: str) -> ET.Element | None:
@@ -94,7 +101,7 @@ class QrzXmlLookup:
         })
         with urllib.request.urlopen(
                 f"{_QRZ_URL}?{params}", timeout=self.timeout) as resp:
-            body = resp.read().decode("latin-1", errors="replace")
+            body = resp.read()          # keep as bytes; ET reads encoding from XML decl.
         root = ET.fromstring(body)
         session = _find_local(root, "Session")
         if session is None:
@@ -125,7 +132,7 @@ class QrzXmlLookup:
         })
         with urllib.request.urlopen(
                 f"{_QRZ_URL}?{params}", timeout=self.timeout) as resp:
-            body = resp.read().decode("latin-1", errors="replace")
+            body = resp.read()          # keep as bytes; ET reads encoding from XML decl.
         root = ET.fromstring(body)
 
         session = _find_local(root, "Session")
@@ -248,4 +255,217 @@ class HamqthXmlLookup:
                 data[qso_attr] = val
 
         log.debug("HamQTH %s: %d Felder gefunden", callsign, len(data))
+        return data
+
+
+# ---------------------------------------------------------------------------
+# Cyrillic → Latin transliteration (GOST 7.79-2000 System B / BGN-PCGN)
+# ---------------------------------------------------------------------------
+
+_CYR_MAP: dict[str, str] = {
+    "А": "A",  "а": "a",
+    "Б": "B",  "б": "b",
+    "В": "V",  "в": "v",
+    "Г": "G",  "г": "g",
+    "Д": "D",  "д": "d",
+    "Е": "E",  "е": "e",
+    "Ё": "Yo", "ё": "yo",
+    "Ж": "Zh", "ж": "zh",
+    "З": "Z",  "з": "z",
+    "И": "I",  "и": "i",
+    "Й": "Y",  "й": "y",
+    "К": "K",  "к": "k",
+    "Л": "L",  "л": "l",
+    "М": "M",  "м": "m",
+    "Н": "N",  "н": "n",
+    "О": "O",  "о": "o",
+    "П": "P",  "п": "p",
+    "Р": "R",  "р": "r",
+    "С": "S",  "с": "s",
+    "Т": "T",  "т": "t",
+    "У": "U",  "у": "u",
+    "Ф": "F",  "ф": "f",
+    "Х": "Kh", "х": "kh",
+    "Ц": "Ts", "ц": "ts",
+    "Ч": "Ch", "ч": "ch",
+    "Ш": "Sh", "ш": "sh",
+    "Щ": "Shch", "щ": "shch",
+    "Ъ": "",   "ъ": "",   # hard sign – omit
+    "Ы": "Y",  "ы": "y",
+    "Ь": "",   "ь": "",   # soft sign – omit
+    "Э": "E",  "э": "e",
+    "Ю": "Yu", "ю": "yu",
+    "Я": "Ya", "я": "ya",
+}
+
+
+def _translit(text: str) -> str:
+    """Transliterate Cyrillic characters to Latin (GOST 7.79 / BGN-PCGN).
+
+    Non-Cyrillic characters are passed through unchanged.
+    """
+    return "".join(_CYR_MAP.get(ch, ch) for ch in text)
+
+
+# ---------------------------------------------------------------------------
+# QRZ.ru — public HTML scraper (no credentials required)
+# ---------------------------------------------------------------------------
+#
+# Without login QRZ.ru shows only basic data inside a styled <div>:
+#
+#   <div style="font-family:Verdana,...">
+#       <b>Владимир Полянский</b>
+#       <br>
+#       Балашиха,    Московская обл.    Россия<br>
+#       …
+#   </div>
+#
+# Country (English) is also available from the flag image URL:
+#   <img src="/images/flags/48/Russia.png" …>
+#
+# For translated output the Google Translate proxy is used
+# (translate.goog), which renders the page server-side.
+#
+# Detailed fields (locator, CQ/ITU zone, etc.) require login and are
+# therefore not available via this scraper.
+
+
+class QrzRuScraper:
+    """Callsign lookup via QRZ.ru public HTML pages.
+
+    No account or credentials required.  Fetches via the Google Translate
+    proxy so that city, region and country names arrive in the requested
+    target language (default: ``"de"`` for German).
+
+    Pass ``lang=None`` to fetch the original Russian page.
+    """
+
+    def __init__(self, timeout: float = 10.0, lang: str | None = "de") -> None:
+        self.timeout = timeout
+        self.lang = lang  # BCP-47 language tag, e.g. "de", "en", or None
+
+    def _build_url(self, callsign: str) -> str:
+        cs = urllib.parse.quote(callsign.upper())
+        if self.lang:
+            return _QRZRU_TRANS_URL.format(cs, lang=self.lang)
+        return _QRZRU_URL.format(cs)
+
+    def lookup(self, callsign: str) -> dict[str, str]:
+        """Return a dict of QSO attr → value, or {} if not found.
+
+        If a target language is configured, the Google Translate proxy is
+        tried first.  On failure it falls back to the original Russian page.
+        """
+        if self.lang:
+            try:
+                result = self._fetch_and_parse(self._build_url(callsign), callsign)
+                if result:
+                    log.debug("QRZ.ru %s: translate.goog (%s) erfolgreich",
+                              callsign, self.lang)
+                    return result
+                log.warning("QRZ.ru %s: translate.goog lieferte keine Daten"
+                            " — Fallback auf russisches Original", callsign)
+            except Exception as exc:
+                log.warning("QRZ.ru %s: translate.goog Fehler (%s)"
+                            " — Fallback auf russisches Original", callsign, exc)
+
+        return self._fetch_and_parse(
+            _QRZRU_URL.format(urllib.parse.quote(callsign.upper())), callsign)
+
+    def _fetch_and_parse(self, url: str, callsign: str) -> dict[str, str]:
+        accept = f"{self.lang},ru;q=0.8,en;q=0.5" if self.lang else "ru,en"
+        req = urllib.request.Request(
+            url, headers={"User-Agent": _BROWSER_UA, "Accept-Language": accept})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                body = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                log.debug("QRZ.ru: %s nicht gefunden (%s)", callsign, url)
+                return {}
+            raise
+
+        # A valid callsign page always contains the infoBlock div.
+        # Search results / error pages don't.
+        if 'id="infoBlock"' not in body and "id='infoBlock'" not in body:
+            log.debug("QRZ.ru: %s — kein infoBlock (%s)", callsign, url)
+            return {}
+
+        return self._parse(body, callsign)
+
+    def _parse(self, html: str, callsign: str) -> dict[str, str]:
+        data: dict[str, str] = {}
+
+        # ── Name ──────────────────────────────────────────────────────
+        # First <b> inside the Verdana-font info div.
+        # Names are proper nouns — Google Translate leaves them unchanged.
+        #   <div style="font-family:Verdana,..."><b>Имя Фамилия</b>
+        m = re.search(
+            r'font-family\s*:\s*Verdana[^"\']*["\'][^>]*>\s*<b>(.*?)</b>',
+            html, re.DOTALL | re.IGNORECASE)
+        if m:
+            name = re.sub(r"\s+", " ", m.group(1)).strip()
+            if name:
+                data["name"] = name
+
+        # Fallback: page title "R3HX - Владимир Полянский :: …"
+        if "name" not in data:
+            m = re.search(
+                r"<title>\s*\S+\s*-\s*(.*?)\s*::", html, re.IGNORECASE)
+            if m:
+                name = re.sub(r"\s+", " ", m.group(1)).strip()
+                if name:
+                    data["name"] = name
+
+        # ── Country ───────────────────────────────────────────────────
+        # Flag URL always carries the English name: /images/flags/48/Russia.png
+        # <div style="float:right;…"><img …> <b>Russland / Россия</b>
+        m_flag = re.search(r"/images/flags/\d+/([^.\"']+)\.png", html)
+        m_ctry = re.search(
+            r"float\s*:\s*right[^>]*>.*?<b>(.*?)</b>",
+            html, re.DOTALL | re.IGNORECASE)
+        country_local = re.sub(r"\s+", " ", m_ctry.group(1)).strip() if m_ctry else ""
+
+        if m_flag:
+            flag_country = m_flag.group(1)   # e.g. "Russia" (always English)
+            # Prefer the translated name from the page (<b>Russland</b>)
+            # when it doesn't contain Cyrillic — otherwise use the flag URL.
+            if country_local and not any(ch in _CYR_MAP for ch in country_local):
+                data["country"] = country_local  # translated: "Russland"
+            else:
+                data["country"] = flag_country   # fallback: "Russia"
+        elif country_local:
+            data["country"] = country_local
+
+        # ── QTH / Region ──────────────────────────────────────────────
+        # Text node after </b><br> in the Verdana div.
+        # Translated:  "Balashikha,  Oblast Moskau  Russland"
+        # Original:    "Балашиха,    Московская обл.    Россия"
+        m = re.search(
+            r"font-family\s*:\s*Verdana[^\"']*[\"'][^>]*>.*?</b>\s*<br[^>]*>\s*(.*?)\s*<br",
+            html, re.DOTALL | re.IGNORECASE)
+        if m:
+            loc = re.sub(r"\s+", " ", m.group(1)).strip()
+            # Strip country name from the end (whatever language it's in)
+            if country_local and loc.endswith(country_local):
+                loc = loc[: -len(country_local)].strip()
+            if "," in loc:
+                city, region = loc.split(",", 1)
+                data["qth"] = city.strip()
+                region = region.strip()
+                if region:
+                    data["state"] = region
+            elif loc:
+                data["qth"] = loc
+
+        # ── Transliterate any remaining Cyrillic ──────────────────────
+        for key in ("name", "qth", "state", "country"):
+            val = data.get(key, "")
+            if not val:
+                continue
+            val = _html.unescape(val)
+            if any(ch in _CYR_MAP for ch in val):
+                val = _translit(val)
+            data[key] = val
+        log.debug("QRZ.ru %s: %d Felder: %s", callsign, len(data), list(data))
         return data

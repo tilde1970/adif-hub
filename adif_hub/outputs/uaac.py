@@ -23,11 +23,13 @@ class UaacOutput(BaseOutput):
     """Maintains a UAAC-compatible ADIF export file."""
 
     def __init__(self, hub: AdifHub, path: str | Path,
-                 min_sources: int = 0) -> None:
+                 min_sources: int = 0, manual: bool = False) -> None:
         super().__init__(hub, "uaac")
         self.path = Path(path)
         self.min_sources = min_sources
+        self._manual = manual
         self._lock = threading.Lock()
+        self._write_timer: threading.Timer | None = None
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # Keyed by _db_id so that merge-updates overwrite instead of duplicate.
         # QSOs without a db_id (shouldn't happen in practice) are keyed by object id.
@@ -49,11 +51,53 @@ class UaacOutput(BaseOutput):
         if self.min_sources > 1 and qso._merged < self.min_sources - 1:
             return
         key = qso._db_id if qso._db_id is not None else id(qso)
+        with self._lock:
+            self._qsos[key] = qso
+            if not self._manual:
+                self._schedule_write()
+        self._set_active(f"{len(self._qsos)} QSOs")
+
+    def write_now(self) -> None:
+        """Write the file immediately — for use as a manual export trigger."""
         try:
             with self._lock:
-                self._qsos[key] = qso
+                if self._write_timer is not None:
+                    self._write_timer.cancel()
+                    self._write_timer = None
                 self._write()
             self._set_active(f"{len(self._qsos)} QSOs")
+        except Exception as exc:
+            log.error("UAAC write error: %s", exc)
+            self._set_error(str(exc))
+
+    def set_enabled(self, enabled: bool) -> None:
+        if not enabled:
+            with self._lock:
+                if self._write_timer is not None:
+                    self._write_timer.cancel()
+                    self._write_timer = None
+        super().set_enabled(enabled)
+
+    def _schedule_write(self) -> None:
+        """Debounce: cancel any pending write and schedule a fresh one.
+
+        Called under self._lock.  Waits 1 s after the last QSO before
+        writing so that rapid bursts (initial DB load, bulk imports) produce
+        only a single file write instead of one per QSO.
+        """
+        if self._write_timer is not None:
+            self._write_timer.cancel()
+        t = threading.Timer(1.0, self._deferred_write)
+        t.daemon = True
+        t.start()
+        self._write_timer = t
+
+    def _deferred_write(self) -> None:
+        """Write the file after the debounce delay (called from timer thread)."""
+        try:
+            with self._lock:
+                self._write_timer = None
+                self._write()
         except Exception as exc:
             log.error("UAAC write error: %s", exc)
             self._set_error(str(exc))

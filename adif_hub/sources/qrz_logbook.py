@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
+import time as _time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -25,6 +25,26 @@ log = logging.getLogger(__name__)
 _API_URL = "https://logbook.qrz.com/api"
 _USER_AGENT = "ADIF-Hub/0.1 (github.com/tilde1970/adif-hub)"
 _MAX_PER_PAGE = 250
+
+
+def _poll_wait_seconds(poll_file: Path, poll_hours: float) -> float:
+    """Return seconds to wait before the next poll. 0 if overdue."""
+    try:
+        ts = float(poll_file.read_text().strip())
+        elapsed = _time.time() - ts
+        remaining = poll_hours * 3600 - elapsed
+        return max(0.0, remaining)
+    except (OSError, ValueError):
+        return 0.0
+
+
+def _save_poll_time(poll_file: Path) -> None:
+    """Persist current Unix time as the last-poll timestamp."""
+    try:
+        poll_file.parent.mkdir(parents=True, exist_ok=True)
+        poll_file.write_text(str(_time.time()))
+    except OSError:
+        log.warning("Could not save poll time to %s", poll_file)
 
 
 def _parse_response(body: str) -> dict[str, str]:
@@ -58,6 +78,9 @@ class QrzLogbookSource(BaseSource):
         self._thread: threading.Thread | None = None
         self._state_path = (
             Path.home() / ".local" / "share" / "adif_hub" / "qrz_last_logid.txt"
+        )
+        self._poll_file = (
+            Path.home() / ".local" / "share" / "adif_hub" / "qrz_logbook_last_poll.txt"
         )
         self._last_logid: int = 0
 
@@ -180,14 +203,37 @@ class QrzLogbookSource(BaseSource):
     # ------------------------------------------------------------------
 
     def _run(self) -> None:
+        if not self._wait_loading_complete():
+            return
+        # Throttle: skip network fetch if we polled recently
+        wait_s = _poll_wait_seconds(self._poll_file, self.poll_hours)
+        if wait_s > 0:
+            mins = int(wait_s / 60)
+            log.info("QRZ.com: nächster Abruf in %d Min. (Drosselung)", mins)
+            self._set_status(SourceStatus.INACTIVE,
+                             f"Nächster Abruf in {mins} Min.")
+            if self._stop_event.wait(wait_s):
+                return
         self._set_status(SourceStatus.CONNECTING, "Verbinde mit QRZ.com…")
+        first_run = True
         while self._active:
             try:
-                total = self._fetch_all_new()
+                if first_run:
+                    self._begin_loading()
+                try:
+                    total = self._fetch_all_new()
+                finally:
+                    if first_run:
+                        self._end_loading()
+                        first_run = False
                 if total:
                     log.info("QRZ.com: %d QSO(s) abgerufen", total)
+                _save_poll_time(self._poll_file)
                 self._set_status(SourceStatus.ACTIVE, f"Zuletzt: {total} QSO(s)")
             except PermissionError as exc:
+                if first_run:
+                    self._end_loading()
+                    first_run = False
                 self._set_error(str(exc))
                 return          # no point retrying with wrong key
             except Exception as exc:

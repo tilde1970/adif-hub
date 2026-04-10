@@ -4,7 +4,7 @@ build-backend = "setuptools.backends.legacy:build"
 
 [project]
 name = "adif-hub"
-version = "0.1.0"
+version = "0.3.0"
 description = "Central ADIF aggregator for amateur radio logging sources"
 requires-python = ">=3.11"
 dependencies = [

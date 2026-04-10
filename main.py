@@ -46,7 +46,11 @@ def _bootstrap_config(user_path: Path, fallback_path: Path) -> dict:
     return cfg
 
 
-def setup_logging(cfg: dict) -> None:
+_DEFAULT_LOG_FILE = Path.home() / ".local" / "share" / "adif_hub" / "adif_hub.log"
+
+
+def setup_logging(cfg: dict) -> Path:
+    """Configure logging.  Returns the path of the active log file."""
     log_cfg = cfg.get("logging", {})
     level = getattr(logging, log_cfg.get("level", "INFO").upper(), logging.INFO)
     fmt = "%(asctime)s %(levelname)-8s %(name)s  %(message)s"
@@ -56,25 +60,35 @@ def setup_logging(cfg: dict) -> None:
     root.setLevel(level)
 
     if not root.handlers:
-        # First call: set up handlers via basicConfig
+        # First call: set up handlers
         handlers: list[logging.Handler] = [logging.StreamHandler()]
-        log_file = log_cfg.get("file")
-        if log_file:
-            log_file = Path(log_file).expanduser()
-            log_file.parent.mkdir(parents=True, exist_ok=True)
-            handlers.append(
-                logging.handlers.RotatingFileHandler(
-                    log_file,
-                    maxBytes=log_cfg.get("max_bytes", 5_242_880),
-                    backupCount=log_cfg.get("backup_count", 3),
-                    encoding="utf-8",
-                )
+        log_file_str = log_cfg.get("file")
+        log_file: Path = (
+            Path(log_file_str).expanduser() if log_file_str else _DEFAULT_LOG_FILE
+        )
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        handlers.append(
+            logging.handlers.RotatingFileHandler(
+                log_file,
+                maxBytes=log_cfg.get("max_bytes", 5_242_880),
+                backupCount=log_cfg.get("backup_count", 3),
+                encoding="utf-8",
             )
+        )
         logging.basicConfig(level=level, format=fmt, handlers=handlers)
     else:
         # Subsequent calls (config reload from GUI): just update the level
         for h in root.handlers:
             h.setLevel(level)
+        # Determine the file path from the existing RotatingFileHandler
+        for h in root.handlers:
+            if isinstance(h, logging.handlers.RotatingFileHandler):
+                log_file = Path(h.baseFilename)
+                break
+        else:
+            log_file = _DEFAULT_LOG_FILE
+
+    return log_file
 
 
 
@@ -98,7 +112,7 @@ def main() -> None:
     if args.log_level:
         cfg.setdefault("logging", {})["level"] = args.log_level
 
-    setup_logging(cfg)
+    log_file = setup_logging(cfg)
     log = logging.getLogger(__name__)
     log.info("ADIF Hub starting (config: %s)", config_path)
 
@@ -142,7 +156,8 @@ def main() -> None:
     if QSystemTrayIcon.isSystemTrayAvailable():
         app.setQuitOnLastWindowClosed(False)  # allow minimise-to-tray
 
-    window = MainWindow(hub, sources, outputs=outputs, config=cfg, config_path=config_path)
+    window = MainWindow(hub, sources, outputs=outputs, config=cfg,
+                        config_path=config_path, log_file=log_file)
     window.show()
 
     sys.exit(app.exec())

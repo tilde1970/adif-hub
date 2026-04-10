@@ -24,6 +24,7 @@ class BaseOutput(ABC):
     def __init__(self, hub: AdifHub, output_id: str) -> None:
         self.hub = hub
         self.output_id = output_id
+        self._enabled: bool = True
 
     @property
     @abstractmethod
@@ -37,6 +38,29 @@ class BaseOutput(ABC):
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    def set_enabled(self, enabled: bool) -> None:
+        """Called by the GUI toggle.
+
+        Automatically drains ``self._queue`` (if present) when disabling so
+        that worker threads stop uploading immediately.  Subclasses may
+        override but should call ``super().set_enabled(enabled)``.
+        """
+        self._enabled = enabled
+        if not enabled:
+            q = getattr(self, "_queue", None)
+            if q is not None:
+                drained = 0
+                while True:
+                    try:
+                        q.get_nowait()
+                        drained += 1
+                    except Exception:
+                        break
+                if drained:
+                    log.debug("%s: %d ausstehende QSO(s) verworfen (deaktiviert)",
+                              self.output_id, drained)
+            self._set_status(SourceStatus.INACTIVE, "Deaktiviert")
 
     def _set_status(self, status: SourceStatus, detail: str = "") -> None:
         self.hub.set_output_status(self.output_id, status, detail)

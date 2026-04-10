@@ -16,6 +16,7 @@ log = logging.getLogger(__name__)
 
 def build_sources(cfg: dict, hub: AdifHub) -> list:
     from .sources.wsjtx import WsjtxSource
+    from .sources.mshv import MshvSource
     from .sources.fldigi import FldigiSource
     from .sources.cqrlog import CqrlogSource
     from .sources.qlog import QlogSource
@@ -44,6 +45,24 @@ def build_sources(cfg: dict, hub: AdifHub) -> list:
                                       one_shot=False,
                                       source_id="wsjtx_adif",
                                       label="WSJT-X ADIF"))
+
+    m = src.get("mshv", {})
+    if m.get("enabled", False):
+        sources.append(MshvSource(hub,
+                                  host=m.get("host", "0.0.0.0"),
+                                  port=m.get("port", 2237)))
+
+    # MSHV ADIF file watch
+    ma = src.get("mshv_adif", {})
+    if ma.get("enabled", False):
+        sources.append(AdifFileSource(hub,
+                                      file_path=Path(ma.get(
+                                          "path",
+                                          "~/MSHV/log/mshvlog.adi"
+                                      )).expanduser(),
+                                      one_shot=False,
+                                      source_id="mshv_adif",
+                                      label="MSHV ADIF"))
 
     f = src.get("fldigi", {})
     if f.get("enabled", False):
@@ -125,7 +144,7 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
     a = out.get("adif_file", {})
     if a.get("enabled", True):
         path = Path(a.get("path", "~/adif_hub_log.adi")).expanduser()
-        o = AdifFileOutput(hub, path)
+        o = AdifFileOutput(hub, path, manual=a.get("manual", False))
         hub.add_output(o.handle)
         outputs.append(o)
 
@@ -140,7 +159,8 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
     ua = out.get("uaac", {})
     if ua.get("enabled", False):
         path = Path(ua.get("path", "~/adif_hub_uaac.adi")).expanduser()
-        o = UaacOutput(hub, path, min_sources=ua.get("min_sources", 0))
+        o = UaacOutput(hub, path, min_sources=ua.get("min_sources", 0),
+                       manual=ua.get("manual", False))
         hub.add_output(o.handle)
         outputs.append(o)
 

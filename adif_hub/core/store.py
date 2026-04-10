@@ -33,6 +33,64 @@ _GENERIC_MODES = frozenset({
     "DATA", "MFSK", "DIGI", "PKT",
 })
 
+# Non-standard / program-specific mode synonyms → canonical ADIF mode name.
+# Keys are compared case-insensitively at runtime.
+_MODE_ALIASES: dict[str, str] = {
+    # FSQ (Fast Simple QSO) variants.
+    # QLog and other loggers use MODE=FSQCALL; normalise to ADIF "FSQ".
+    # NOTE: FT2 and FT4 are also standalone modes (FT2 is a newer
+    # standalone mode; FT4 is WSJT-X FT4), so they cannot be safely
+    # aliased to FSQ here — that would merge genuinely different QSOs.
+    "FSQCALL": "FSQ",
+    # Olivia with bandwidth/speed qualifiers
+    "OLIVIA 4/125":   "OLIVIA",
+    "OLIVIA 8/250":   "OLIVIA",
+    "OLIVIA 16/500":  "OLIVIA",
+    "OLIVIA 32/1000": "OLIVIA",
+}
+
+# ---------------------------------------------------------------------------
+# Source priority tiers — lower number = higher authority.
+#
+# Tier 1  Radio / modem software  — reports exactly what the radio heard;
+#         most accurate for mode, frequency and signal reports.
+# Tier 2  Desktop logging programs — add contact details (name, QTH, …)
+#         but may round or re-classify mode/freq.
+# Tier 3  Online logbooks / confirmation services — reflect whatever the
+#         remote station submitted; least authoritative for signal data.
+# ---------------------------------------------------------------------------
+_SOURCE_TIER: dict[str, int] = {
+    # Tier 1 — radio / modem software
+    "wsjtx":   1,
+    "mshv":    1,
+    "fldigi":  1,
+    # Tier 2 — desktop logging programs
+    "qlog":    2,
+    "log4om":  2,
+    "cqrlog":  2,
+    # Tier 3 — online services
+    "lotw":          3,
+    "eqsl":          3,
+    "clublog_source": 3,
+    "qrz_logbook":   3,
+}
+_DEFAULT_TIER = 2   # fallback for unknown source IDs
+
+
+def _source_tier(source_id: str) -> int:
+    """Return the priority tier for *source_id* (1 = highest authority)."""
+    if source_id.startswith("adif:"):
+        return 1          # ADIF file imports — typically from radio software
+    return _SOURCE_TIER.get(source_id, _DEFAULT_TIER)
+
+
+# Fields where a higher-priority (lower tier) source may overwrite the
+# existing value even when it is non-empty.  These are the signal-quality
+# fields that radio software reports most accurately.
+_PRIORITY_FIELDS = frozenset({
+    "mode", "submode", "freq", "freq_rx", "rst_sent", "rst_rcvd",
+})
+
 # Fields where the latest non-empty value always wins (QSL confirmations etc.)
 _ALWAYS_UPDATE = frozenset({
     "lotw_qsl_sent", "lotw_qsl_rcvd", "lotw_qslsdate", "lotw_qslrdate",
@@ -45,12 +103,28 @@ _ALWAYS_UPDATE = frozenset({
     "qrzcom_qso_download_status","qrzcom_qso_download_date",
     "hamlogeu_qso_upload_status","hamlogeu_qso_upload_date",
     "hamqth_qso_upload_status",  "hamqth_qso_upload_date",
+    "wavelog_qso_upload_status",
 })
 
 # Fields where a longer value is better (e.g. 6-char grid > 4-char grid)
 _LONGER_WINS = frozenset({
     "gridsquare", "gridsquare_ext",
     "my_gridsquare", "my_gridsquare_ext",
+})
+
+# Remote-station contact fields where lookup sources (tier > 1) are more
+# authoritative than raw ADIF logs from radio software (tier 1).
+# A QLog callsign lookup or an online service (QRZ.com, HamQTH, …) knows
+# the correct name, QTH, DXCC etc. — they may overwrite whatever a
+# tier-1 ADIF file wrote, even if that field was already non-empty.
+# (gridsquare is intentionally absent — handled by _LONGER_WINS instead.)
+_CONTACT_FIELDS = frozenset({
+    "name", "qth", "address", "email", "web", "age",
+    "country", "dxcc", "cont", "cqz", "ituz",
+    "state", "cnty", "cnty_alt", "region", "ve_prov",
+    "pfx", "arrl_sect",
+    "iota", "iota_island_id",
+    "lat", "lon", "distance",
 })
 
 # All ADIF field names from QSO dataclass (excluding private/meta)
@@ -136,25 +210,30 @@ def _row_to_qso(row: sqlite3.Row) -> QSO:
     return qso
 
 
-def _merge_into(existing: dict, incoming: QSO) -> tuple[dict, bool]:
+def _merge_into(existing: dict, incoming: QSO,
+                incoming_tier: int = _DEFAULT_TIER,
+                existing_tier: int = _DEFAULT_TIER) -> tuple[dict, bool]:
     """Merge incoming QSO fields into existing row dict.
 
-    Rules (in priority order):
-      1. _ALWAYS_UPDATE fields  → latest non-empty value wins always
-      2. _LONGER_WINS fields    → longer string wins (6-char grid > 4-char)
-      3. Identity fields        → never overwritten (call, band, mode, dates)
-      4. incoming._from_update  → any non-empty value overwrites existing
-      5. Everything else        → fill if existing is empty
+    Rules (evaluated in order for each field):
+      1. _ALWAYS_UPDATE    → latest non-empty value always wins
+      2. _LONGER_WINS      → longer string wins (6-char grid > 4-char)
+      3. _PRIORITY_FIELDS  → higher-tier source overwrites; same/lower fills empty
+                             (mode also upgrades generic → specific regardless of tier)
+      4. Identity fields   → never overwritten (call, band, dates)
+      5. _from_update      → any non-empty value overwrites (explicit user edit)
+      6. Everything else   → fill if existing is empty
     """
     changed = False
 
-    # Fields that define the QSO identity — never overwritten by a merge
+    # Core identity fields — never overwritten by any automatic merge.
+    # Note: "mode" is intentionally absent; it is handled by _PRIORITY_FIELDS.
     _IDENTITY = frozenset({
-        "call", "band", "mode", "qso_date", "time_on",
-        "qso_date_off", "time_off",
+        "call", "band", "qso_date", "time_on", "qso_date_off", "time_off",
     })
 
     is_update = getattr(incoming, "_from_update", False)
+    higher_priority = incoming_tier < existing_tier   # strictly better source
 
     for name in _QSO_FIELDS:
         val = getattr(incoming, name)
@@ -179,33 +258,47 @@ def _merge_into(existing: dict, incoming: QSO) -> tuple[dict, bool]:
                 changed = True
 
         elif name in _LONGER_WINS:
-            # Prefer the more precise value (longer string)
             if not current or len(str_val) > len(str(current)):
                 existing[name] = str_val
                 changed = True
 
-        elif name == "mode":
-            # Prefer specific modes over generic parent modes.
-            # E.g. FT4 wins against DATA or MFSK.
-            current_generic = (not current or current.upper() in _GENERIC_MODES)
-            incoming_specific = str_val.upper() not in _GENERIC_MODES
-            if current_generic and incoming_specific and current != str_val:
+        elif name in _CONTACT_FIELDS:
+            # Lookup sources (tier 2: logbook programs, tier 3: online services)
+            # are more authoritative for contact data than raw radio logs (tier 1).
+            # Allow any lookup source to overwrite a previously stored value.
+            if incoming_tier > 1 and current != str_val:
+                existing[name] = str_val
+                changed = True
+            elif not current:
+                existing[name] = str_val
+                changed = True
+
+        elif name in _PRIORITY_FIELDS:
+            if higher_priority:
+                # More authoritative source: overwrite even non-empty values.
+                if current != str_val:
+                    existing[name] = str_val
+                    changed = True
+            elif name == "mode":
+                # Same/lower priority: still upgrade generic → specific mode.
+                current_generic = (not current or current.upper() in _GENERIC_MODES)
+                incoming_specific = str_val.upper() not in _GENERIC_MODES
+                if current_generic and incoming_specific and current != str_val:
+                    existing[name] = str_val
+                    changed = True
+            elif not current:
                 existing[name] = str_val
                 changed = True
 
         elif name in _IDENTITY:
-            # Identity fields: never overwrite with a merge/update
             pass
 
         elif is_update:
-            # Deliberate field update (e.g. user edited QLog record):
-            # overwrite with incoming value even if existing is non-empty.
             if current != str_val:
                 existing[name] = str_val
                 changed = True
 
         else:
-            # Fill empty fields only
             if not current:
                 existing[name] = str_val
                 changed = True
@@ -235,15 +328,19 @@ def _merge_into(existing: dict, incoming: QSO) -> tuple[dict, bool]:
             )
             changed = True
 
-    # Track all contributing sources (e.g. "WSJT-X+QLog")
+    # Track all contributing sources (e.g. "WSJT-X+QLog").
+    # Both existing and incoming may already be compound strings — split
+    # both, merge into an ordered-unique list, then rejoin.
     incoming_src = incoming._source
-    if incoming_src:
-        current_src = existing.get("_source") or ""
-        sources = [s for s in current_src.split("+") if s]
-        if incoming_src not in sources:
-            sources.append(incoming_src)
-            existing["_source"] = "+".join(sources)
-            changed = True
+    current_src = existing.get("_source") or ""
+    all_parts = [s for s in current_src.split("+") if s]
+    for part in (s for s in incoming_src.split("+") if s):
+        if part not in all_parts:
+            all_parts.append(part)
+    new_src = "+".join(all_parts)
+    if new_src != current_src:
+        existing["_source"] = new_src
+        changed = True
 
     return existing, changed
 
@@ -334,7 +431,21 @@ class QsoStore:
                         f'ALTER TABLE qsos ADD COLUMN "{name}" {col_type}'
                     )
                     log.info("Store: added column %s", name)
+            # Source-priority column — added in a later migration.
+            if "_priority" not in existing:
+                self._conn.execute(
+                    "ALTER TABLE qsos ADD COLUMN \"_priority\" INTEGER DEFAULT 99"
+                )
+                log.info("Store: added column _priority")
+            # Normalise any alias mode values already in the DB so that
+            # future dedup matches work correctly.
+            for alias, canonical in _MODE_ALIASES.items():
+                self._conn.execute(
+                    "UPDATE qsos SET mode = ? WHERE UPPER(mode) = UPPER(?)",
+                    (canonical, alias),
+                )
             self._conn.commit()
+        self._migrate_source_names()
 
     # ------------------------------------------------------------------
     # Public API
@@ -352,14 +463,21 @@ class QsoStore:
         if not qso.call:
             return qso, "skipped"
 
+        incoming_tier = _source_tier(qso._source or "")
+
         with self._lock:
             duplicate = self._find_duplicate(qso)
             if duplicate is None:
-                self._insert(qso)
+                self._insert(qso, tier=incoming_tier)
                 return qso, "inserted"
 
             row_id, row_dict = duplicate
-            updated, changed = _merge_into(row_dict, qso)
+            existing_tier = int(row_dict.get("_priority") or _DEFAULT_TIER)
+            updated, changed = _merge_into(row_dict, qso, incoming_tier, existing_tier)
+            # Promote stored priority if incoming source is more authoritative.
+            if incoming_tier < existing_tier:
+                updated["_priority"] = incoming_tier
+                changed = True
             if changed:
                 self._update(row_id, updated)
                 merged_qso = _row_to_qso(
@@ -389,6 +507,50 @@ class QsoStore:
                 ).fetchall()
         return [_row_to_qso(r) for r in rows]
 
+    def find_existing(self, qso: QSO) -> QSO | None:
+        """Return the stored QSO matching *qso* by the dedup key, or None.
+
+        Uses the read connection — never blocks writers.
+        Returns None when no match is found (e.g. QSO only in remote source).
+        """
+        if not qso.call or not qso.qso_date:
+            return None
+        date_val = qso.qso_date
+        date_str = date_val.strftime("%Y%m%d") if hasattr(date_val, "strftime") else str(date_val)[:8]
+        generic_list = ",".join(f"'{m}'" for m in _GENERIC_MODES)
+        band_clause = "AND UPPER(band) = UPPER(?)" if qso.band else ""
+        band_params: tuple = (qso.band,) if qso.band else ()
+        if qso.time_on:
+            time_val = qso.time_on
+            if hasattr(time_val, "strftime"):
+                from datetime import datetime as _dt
+                dt = _dt.combine(date_val, time_val)
+            else:
+                from datetime import datetime as _dt
+                dt = _dt.strptime(f"{date_str}{str(time_val).replace(':','')[:6]:0<6}", "%Y%m%d%H%M%S")
+            lo = (dt - timedelta(seconds=self.time_window_s)).strftime("%Y%m%d%H%M%S")
+            hi = (dt + timedelta(seconds=self.time_window_s)).strftime("%Y%m%d%H%M%S")
+            time_clause = "(time_on IS NOT NULL AND (qso_date || time_on) BETWEEN ? AND ?) OR (time_on IS NULL AND qso_date = ?)"
+            time_params = (lo, hi, date_str)
+        else:
+            time_clause = "qso_date = ?"
+            time_params = (date_str,)
+        with self._rlock:
+            rows = self._rconn.execute(
+                f"""SELECT * FROM qsos
+                   WHERE UPPER(call) = UPPER(?)
+                     {band_clause}
+                     AND (
+                         UPPER(mode) = UPPER(?)
+                         OR UPPER(?) IN ({generic_list})
+                         OR UPPER(mode) IN ({generic_list})
+                     )
+                     AND ({time_clause})
+                """,
+                (qso.call,) + band_params + (qso.mode, qso.mode) + time_params,
+            ).fetchall()
+        return _row_to_qso(rows[0]) if rows else None
+
     def get_by_ids(self, db_ids: list[int]) -> list[QSO]:
         """Return fresh QSO objects for the given primary keys (preserves order)."""
         if not db_ids:
@@ -414,6 +576,45 @@ class QsoStore:
         removed = cur.rowcount
         log.info("QsoStore: deleted %d QSO(s)", removed)
         return removed
+
+    def clear_fields(self, db_id: int, field_names: list[str]) -> None:
+        """Set the given fields to NULL for a single record.
+
+        This is the only way to erase a value — insert_or_merge silently
+        skips empty incoming values, so clearing requires an explicit UPDATE.
+        ``field_names`` may contain regular QSO column names or ``extra:<key>``
+        for fields stored in the ``_extra`` blob.
+        """
+        if not db_id:
+            return
+        col_names = [n for n in field_names
+                     if n in _QSO_FIELDS and not n.startswith("extra:")]
+        extra_keys = [n[6:] for n in field_names if n.startswith("extra:")]
+
+        with self._lock:
+            if col_names:
+                set_clause = ", ".join(f"{n} = NULL" for n in col_names)
+                self._conn.execute(
+                    f"UPDATE qsos SET {set_clause} WHERE id = ?", (db_id,))
+
+            if extra_keys:
+                row = self._conn.execute(
+                    "SELECT _extra FROM qsos WHERE id = ?", (db_id,)
+                ).fetchone()
+                if row:
+                    extra: dict[str, str] = {}
+                    for part in (row[0] or "").split("|"):
+                        if "=" in part:
+                            k, v = part.split("=", 1)
+                            extra[k] = v
+                    for k in extra_keys:
+                        extra.pop(k, None)
+                    new_extra = "|".join(f"{k}={v}" for k, v in extra.items()) or None
+                    self._conn.execute(
+                        "UPDATE qsos SET _extra = ? WHERE id = ?",
+                        (new_extra, db_id))
+
+            self._conn.commit()
 
     def clear(self) -> None:
         """Delete all QSOs from the store (irreversible)."""
@@ -552,6 +753,52 @@ class QsoStore:
         except (ValueError, IndexError):
             return False
 
+    def _migrate_source_names(self) -> None:
+        """Normalise legacy filename-based _source values to proper labels.
+
+        Before the label-consistency fix, AdifFileSource wrote QSOs with
+        the raw filename (e.g. ``wsjtx_log.adi``) instead of the configured
+        label (``WSJT-X ADIF``).  This one-time migration remaps those
+        parts in existing rows and deduplicates the result.
+
+        Idempotent: rows that don't contain any known filename are skipped.
+        """
+        # raw filename → proper label (AdifFileSource default labels)
+        remap = {
+            "wsjtx_log.adi": "WSJT-X ADIF",
+            "mshvlog.adi":   "MSHV ADIF",
+        }
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, _source FROM qsos WHERE _source IS NOT NULL"
+            ).fetchall()
+            updated = 0
+            for row in rows:
+                src = row[1] or ""
+                parts = [s for s in src.split("+") if s]
+                new_parts: list[str] = []
+                changed = False
+                for part in parts:
+                    mapped = remap.get(part)
+                    if mapped:
+                        if mapped not in new_parts:
+                            new_parts.append(mapped)
+                        changed = True
+                    else:
+                        if part not in new_parts:
+                            new_parts.append(part)
+                if changed:
+                    new_src = "+".join(new_parts)
+                    self._conn.execute(
+                        "UPDATE qsos SET _source = ? WHERE id = ?",
+                        (new_src, row[0]),
+                    )
+                    updated += 1
+            if updated:
+                self._conn.commit()
+                log.info("Store: _source-Migration: %d Zeile(n) bereinigt "
+                         "(wsjtx_log.adi/mshvlog.adi → korrekte Labels)", updated)
+
     def close(self) -> None:
         with self._lock:
             self._conn.close()
@@ -622,8 +869,9 @@ class QsoStore:
             return r["id"], dict(r)
         return None
 
-    def _insert(self, qso: QSO) -> None:
+    def _insert(self, qso: QSO, tier: int = _DEFAULT_TIER) -> None:
         row = _qso_to_row(qso)
+        row["_priority"] = tier
         cols = ", ".join(f'"{k}"' for k in row.keys())
         placeholders = ", ".join("?" for _ in row)
         self._conn.execute(

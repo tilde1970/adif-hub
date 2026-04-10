@@ -149,6 +149,7 @@ class ConfigDialog(QDialog):
         root.addWidget(tabs)
 
         tabs.addTab(self._tab_wsjtx(),        "WSJT-X")
+        tabs.addTab(self._tab_mshv(),         "MSHV")
         tabs.addTab(self._tab_fldigi(),       "FLdigi")
         tabs.addTab(self._tab_adif_files(),   "ADIF-Dateien")
         tabs.addTab(self._tab_cqrlog(),       "CQRLOG")
@@ -203,6 +204,41 @@ class ConfigDialog(QDialog):
         af.addRow("Pfad:", self._wsjtx_adif_path)
         af.addRow(QLabel(
             "<small>Neue QSOs werden erkannt sobald WSJT-X sie anhängt.</small>"
+        ))
+        layout.addWidget(adif_box)
+        layout.addStretch()
+        return w
+
+    def _tab_mshv(self) -> QWidget:
+        w = QWidget()
+        layout = QVBoxLayout(w)
+
+        udp_box = QGroupBox("UDP-Quelle (Live QSOs)")
+        form = QFormLayout(udp_box)
+        self._mshv_enabled = QCheckBox("Aktivieren")
+        form.addRow(self._mshv_enabled)
+        self._mshv_host = QLineEdit()
+        self._mshv_host.setPlaceholderText("0.0.0.0")
+        form.addRow("Listen host:", self._mshv_host)
+        self._mshv_port = QSpinBox()
+        self._mshv_port.setRange(1024, 65535)
+        form.addRow("UDP port:", self._mshv_port)
+        form.addRow(QLabel(
+            "<small>UDP-Port in MSHV: Extras → Einstellungen → Netzwerk.<br>"
+            "Falls WSJT-X gleichzeitig läuft, einen anderen Port verwenden (z.B. 2238).</small>"
+        ))
+        layout.addWidget(udp_box)
+
+        adif_box = QGroupBox("ADIF-Logdatei (mshvlog.adi)")
+        af = QFormLayout(adif_box)
+        self._mshv_adif_enabled = QCheckBox("Aktivieren (Datei beobachten)")
+        af.addRow(self._mshv_adif_enabled)
+        self._mshv_adif_path = _PathEdit()
+        self._mshv_adif_path.setPlaceholderText(
+            "~/MSHV/log/mshvlog.adi")
+        af.addRow("Pfad:", self._mshv_adif_path)
+        af.addRow(QLabel(
+            "<small>Neue QSOs werden erkannt sobald MSHV sie anhängt.</small>"
         ))
         layout.addWidget(adif_box)
         layout.addStretch()
@@ -735,6 +771,17 @@ class ConfigDialog(QDialog):
         self._wsjtx_adif_enabled.setChecked(wa.get("enabled", False))
         self._set(self._wsjtx_adif_path, wa.get("path"))
 
+        # MSHV UDP
+        m = src.get("mshv", {})
+        self._mshv_enabled.setChecked(m.get("enabled", False))
+        self._set(self._mshv_host, m.get("host"))
+        self._mshv_port.setValue(m.get("port", 2237))
+
+        # MSHV ADIF
+        ma = src.get("mshv_adif", {})
+        self._mshv_adif_enabled.setChecked(ma.get("enabled", False))
+        self._set(self._mshv_adif_path, ma.get("path"))
+
         # FLdigi
         f = src.get("fldigi", {})
         self._fldigi_enabled.setChecked(f.get("enabled", False))
@@ -891,6 +938,16 @@ class ConfigDialog(QDialog):
                 "enabled": self._wsjtx_adif_enabled.isChecked(),
                 "path": self._text(self._wsjtx_adif_path,
                                    "~/.local/share/WSJT-X/wsjtx_log.adi"),
+            },
+            "mshv": {
+                "enabled": self._mshv_enabled.isChecked(),
+                "host": self._text(self._mshv_host, "0.0.0.0"),
+                "port": self._mshv_port.value(),
+            },
+            "mshv_adif": {
+                "enabled": self._mshv_adif_enabled.isChecked(),
+                "path": self._text(self._mshv_adif_path,
+                                   "~/MSHV/log/mshvlog.adi"),
             },
             "fldigi": {
                 "enabled": self._fldigi_enabled.isChecked(),

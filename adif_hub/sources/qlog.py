@@ -273,17 +273,21 @@ class QlogSource(BaseSource):
                             # First-ever run: import full history
                             self._set_status(SourceStatus.CONNECTING,
                                              "Lade History…")
-                            cur = conn.execute(_QUERY_NEW, (0,))
-                            count = 0
-                            for row in cur:
-                                cid = row["id"]
-                                self._last_id = max(self._last_id, cid)
-                                self._hashes[cid] = _row_hash(row)
-                                qso = _row_to_qso(row)
-                                qso._live = False
-                                self.hub.post(qso)
-                                count += 1
-                            log.info("QLog: %d historische QSOs geladen", count)
+                            self._begin_loading()
+                            try:
+                                cur = conn.execute(_QUERY_NEW, (0,))
+                                count = 0
+                                for row in cur:
+                                    cid = row["id"]
+                                    self._last_id = max(self._last_id, cid)
+                                    self._hashes[cid] = _row_hash(row)
+                                    qso = _row_to_qso(row)
+                                    qso._live = False
+                                    self.hub.post(qso)
+                                    count += 1
+                                log.info("QLog: %d historische QSOs geladen", count)
+                            finally:
+                                self._end_loading()
 
                     self._set_active()
 

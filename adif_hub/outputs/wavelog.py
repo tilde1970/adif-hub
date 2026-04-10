@@ -2,6 +2,18 @@
 
 API endpoint: POST {base_url}/index.php/api/qso
 Docs: https://docs.wavelog.org/
+
+Initial-sync strategy
+---------------------
+Wavelog provides no public GET endpoint to list uploaded QSOs.  To avoid
+re-uploading the entire log on every restart we maintain a local SQLite
+tracking DB (~/.local/share/adif_hub/wavelog_uploaded.db) that records a
+key for every QSO successfully acknowledged by Wavelog.
+
+On startup, once all sources have finished their initial bulk-import, we
+compute the diff between the hub store and the tracking DB and enqueue only
+the missing QSOs.  Live QSOs arriving afterwards go straight into the queue
+(and are skipped if the key is already tracked).
 """
 
 from __future__ import annotations
@@ -9,10 +21,14 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import re
+import sqlite3
 import ssl
 import threading
+import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 from ..core.adif_parser import AdifWriter
 from ..core.hub import AdifHub, SourceStatus
@@ -21,6 +37,14 @@ from .base import BaseOutput
 
 log = logging.getLogger(__name__)
 
+# How long to wait between successful uploads to avoid triggering rate limits.
+_INTER_UPLOAD_DELAY = 0.3   # seconds
+
+# Fallback wait time if a 429 response contains no parsable "Try again in N"
+_DEFAULT_RATE_LIMIT_WAIT = 60  # seconds
+
+_STATE_DIR = Path.home() / ".local" / "share" / "adif_hub"
+
 
 def _make_ssl_context(verify: bool) -> ssl.SSLContext:
     ctx = ssl.create_default_context()
@@ -28,6 +52,37 @@ def _make_ssl_context(verify: bool) -> ssl.SSLContext:
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
     return ctx
+
+
+def _parse_retry_after(text: str) -> int:
+    """Extract seconds from a '…Try again in N seconds…' message."""
+    m = re.search(r"(\d+)\s+second", text, re.IGNORECASE)
+    return int(m.group(1)) if m else _DEFAULT_RATE_LIMIT_WAIT
+
+
+def _qso_key(qso: QSO) -> str:
+    """Stable string key identifying a QSO for deduplication.
+
+    Normalises time/date regardless of whether they are stored as Python
+    date/time objects (store QSOs) or plain strings (ADIF-parsed QSOs).
+    """
+    call = str(qso.call or "").upper().strip()
+
+    date_val = qso.qso_date or ""
+    if hasattr(date_val, "strftime"):
+        date_str = date_val.strftime("%Y%m%d")
+    else:
+        date_str = str(date_val).replace("-", "")[:8].strip()
+
+    time_val = qso.time_on or ""
+    if hasattr(time_val, "strftime"):
+        time_str = time_val.strftime("%H%M")
+    else:
+        time_str = str(time_val).replace(":", "")[:4].strip()
+
+    band = str(qso.band or "").lower().strip()
+    mode = str(qso.mode or "").upper().strip()
+    return "|".join([call, date_str, time_str, band, mode])
 
 
 class WavelogOutput(BaseOutput):
@@ -48,33 +103,211 @@ class WavelogOutput(BaseOutput):
         self.station_profile_id = station_profile_id
         self.verify_ssl = verify_ssl
         self.timeout = timeout
+
         self._queue: queue.Queue[QSO] = queue.Queue()
         self._uploaded = 0
+        self._track_lock = threading.Lock()
+        self._track_conn = self._open_tracking_db()
+
         self._set_status(SourceStatus.ACTIVE,
                          self.base_url.replace("https://", "").replace("http://", ""))
+
         self._thread = threading.Thread(
             target=self._worker, name="wavelog-uploader", daemon=True
         )
         self._thread.start()
+
+        # Schedule diff-sync once all sources have finished loading.
+        hub.on_loading_complete(self._schedule_initial_sync)
+
+    # ------------------------------------------------------------------
+    # Tracking DB
+    # ------------------------------------------------------------------
+
+    def _open_tracking_db(self) -> sqlite3.Connection:
+        _STATE_DIR.mkdir(parents=True, exist_ok=True)
+        db_path = _STATE_DIR / "wavelog_uploaded.db"
+        conn = sqlite3.connect(str(db_path), check_same_thread=False)
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS uploaded (key TEXT PRIMARY KEY)"
+        )
+        conn.commit()
+        return conn
+
+    def _is_uploaded(self, qso: QSO) -> bool:
+        key = _qso_key(qso)
+        with self._track_lock:
+            row = self._track_conn.execute(
+                "SELECT 1 FROM uploaded WHERE key = ?", (key,)
+            ).fetchone()
+        return row is not None
+
+    def _mark_uploaded(self, qso: QSO) -> None:
+        key = _qso_key(qso)
+        with self._track_lock:
+            self._track_conn.execute(
+                "INSERT OR IGNORE INTO uploaded (key) VALUES (?)", (key,)
+            )
+            self._track_conn.commit()
+        # Feed upload status back into the store so the table column turns green.
+        from copy import copy as _copy
+        status_qso = _copy(qso)
+        status_qso.wavelog_qso_upload_status = "Y"
+        status_qso._live = False
+        status_qso._from_update = True
+        self.hub.post(status_qso)
+
+    def _tracking_db_empty(self) -> bool:
+        with self._track_lock:
+            row = self._track_conn.execute(
+                "SELECT 1 FROM uploaded LIMIT 1"
+            ).fetchone()
+        return row is None
+
+    # ------------------------------------------------------------------
+    # Properties / label
+    # ------------------------------------------------------------------
+
+    def set_enabled(self, enabled: bool) -> None:
+        super().set_enabled(enabled)  # drains queue + sets INACTIVE status
+        if enabled:
+            self._set_active(f"{self._uploaded} hochgeladen")
 
     @property
     def label(self) -> str:
         host = self.base_url.replace("https://", "").replace("http://", "")
         return f"Wavelog ({host})"
 
+    # ------------------------------------------------------------------
+    # Initial diff-sync
+    # ------------------------------------------------------------------
+
+    def _schedule_initial_sync(self) -> None:
+        """Run after all sources have finished loading.
+
+        If the tracking DB is empty (first run / DB deleted), we cannot
+        know what is already in Wavelog.  A full upload would create
+        thousands of duplicates.  Instead we pause and ask the user to
+        import a Wavelog ADIF export via Tools → Wavelog ADIF-Baseline.
+
+        Once the tracking DB has entries we compute the diff and upload
+        only the QSOs that are missing.
+        """
+        try:
+            if not self._enabled:
+                return
+            if self._tracking_db_empty():
+                store_count = len(self.hub.store.get_all())
+                if store_count > 0:
+                    log.warning(
+                        "Wavelog: Tracking-DB leer und %d QSO(s) im Store. "
+                        "Bitte ADIF-Export aus Wavelog einspielen "
+                        "(Tools → Wavelog ADIF-Baseline einspielen…).",
+                        store_count,
+                    )
+                    self._set_status(
+                        SourceStatus.ERROR,
+                        "Baseline fehlt — bitte Wavelog ADIF einspielen (Tools-Menü)",
+                    )
+                    return
+                # Store is also empty — nothing to sync yet
+                log.info("Wavelog: Store leer, kein Sync nötig")
+                self._set_active("Bereit")
+                return
+
+            all_qsos = self.hub.store.get_all()
+            pending = [q for q in all_qsos if not self._is_uploaded(q)]
+            if not pending:
+                log.info("Wavelog initial sync: alle QSOs bereits hochgeladen")
+                self._set_active(f"{self._uploaded} hochgeladen")
+                return
+            log.info("Wavelog initial sync: %d QSO(s) werden hochgeladen", len(pending))
+            self._set_status(SourceStatus.CONNECTING,
+                             f"Sync: {len(pending)} QSO(s) ausstehend…")
+            for qso in pending:
+                self._queue.put(qso)
+        except Exception:
+            log.exception("Wavelog initial sync error")
+
+    def import_adif_baseline(self, file_path: str | Path) -> int:
+        """Mark every QSO in *file_path* (a Wavelog ADIF export) as already
+        uploaded.  Returns the number of QSOs marked.
+
+        Call this once from the GUI when the user imports a Wavelog ADIF
+        export on first run.  Afterwards ``_schedule_initial_sync`` will
+        compute the diff and only upload genuinely missing QSOs.
+        """
+        from ..core.adif_parser import AdifParser
+        from pathlib import Path as _Path
+        count = 0
+        keys: list[str] = []
+        for qso in AdifParser.stream_file(_Path(file_path)):
+            if qso.call:
+                keys.append(_qso_key(qso))
+                count += 1
+        if keys:
+            with self._track_lock:
+                # Clear first so stale keys from previous format don't linger.
+                self._track_conn.execute("DELETE FROM uploaded")
+                self._track_conn.executemany(
+                    "INSERT OR IGNORE INTO uploaded (key) VALUES (?)",
+                    [(k,) for k in keys],
+                )
+                self._track_conn.commit()
+        log.info("Wavelog baseline: %d QSOs aus %s markiert", count, file_path)
+        # Update wavelog_qso_upload_status = "Y" in the hub store for every
+        # QSO whose key is in the baseline so the table column turns green.
+        if keys:
+            key_set = set(keys)
+            from copy import copy as _copy
+            for qso in self.hub.store.get_all():
+                if _qso_key(qso) in key_set:
+                    status_qso = _copy(qso)
+                    status_qso.wavelog_qso_upload_status = "Y"
+                    status_qso._live = False
+                    status_qso._from_update = True
+                    self.hub.post(status_qso)
+        # Trigger diff-sync (uploads only QSOs missing from the baseline).
+        threading.Thread(
+            target=self._schedule_initial_sync,
+            name="wavelog-initial-sync",
+            daemon=True,
+        ).start()
+        return count
+
+    # ------------------------------------------------------------------
+    # Public handle (called by hub for every dispatched QSO)
+    # ------------------------------------------------------------------
+
     def handle(self, qso: QSO) -> None:
-        # Don't re-upload QSOs that were already uploaded (merged updates,
-        # history loads).  Only genuinely new live QSOs go to Wavelog.
         if not qso._live:
             return
+        if self._is_uploaded(qso):
+            log.debug("Wavelog: already uploaded, skipping: %s", qso)
+            return
         self._queue.put(qso)
+
+    # ------------------------------------------------------------------
+    # Upload worker
+    # ------------------------------------------------------------------
 
     def _worker(self) -> None:
         while True:
             qso = self._queue.get()
-            self._post(qso)
+            if not self._enabled:
+                continue   # dropped — queue was drained but race; discard
+            while True:
+                result = self._post(qso)
+                if result == "rate_limited":
+                    # _post already slept; retry the same QSO
+                    continue
+                if result in ("ok", "duplicate"):
+                    self._mark_uploaded(qso)
+                time.sleep(_INTER_UPLOAD_DELAY)
+                break
 
-    def _post(self, qso: QSO) -> None:
+    def _post(self, qso: QSO) -> str:
+        """Try to upload one QSO.  Returns 'ok', 'duplicate', 'rate_limited', or 'error'."""
         self._set_status(SourceStatus.CONNECTING, "Sende…")
         adif_string = AdifWriter.record(qso).strip()
         payload = json.dumps({
@@ -106,15 +339,15 @@ class WavelogOutput(BaseOutput):
         except ssl.SSLError as exc:
             log.error("Wavelog SSL error: %s", exc)
             self._set_error(f"SSL: {exc}")
-            return
+            return "error"
         except OSError as exc:
             log.error("Wavelog connection error: %s", exc)
             self._set_error(str(exc))
-            return
+            return "error"
 
-        self._handle_response(http_status, body, qso)
+        return self._handle_response(http_status, body, qso)
 
-    def _handle_response(self, http_status: int, body: str, qso: QSO) -> None:
+    def _handle_response(self, http_status: int, body: str, qso: QSO) -> str:
         try:
             data = json.loads(body)
             status_str = str(data.get("status", "")).lower()
@@ -122,6 +355,16 @@ class WavelogOutput(BaseOutput):
             data = {}
             status_str = ""
 
+        # ── 429 Rate limit ────────────────────────────────────────────────────
+        if http_status == 429:
+            wait = _parse_retry_after(body)
+            log.warning("Wavelog rate-limited — waiting %d s before retry", wait)
+            self._set_status(SourceStatus.CONNECTING,
+                             f"Rate-limit, warte {wait} s…")
+            time.sleep(wait)
+            return "rate_limited"
+
+        # ── 200/201 success ───────────────────────────────────────────────────
         if http_status in (200, 201) and status_str not in ("failed", "error", "abort"):
             self._uploaded += 1
             if status_str == "duplicate":
@@ -129,13 +372,23 @@ class WavelogOutput(BaseOutput):
             else:
                 log.info("Wavelog: logged %s", qso)
             self._set_active(f"{self._uploaded} hochgeladen")
-        else:
-            messages = data.get("messages", [])
-            reason = (
-                data.get("reason")
-                or data.get("message")
-                or "; ".join(m for m in messages if m)
-                or body[:200]
-            )
-            log.error("Wavelog upload failed (HTTP %d): %s", http_status, reason)
-            self._set_error(f"HTTP {http_status}: {reason[:100]}")
+            return "ok"
+
+        # ── 400 / other errors ────────────────────────────────────────────────
+        messages = data.get("messages", [])
+        reason = (
+            data.get("reason")
+            or data.get("message")
+            or "; ".join(m for m in messages if m)
+            or body[:200]
+        )
+
+        # Wavelog returns 400 for duplicates in some versions — mark as done
+        if http_status == 400 and "duplicate" in reason.lower():
+            log.debug("Wavelog: duplicate skipped (HTTP 400): %s", reason.strip())
+            self._set_active(f"{self._uploaded} hochgeladen")
+            return "duplicate"
+
+        log.error("Wavelog upload failed (HTTP %d): %s", http_status, reason)
+        self._set_error(f"HTTP {http_status}: {reason[:100]}")
+        return "error"

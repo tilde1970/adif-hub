@@ -15,22 +15,24 @@ from pathlib import Path
 from typing import Callable
 
 from .qso import QSO
-from .store import _GENERIC_MODES
+from .store import _GENERIC_MODES, _MODE_ALIASES
 
 log = logging.getLogger(__name__)
 
-
 def _normalize_mode(qso: QSO) -> None:
-    """Promote MODE=DATA/MFSK + SUBMODE=FT8 → MODE=FT8.
+    """Normalise the MODE field before dedup.
 
-    Some loggers (e.g. LoTW) export a generic parent mode with the
-    specific name in SUBMODE.  Promote SUBMODE to MODE so that
-    deduplication against WSJT-X records (which use MODE=FT8 directly)
-    works correctly.
+    1. Promote MODE=DATA/MFSK + SUBMODE=FT8 → MODE=FT8 (LoTW style).
+    2. Map known non-standard / program-specific synonyms to the canonical
+       ADIF mode name so that records from different sources merge correctly.
     """
     if qso.mode.upper() in _GENERIC_MODES and qso.submode:
         qso.mode = qso.submode
         qso.submode = ""
+
+    canonical = _MODE_ALIASES.get(qso.mode.upper())
+    if canonical:
+        qso.mode = canonical
 
 _DEFAULT_DB = Path.home() / ".local" / "share" / "adif_hub" / "qsos.db"
 
@@ -64,6 +66,19 @@ class AdifHub:
         self._worker: threading.Thread | None = None
         self._running = False
         self._lock = threading.Lock()
+        # Loading barrier — tracks sources that are still bulk-importing history.
+        # Outputs can register a callback via on_loading_complete() to be notified
+        # once the last source finishes its initial load.
+        self._loading_sources: set[str] = set()
+        self._loading_done_cbs: list[Callable[[], None]] = []
+        self._loading_progress_cbs: list[Callable[[int, int], None]] = []
+        self._loading_total: int = 0
+        self._loading_done_count: int = 0
+        # Per-tier tracking: each tier fires on_tier_complete() once all its
+        # sources have called end_loading().  Tier 2 sources wait for tier 1
+        # and tier 3 sources wait for all via on_loading_complete().
+        self._tier_loading: dict[int, set[str]] = {}
+        self._tier_complete_cbs: dict[int, list[Callable[[], None]]] = {}
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -146,6 +161,99 @@ class AdifHub:
 
     def get_output_status(self, output_id: str) -> tuple[SourceStatus, str]:
         return self._output_status.get(output_id, (SourceStatus.INACTIVE, ""))
+
+    # ------------------------------------------------------------------
+    # Loading barrier
+    # ------------------------------------------------------------------
+
+    def begin_loading(self, source_id: str) -> None:
+        """Called by a source before it starts bulk-importing historical data."""
+        from .store import _source_tier
+        tier = _source_tier(source_id)
+        progress_cbs: list[Callable[[int, int], None]] = []
+        with self._lock:
+            self._loading_sources.add(source_id)
+            self._tier_loading.setdefault(tier, set()).add(source_id)
+            self._loading_total += 1
+            total = self._loading_total
+            done = self._loading_done_count
+            progress_cbs = list(self._loading_progress_cbs)
+        log.debug("Loading started: %s tier=%d (%d active)",
+                  source_id, tier, len(self._loading_sources))
+        for cb in progress_cbs:
+            try:
+                cb(done, total)
+            except Exception:
+                log.exception("Loading progress callback error")
+
+    def end_loading(self, source_id: str) -> None:
+        """Called by a source once its initial bulk-import is complete."""
+        from .store import _source_tier
+        tier = _source_tier(source_id)
+        fire: list[Callable[[], None]] = []
+        tier_fire: list[Callable[[], None]] = []
+        progress_cbs: list[Callable[[int, int], None]] = []
+        with self._lock:
+            self._loading_sources.discard(source_id)
+            self._tier_loading.get(tier, set()).discard(source_id)
+            self._loading_done_count += 1
+            total = self._loading_total
+            done = self._loading_done_count
+            progress_cbs = list(self._loading_progress_cbs)
+            log.debug("Loading done: %s tier=%d (%d remaining)",
+                      source_id, tier, len(self._loading_sources))
+            if not self._tier_loading.get(tier):
+                tier_fire = list(self._tier_complete_cbs.pop(tier, []))
+            if not self._loading_sources:
+                fire = list(self._loading_done_cbs)
+                self._loading_done_cbs.clear()
+        for cb in progress_cbs:
+            try:
+                cb(done, total)
+            except Exception:
+                log.exception("Loading progress callback error")
+        for cb in tier_fire:
+            threading.Thread(target=cb, daemon=True,
+                             name=f"tier-{tier}-complete-cb").start()
+        for cb in fire:
+            threading.Thread(target=cb, daemon=True,
+                             name="loading-complete-cb").start()
+
+    @property
+    def is_loading(self) -> bool:
+        """True while at least one source is still in its initial load phase."""
+        with self._lock:
+            return bool(self._loading_sources)
+
+    def on_tier_complete(self, tier: int, cb: Callable[[], None]) -> None:
+        """Register *cb* to be called once all tier-*tier* sources finish loading.
+
+        Fires immediately (in a daemon thread) when no tier-*tier* source has
+        registered any loading activity — i.e. when the tier is already done or
+        was never active.
+        """
+        with self._lock:
+            if self._tier_loading.get(tier):
+                self._tier_complete_cbs.setdefault(tier, []).append(cb)
+                return
+        threading.Thread(target=cb, daemon=True,
+                         name=f"tier-{tier}-complete-cb").start()
+
+    def on_loading_complete(self, cb: Callable[[], None]) -> None:
+        """Register *cb* to be called (in a daemon thread) once all sources
+        have finished their initial load.  If no loading is active right now,
+        *cb* is called immediately in a daemon thread."""
+        with self._lock:
+            if self._loading_sources:
+                self._loading_done_cbs.append(cb)
+                return
+        threading.Thread(target=cb, daemon=True,
+                         name="loading-complete-cb").start()
+
+    def on_loading_progress(self, cb: Callable[[int, int], None]) -> None:
+        """Register *cb(done, total)* called on every begin/end_loading event."""
+        with self._lock:
+            self._loading_progress_cbs.append(cb)
 
     # ------------------------------------------------------------------
     # Worker

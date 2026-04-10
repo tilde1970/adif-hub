@@ -2,86 +2,96 @@
 
 Zentraler ADIF-Aggregator für Amateur-Funk-Logging unter Linux und Windows, geschrieben in Python mit einer PyQt6-GUI.
 
-Sammelt QSOs aus mehreren Quellen in Echtzeit, normalisiert sie in ein gemeinsames Datenmodell und leitet sie gleichzeitig an mehrere Ausgaben weiter. Alle QSOs werden in einer lokalen SQLite-Datenbank gespeichert und können jederzeit als vollständige ADIF-Datei exportiert werden.
+Sammelt QSOs aus mehreren Quellen gleichzeitig (Radio-Software, Logbuch-Programme, Online-Dienste), normalisiert sie in ein gemeinsames Datenmodell, führt Duplikate zusammen und leitet sie an mehrere Ausgaben weiter. Alle QSOs werden in einer lokalen SQLite-Datenbank gespeichert.
+
+Eine vollständige Bedienungsanleitung steht in **[HILFE.md](HILFE.md)**.
 
 ---
 
 ## Quellen (Sources)
 
-| Quelle | Transport | Hinweise |
-|--------|-----------|----------|
-| **WSJT-X** | UDP | Dekodiert `QSO Logged`-Pakete (Schema v2) |
-| **WSJT-X ADIF** | Datei-Watch | Liest `wsjtx_log.adi` laufend mit |
-| **FLdigi** | Datei-Watch | Verfolgt `~/.fldigi/logs/fldigi.adif` auf neue Einträge |
-| **CQRLOG** | MySQL-Poll | Liest `cqrlog_main` via `pymysql` |
-| **QLog** | SQLite-Poll | Liest QLog-Datenbank (read-only); erkennt Feldänderungen und synchronisiert sie zurück |
-| **Log4OM 2** | SQLite-Poll | Liest Log4OM-Datenbank mit automatischer Tabellen- und Spaltenerkennung |
-| **ADIF-Dateien** | Import/Watch | Einmaliger Bulk-Import oder kontinuierliches Mitlesen |
-| **LoTW** | HTTPS API | Ruft bestätigte QSLs periodisch ab |
-| **eQSL** | HTTPS API | Ruft eingehende QSLs periodisch ab |
-| **QRZ.com Logbook** | HTTPS API | Ruft das QRZ.com-Logbuch periodisch ab |
+| Quelle | Transport | Tier | Hinweise |
+|--------|-----------|------|---------|
+| **WSJT-X** | UDP | 1 | Dekodiert `QSO Logged`-Pakete (Schema v2) in Echtzeit |
+| **WSJT-X ADIF** | Datei-Watch | 1 | Liest `wsjtx_log.adi` kontinuierlich mit |
+| **MSHV** | UDP | 1 | Identisches Protokoll wie WSJT-X (VHF/Schwachlicht) |
+| **MSHV ADIF** | Datei-Watch | 1 | Liest `~/MSHV/log/mshvlog.adi` kontinuierlich mit |
+| **FLdigi** | Datei-Watch | 1 | Verfolgt `~/.fldigi/logs/fldigi.adif` |
+| **QLog** | SQLite-Poll | 2 | Liest QLog-DB read-only; erkennt Feldänderungen |
+| **Log4OM 2** | SQLite-Poll | 2 | Automatische Tabellen- und Spaltenerkennung |
+| **CQRLOG** | MySQL-Poll | 2 | Liest `cqrlog_main` via `pymysql` |
+| **ADIF-Dateien** | Import/Watch | 1 | Einmaliger Bulk-Import oder kontinuierliches Mitlesen |
+| **LoTW** | HTTPS API | 3 | Ruft bestätigte QSLs periodisch ab (gedrosselt) |
+| **eQSL** | HTTPS API | 3 | Ruft eingehende QSLs periodisch ab (gedrosselt) |
+| **Club Log** | HTTPS API | 3 | Synchronisiert Upload-Status (gedrosselt) |
+| **QRZ.com Logbook** | HTTPS API | 3 | Ruft das QRZ.com-Logbuch periodisch ab (gedrosselt) |
+
+Tier 1 = höchste Daten-Autorität (Radio-Software), Tier 3 = niedrigste (Online-Dienste).
+Online-Quellen (Tier 3) werden nach dem ersten Abruf gedrosselt: nach einem erfolgreichen Abruf wartet die Quelle mindestens `poll_hours` Stunden — auch nach einem Neustart.
 
 ## Ausgaben (Outputs)
 
 | Ausgabe | Beschreibung |
 |---------|--------------|
-| **ADIF-Datei** | Hängt jedes neue QSO an eine `.adi`-Datei an |
+| **ADIF-Datei** | Hängt jedes neue QSO an eine `.adi`-Datei an (oder: manueller Export-Modus) |
 | **UDP-Feed** | Sendet jedes QSO als ADIF-Record via UDP (z. B. für GridTracker) |
-| **UAAC-Export** | Pflegt eine UAAC-kompatible ADIF-Datei (optional: Mindestanzahl Quellen) |
+| **UAAC-Export** | UAAC-kompatible ADIF-Datei (optional: Mindestanzahl Quellen) |
 | **LoTW Upload** | Batch-Upload via `tqsl` (Linux & Windows) |
-| **Wavelog** | Echtzeit-Upload an eine Wavelog-Instanz via REST-API |
+| **Wavelog** | Echtzeit-Upload via REST-API |
 | **QRZ.com Upload** | Echtzeit-Upload ins QRZ.com-Logbuch |
 | **Club Log Upload** | Echtzeit-Upload via Club Log Real-Time API |
 | **HamQTH Upload** | Echtzeit-Upload via HamQTH |
 | **HamLog.eu Upload** | Echtzeit-Upload via HamLog.eu API |
 
-## QSOs nach QLog übertragen
+---
 
-ADIF Hub kann QSOs direkt in QLog's SQLite-Datenbank schreiben — ohne ADIF-Datei-Umweg.
+## GUI-Funktionen
 
-### Einzelne oder mehrere QSOs übertragen
+### QSO-Tabelle
+- Alle ADIF-Felder als wählbare Spalten (Werkzeuge → Spalten…)
+- Drag & Drop Spaltenreihenfolge, persistente Spaltenbreiten
+- **Farbige Source-Badges** in der Source-Spalte: `WX` `WA` `QL` `LT` `EQ` … mit Tier-Farbcodierung und Hover-Tooltip
+- **QSL-Status-Farben**: Grün=Y, Amber=R, Grau=N, Rot=I für alle QSL-Statusfelder
+- Volltextsuche / Filter
+- Sortierung nach beliebiger Spalte
 
-1. QSOs in der Tabelle markieren (Mehrfachauswahl mit `Strg` oder `Shift`)
-2. Rechtsklick → **In QLog schreiben**
-3. Optional: Checkbox „Backup erstellen" aktiviert vor dem Schreiben eine timestampte Sicherungskopie (`qlog_backup_YYYYMMDD_HHMMSS.db`)
+### Rechtsklick-Menü
+- **Felder löschen** — einzelne Felder eines QSOs leeren
+- **Zeilen zusammenführen** (bei genau 2 ausgewählten QSOs) — Keeper wählen, Felder einzeln entscheiden
+- **In QLog schreiben** — direkt in QLog-SQLite exportieren (optional mit DB-Backup)
+- **Rufzeichen nachschlagen** — fehlende Felder aus QRZ.com XML-API oder HamQTH befüllen
+- **QSO löschen**
 
-### Verhalten beim Schreiben
+### Quellen-Panel
+- Farbige Status-Punkte (grün=aktiv, amber=verbindet, grau=inaktiv, rot=Fehler)
+- Klick auf Schaltfläche: Quelle ein-/ausschalten (Zustand wird gespeichert)
+- Relativer Zeitstempel des letzten Empfangs
+- ↓-Schaltfläche bei Datei-Ausgaben: sofort schreiben
 
-| Fall | Ergebnis |
-|------|----------|
-| QSO noch nicht in QLog | Neu eingefügt (alle verfügbaren Felder) |
-| QSO vorhanden, Felder fehlen | Fehlende Felder ergänzt (z. B. Name, QTH, QSL-Status) |
-| QSO vorhanden, alle Felder gesetzt | Übersprungen — keine Änderung nötig |
+### Log-Viewer
+- **Hilfe → Log anzeigen…** (`Strg+L`)
+- Zeigt alle Meldungen seit Programmstart + neue Meldungen live
+- Farbcodierung nach Level: DEBUG=grau, INFO=weiß, WARNING=gelb, ERROR=rot
 
-### Wichtig: QLog nach dem Schreiben neu starten
-
-QLog liest seine Datenbank beim Programmstart vollständig ein und cached sie im Speicher. **Änderungen die ADIF Hub schreibt, werden erst nach einem QLog-Neustart in der QLog-Tabelle sichtbar.** Die Daten sind sofort korrekt in der Datenbank gespeichert — `sqlite3 qlog.db "SELECT name, qth FROM contacts WHERE callsign='XY1ZZ'"` zeigt dies — aber QLog aktualisiert seine Tabellenansicht erst beim nächsten Start.
-
-### Alle QSOs auf einmal übertragen (z. B. nach Portabeleinsatz)
-
-1. ADIF Hub starten — alle Quellen sammeln und zusammenführen die QSOs
-2. **Strg+A** um alle QSOs in der Tabelle auszuwählen
-3. Rechtsklick → **In QLog schreiben** (mit Backup empfohlen)
-4. QLog neu starten
-
-### Konfiguration des QLog-Datenbankpfads
-
-Der Standardpfad ist `~/.local/share/hamradio/QLog/qlog.db`. Falls QLog eine andere Datenbankdatei verwendet (z. B. bei Flatpak-Installation), den Pfad unter **Datei → Konfigurieren → QLog** anpassen.
+### Manueller Export
+- ADIF und UAAC können auf `manual: true` gesetzt werden
+- `Strg+E` — alle manuellen Outputs sofort schreiben (vollständiger Store-Snapshot)
 
 ---
 
-## QSL-Status
+## QSOs nach QLog übertragen
 
-Jedes QSO zeigt den QSL-Status farblich an:
+1. QSOs in der Tabelle markieren (`Strg+A` für alle)
+2. Rechtsklick → **In QLog schreiben** (Backup empfohlen)
+3. QLog neu starten (QLog cached seine DB im Speicher)
 
-| Farbe | Bedeutung |
-|-------|-----------|
-| 🟢 Grün | Bestätigt (Y) |
-| 🟡 Amber | Angefragt (R) |
-| ⚫ Grau | Nicht gesendet/empfangen (N) |
-| 🔴 Rot | Ungültig (I) |
+| Fall | Ergebnis |
+|------|----------|
+| QSO noch nicht in QLog | Neu eingefügt |
+| QSO vorhanden, Felder fehlen | Fehlende Felder ergänzt |
+| QSO vorhanden, alle Felder gesetzt | Übersprungen |
 
-Felder: `QSL`, `LoTW`, `eQSL` — jeweils Sent und Received.
+Standardpfad: `~/.local/share/hamradio/QLog/qlog.db` — unter *Konfigurieren → QLog* anpassbar.
 
 ---
 
@@ -117,12 +127,10 @@ python main.py
 ## Anforderungen
 
 - Python 3.11+
-- PyQt6
-- PyYAML
+- PyQt6 ≥ 6.4
+- PyYAML ≥ 6.0
 - `pymysql` *(optional, nur für CQRLOG)*
 - `tqsl` Binary *(optional, nur für LoTW-Upload)*
-  - Linux: im PATH (`sudo apt install tqsl` o. ä.)
-  - Windows: wird automatisch unter `Program Files (x86)\ARRL\tQSL\` gesucht
 
 ---
 
@@ -135,24 +143,26 @@ mkdir -p ~/.config/adif_hub
 cp config/config.yaml ~/.config/adif_hub/config.yaml
 ```
 
-Die Konfigurationsdatei liegt unter `~/.config/adif_hub/config.yaml` (Linux) bzw. `C:\Users\<Name>\.config\adif_hub\config.yaml` (Windows).
+Die Konfigurationsdatei liegt unter `~/.config/adif_hub/config.yaml`.
 
-> **Sicherheit:** Passwörter werden im Klartext gespeichert — Dateiberechtigungen eng halten.
+> **Sicherheit:** Passwörter werden im Klartext gespeichert — `chmod 600 ~/.config/adif_hub/config.yaml` empfohlen.
 
-### Aktivierung von Diensten
+**Alle Quellen und Ausgaben starten inaktiv** — die Aktivierung erfolgt über die Schaltflächen im GUI. Der Zustand wird über Neustarts hinweg gespeichert.
 
-**Alle Quellen und Ausgaben starten inaktiv** — unabhängig von `enabled: true` in der Konfiguration. Die Aktivierung erfolgt über die Schaltflächen im GUI. Der Zustand wird automatisch gespeichert und bei jedem Neustart wiederhergestellt.
+### Kommandozeilenoptionen
+
+```
+python main.py [--config PFAD] [--no-gui] [--log-level DEBUG|INFO|WARNING|ERROR]
+```
 
 ### Peer-to-Peer Sync
 
-Zwei ADIF-Hub-Instanzen im LAN können nach einem Portabel-Einsatz synchronisiert werden:
+Zwei ADIF-Hub-Instanzen im LAN synchronisieren:
 
-1. **Einstellungen → Peer Sync** — Sync-Server auf einem Rechner aktivieren
-2. Beim anderen Rechner die IP des ersten als Peer-Host eintragen
-3. Schlüsseldatei `~/.config/adif_hub/sync_key.txt` auf beide Rechner kopieren
-4. **Sync → Jetzt synchronisieren** (`Ctrl+Shift+S`) auslösen
-
-Der Schlüssel wird automatisch beim ersten Start generiert. Ohne übereinstimmenden Schlüssel werden Verbindungen abgelehnt (HTTP 403).
+1. *Konfigurieren → Peer Sync* — Sync-Server aktivieren (Port 7373)
+2. Anderen Rechner als Peer-Host eintragen
+3. `~/.config/adif_hub/sync_key.txt` auf beide Rechner kopieren
+4. **Sync → Jetzt synchronisieren** (`Strg+Shift+S`)
 
 ---
 
@@ -163,23 +173,25 @@ adif_hub/
 ├── core/
 │   ├── qso.py              # Typisierter QSO-Datentyp (ADIF 3.x Felder)
 │   ├── adif_parser.py      # Streaming ADIF Parser + Writer
-│   ├── store.py            # SQLite-Datenbankschicht (Deduplizierung, Merge)
+│   ├── store.py            # SQLite-Schicht (Deduplizierung, Merge, Migration)
 │   ├── hub.py              # Thread-sicherer Event-Bus
 │   └── qlog_writer.py      # QLog-Datenbank-Exporter
 ├── sources/
-│   ├── base.py             # Abstrakte BaseSource (start/stop/status)
+│   ├── base.py             # Abstrakte BaseSource (start/stop/status/throttle)
 │   ├── wsjtx.py            # WSJT-X UDP Listener
+│   ├── mshv.py             # MSHV UDP Listener
 │   ├── fldigi.py           # FLdigi Datei-Tail
 │   ├── cqrlog.py           # CQRLOG MySQL Poller
 │   ├── qlog.py             # QLog SQLite Poller
 │   ├── adif_file.py        # ADIF-Datei Import/Watch
-│   ├── lotw_eqsl.py        # LoTW + eQSL API Poller
-│   ├── qrz_logbook.py      # QRZ.com Logbuch Poller
+│   ├── lotw_eqsl.py        # LoTW + eQSL API Poller (mit Throttling)
+│   ├── qrz_logbook.py      # QRZ.com Logbuch Poller (mit Throttling)
+│   ├── clublog.py          # Club Log Sync-Poller (mit Throttling)
 │   └── log4om.py           # Log4OM 2 SQLite Poller
 ├── outputs/
-│   ├── adif_writer.py      # ADIF-Datei Ausgabe
+│   ├── adif_writer.py      # ADIF-Datei Ausgabe (auto/manuell)
 │   ├── udp_feed.py         # Echtzeit UDP Broadcast
-│   ├── uaac.py             # UAAC ADIF Export
+│   ├── uaac.py             # UAAC ADIF Export (auto/manuell, Debounce)
 │   ├── lotw_upload.py      # LoTW Upload via tqsl
 │   ├── wavelog.py          # Wavelog REST API Upload
 │   ├── qrz_upload.py       # QRZ.com Logbuch Upload
@@ -188,10 +200,12 @@ adif_hub/
 │   └── hamlogeu_upload.py  # HamLog.eu Upload
 ├── sync/
 │   └── peer.py             # Peer-to-Peer LAN Sync (HTTP + HMAC)
+├── utils/
+│   └── callsign_lookup.py  # QRZ.com + HamQTH XML-API Lookup
 ├── gui/
-│   ├── main_window.py      # Hauptfenster, Tray-Icon, Menü
-│   ├── status_widget.py    # Ampel-Statusanzeigen
-│   └── config_dialog.py    # Konfigurationsdialog (14 Tabs)
+│   ├── main_window.py      # Hauptfenster, Tray-Icon, Menü, Log-Viewer
+│   ├── status_widget.py    # Status-Punkte + Quellen-Panel
+│   └── config_dialog.py    # Konfigurationsdialog
 ├── resources/
 │   └── icon.py             # Programmatisch erzeugtes App-Icon
 └── builder.py              # Baut Sources/Outputs aus Konfiguration
@@ -199,7 +213,7 @@ adif_hub/
 
 ---
 
-## Tests ausführen
+## Tests
 
 ```bash
 .venv/bin/pytest tests/ -v
