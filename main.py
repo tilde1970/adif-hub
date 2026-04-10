@@ -130,6 +130,9 @@ def main() -> None:
         log.info("Running headless — press Ctrl+C to stop")
         for source in sources:
             source.start()
+        # Activate outputs (triggers deferred initial sync for outputs like Wavelog).
+        for output in outputs:
+            output.set_enabled(True)
         try:
             import time
             while True:

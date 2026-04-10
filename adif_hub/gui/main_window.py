@@ -1519,7 +1519,9 @@ class MainWindow(QMainWindow):
             status, detail = self.hub.get_output_status(output.output_id)
             self._output_panel.update_source(output.output_id, status, detail)
 
-            if not initially_enabled:
+            if initially_enabled:
+                output.set_enabled(True)   # triggers deferred initial sync (e.g. Wavelog)
+            else:
                 try:
                     self.hub.remove_output(output.handle)
                 except ValueError:

@@ -108,6 +108,7 @@ class WavelogOutput(BaseOutput):
         self._uploaded = 0
         self._track_lock = threading.Lock()
         self._track_conn = self._open_tracking_db()
+        self._sync_scheduled = False   # becomes True once on_loading_complete is registered
 
         self._set_status(SourceStatus.ACTIVE,
                          self.base_url.replace("https://", "").replace("http://", ""))
@@ -117,8 +118,11 @@ class WavelogOutput(BaseOutput):
         )
         self._thread.start()
 
-        # Schedule diff-sync once all sources have finished loading.
-        hub.on_loading_complete(self._schedule_initial_sync)
+        # Initial diff-sync is deliberately NOT registered here.
+        # It is registered by set_enabled(True) — called by the GUI after it has
+        # applied the saved enabled/disabled state — so a user-disabled Wavelog
+        # output never starts syncing in the background.
+        # In headless mode main.py calls set_enabled(True) explicitly.
 
     # ------------------------------------------------------------------
     # Tracking DB
@@ -172,6 +176,13 @@ class WavelogOutput(BaseOutput):
         super().set_enabled(enabled)  # drains queue + sets INACTIVE status
         if enabled:
             self._set_active(f"{self._uploaded} hochgeladen")
+            if not self._sync_scheduled:
+                self._sync_scheduled = True
+                # Register the diff-sync callback now that we know the output is
+                # actually active.  If sources are already loading the callback
+                # waits; if none are loading it fires on the next end_loading or,
+                # when no sources ever call begin_loading, immediately.
+                self.hub.on_loading_complete(self._schedule_initial_sync)
 
     @property
     def label(self) -> str:
