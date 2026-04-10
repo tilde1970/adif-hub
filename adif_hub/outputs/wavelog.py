@@ -386,6 +386,7 @@ class WavelogOutput(BaseOutput):
         send_qso.wavelog_qso_upload_status = ""
         adif_string = AdifWriter.record(send_qso).strip()
         log.debug("Wavelog ADIF für %s: %s", qso.call, adif_string)
+        self._last_adif = adif_string   # kept for error reporting
         payload = json.dumps({
             "key": self.api_key,
             "station_profile_id": str(self.station_profile_id),
@@ -468,7 +469,9 @@ class WavelogOutput(BaseOutput):
 
         # 500 = transient server error → worker will retry
         if http_status == 500:
-            log.warning("Wavelog HTTP 500 für %s: %s", qso.call, reason)
+            log.warning("Wavelog HTTP 500 für %s: %s\n  ADIF: %s",
+                        qso.call, reason,
+                        getattr(self, "_last_adif", "?"))
             self._set_status(SourceStatus.CONNECTING, f"HTTP 500 — Retry…")
             return "server_error"
 
