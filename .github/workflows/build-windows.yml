@@ -92,7 +92,7 @@ jobs:
           $cmd = @(
             "pyinstaller",
             "--name", "ADIF-Hub",
-            "--onedir",
+            "--onefile",
             "--windowed",
             "--hidden-import", "PyQt6.sip",
             "--hidden-import", "PyQt6.QtSvg",
@@ -103,16 +103,11 @@ jobs:
           $cmd += "main.py"
           & $cmd[0] $cmd[1..$cmd.Length]
 
-      - name: Zip the output
-        shell: pwsh
-        run: |
-          Compress-Archive -Path dist\ADIF-Hub\* -DestinationPath ADIF-Hub-Windows.zip
-
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ADIF-Hub-Windows
-          path: ADIF-Hub-Windows.zip
+          path: dist\ADIF-Hub.exe
 
       - name: Extract release notes from CHANGELOG.md
         if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
@@ -135,6 +130,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
-          files: ADIF-Hub-Windows.zip
+          files: dist/ADIF-Hub.exe
           body_path: release_notes.md
           fail_on_unmatched_files: true
