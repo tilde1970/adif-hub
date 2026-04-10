@@ -193,7 +193,7 @@ class WavelogOutput(BaseOutput):
     # Initial diff-sync
     # ------------------------------------------------------------------
 
-    def _schedule_initial_sync(self) -> None:
+    def _schedule_initial_sync(self, force: bool = False) -> None:
         """Run after all sources have finished loading.
 
         If the tracking DB is empty (first run / DB deleted), we cannot
@@ -203,11 +203,14 @@ class WavelogOutput(BaseOutput):
 
         Once the tracking DB has entries we compute the diff and upload
         only the QSOs that are missing.
+
+        Pass ``force=True`` to skip the empty-DB safety guard (used after
+        an intentional reset via Tools → Wavelog Tracking-DB zurücksetzen).
         """
         try:
             if not self._enabled:
                 return
-            if self._tracking_db_empty():
+            if self._tracking_db_empty() and not force:
                 store_count = len(self.hub.store.get_all())
                 if store_count > 0:
                     log.warning(
@@ -310,6 +313,7 @@ class WavelogOutput(BaseOutput):
         if self._enabled:
             threading.Thread(
                 target=self._schedule_initial_sync,
+                args=(True,),   # force=True: skip the empty-DB safety guard
                 name="wavelog-reset-sync",
                 daemon=True,
             ).start()
