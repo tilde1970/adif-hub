@@ -5,6 +5,14 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach artifact to (e.g. v0.3.0). Leave empty to skip upload."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -35,6 +43,17 @@ jobs:
           pip install pyinstaller
           pip install -r requirements.txt
 
+      - name: Verify version matches tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          VERSION=$(python -c "import tomllib; d=tomllib.load(open('pyproject.toml','rb')); print('v'+d['project']['version'])")
+          if [ "$TAG" != "$VERSION" ]; then
+            echo "::warning::Tag $TAG does not match pyproject.toml version $VERSION"
+          else
+            echo "Tag $TAG matches pyproject.toml version $VERSION ✓"
+          fi
+
       - name: Build with PyInstaller
         run: |
           pyinstaller \
@@ -58,7 +77,6 @@ jobs:
           mkdir -p AppDir/usr/bin
           cp -r dist/ADIF-Hub/* AppDir/usr/bin/
 
-          # Desktop entry
           cat > AppDir/ADIF-Hub.desktop << 'EOF'
           [Desktop Entry]
           Name=ADIF Hub
@@ -68,8 +86,6 @@ jobs:
           Categories=HamRadio;
           EOF
 
-          # Minimal icon (PNG placeholder — replace with real icon if available)
-          cp AppDir/usr/bin/ADIF-Hub AppDir/AppRun 2>/dev/null || true
           cat > AppDir/AppRun << 'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
@@ -77,7 +93,6 @@ jobs:
           EOF
           chmod +x AppDir/AppRun
 
-          # Copy a simple icon (use Python to generate one if the resource exists)
           python - << 'PYEOF'
           import sys
           sys.path.insert(0, '.')
@@ -88,7 +103,6 @@ jobs:
               print("Icon generated.")
           except Exception as e:
               print(f"Icon generation skipped: {e}")
-              # Create minimal 1x1 PNG as fallback
               import struct, zlib
               def png1x1(r,g,b):
                   def chunk(t, d):
@@ -107,8 +121,32 @@ jobs:
           name: ADIF-Hub-Linux
           path: ADIF-Hub-x86_64.AppImage
 
+      - name: Extract release notes from CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+        id: changelog
+        run: |
+          TAG="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}"
+          python - "$TAG" << 'PYEOF'
+          import sys, re, pathlib
+          tag = sys.argv[1]
+          version = tag.lstrip('v')
+          text = pathlib.Path('CHANGELOG.md').read_text()
+          # Match the section for this version
+          pattern = rf'## v{re.escape(version)}.*?(?=\n## |\Z)'
+          m = re.search(pattern, text, re.DOTALL)
+          if m:
+              notes = m.group(0).strip()
+          else:
+              notes = f"Release {tag}"
+          pathlib.Path('release_notes.md').write_text(notes)
+          print(f"Extracted {len(notes)} chars for {tag}")
+          PYEOF
+
       - name: Upload to Release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
           files: ADIF-Hub-x86_64.AppImage
+          body_path: release_notes.md
+          fail_on_unmatched_files: true
