@@ -6,8 +6,6 @@ Sammelt QSOs aus mehreren Quellen gleichzeitig (Radio-Software, Logbuch-Programm
 
 Eine vollständige Bedienungsanleitung steht in **[HILFE.md](HILFE.md)**.
 
-![ADIF Hub Screenshot](docs/screenshot.png)
-
 ---
 
 ## Quellen (Sources)
