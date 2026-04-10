@@ -2,6 +2,8 @@
 
 Zentraler ADIF-Aggregator für Amateur-Funk-Logging unter Linux und Windows, geschrieben in Python mit einer PyQt6-GUI.
 
+![ADIF Hub Screenshot](docs/screenshot.png)
+
 Sammelt QSOs aus mehreren Quellen gleichzeitig (Radio-Software, Logbuch-Programme, Online-Dienste), normalisiert sie in ein gemeinsames Datenmodell, führt Duplikate zusammen und leitet sie an mehrere Ausgaben weiter. Alle QSOs werden in einer lokalen SQLite-Datenbank gespeichert.
 
 Eine vollständige Bedienungsanleitung steht in **[HILFE.md](HILFE.md)**.
