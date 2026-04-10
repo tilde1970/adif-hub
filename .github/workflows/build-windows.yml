@@ -97,7 +97,8 @@ jobs:
             "--hidden-import", "PyQt6.sip",
             "--hidden-import", "PyQt6.QtSvg",
             "--collect-all", "PyQt6",
-            "--add-data", "config/config.yaml;config"
+            "--add-data", "config/config.yaml;config",
+            "--add-data", "HILFE.md;."
           )
           if ($iconArg) { $cmd += $iconArg }
           $cmd += "main.py"
