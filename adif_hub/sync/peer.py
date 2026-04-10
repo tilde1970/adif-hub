@@ -113,7 +113,8 @@ class PeerSyncServer:
 
     def stop(self) -> None:
         if self._server:
-            self._server.shutdown()
+            self._server.shutdown()    # stop serve_forever() loop
+            self._server.server_close()  # close the listening socket
             self._server = None
 
     def _make_handler(self):
