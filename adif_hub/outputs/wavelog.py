@@ -37,11 +37,13 @@ from .base import BaseOutput
 
 log = logging.getLogger(__name__)
 
-# How long to wait between successful uploads to avoid triggering rate limits.
-_INTER_UPLOAD_DELAY = 0.3   # seconds
-
 # Fallback wait time if a 429 response contains no parsable "Try again in N"
 _DEFAULT_RATE_LIMIT_WAIT = 60  # seconds
+
+# Adaptive throttle: on 500 errors the delay is multiplied by this factor
+# (up to _MAX_UPLOAD_DELAY), then halved again after each successful upload.
+_THROTTLE_FACTOR   = 3.0
+_MAX_UPLOAD_DELAY  = 10.0  # seconds
 
 _STATE_DIR = Path.home() / ".local" / "share" / "adif_hub"
 
@@ -96,13 +98,15 @@ class WavelogOutput(BaseOutput):
                  api_key: str,
                  station_profile_id: int = 1,
                  verify_ssl: bool = True,
-                 timeout: float = 15.0) -> None:
+                 timeout: float = 15.0,
+                 upload_delay: float = 1.0) -> None:
         super().__init__(hub, "wavelog")
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.station_profile_id = station_profile_id
         self.verify_ssl = verify_ssl
         self.timeout = timeout
+        self._upload_delay = upload_delay   # base delay; adapts on 500 errors
 
         self._queue: queue.Queue[QSO] = queue.Queue()
         self._uploaded = 0
@@ -335,6 +339,7 @@ class WavelogOutput(BaseOutput):
     # ------------------------------------------------------------------
 
     def _worker(self) -> None:
+        current_delay = self._upload_delay
         while True:
             qso = self._queue.get()
             if not self._enabled:
@@ -356,19 +361,30 @@ class WavelogOutput(BaseOutput):
                     continue
                 if result in ("ok", "duplicate"):
                     self._mark_uploaded(qso)
+                    # Gradually recover toward the base delay after successes
+                    current_delay = max(self._upload_delay,
+                                        current_delay / _THROTTLE_FACTOR)
                 elif result == "server_error":
+                    # Still failing after retries → slow down for next QSOs
+                    current_delay = min(current_delay * _THROTTLE_FACTOR,
+                                        _MAX_UPLOAD_DELAY)
                     log.error(
-                        "Wavelog: %s nach 3 Versuchen übersprungen "
-                        "(Wavelog-Server meldet dauerhaft HTTP 500)",
-                        qso.call,
+                        "Wavelog: %s nach 3 Versuchen übersprungen — "
+                        "Upload-Delay auf %.1f s erhöht",
+                        qso.call, current_delay,
                     )
-                time.sleep(_INTER_UPLOAD_DELAY)
+                time.sleep(current_delay)
                 break
 
     def _post(self, qso: QSO) -> str:
         """Try to upload one QSO.  Returns 'ok', 'duplicate', 'rate_limited', or 'error'."""
         self._set_status(SourceStatus.CONNECTING, "Sende…")
-        adif_string = AdifWriter.record(qso).strip()
+        # Strip internal tracking fields before sending — Wavelog does not
+        # know about wavelog_qso_upload_status and returns HTTP 500 for it.
+        from copy import copy as _copy
+        send_qso = _copy(qso)
+        send_qso.wavelog_qso_upload_status = ""
+        adif_string = AdifWriter.record(send_qso).strip()
         payload = json.dumps({
             "key": self.api_key,
             "station_profile_id": str(self.station_profile_id),

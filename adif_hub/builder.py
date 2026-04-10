@@ -184,6 +184,7 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
             api_key=wl.get("api_key", ""),
             station_profile_id=wl.get("station_profile_id", 1),
             verify_ssl=wl.get("verify_ssl", True),
+            upload_delay=wl.get("upload_delay", 1.0),
         )
         hub.add_output(o.handle)
         outputs.append(o)

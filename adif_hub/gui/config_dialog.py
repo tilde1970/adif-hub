@@ -468,6 +468,17 @@ class ConfigDialog(QDialog):
             "SSL-Zertifikat prüfen  (deaktivieren bei selbstsignierten Zertifikaten)")
         self._out_wl_verify_ssl.setChecked(True)
         wl.addRow(self._out_wl_verify_ssl)
+        from PyQt6.QtWidgets import QDoubleSpinBox
+        self._out_wl_delay = QDoubleSpinBox()
+        self._out_wl_delay.setRange(0.1, 10.0)
+        self._out_wl_delay.setSingleStep(0.5)
+        self._out_wl_delay.setSuffix(" s")
+        self._out_wl_delay.setDecimals(1)
+        self._out_wl_delay.setValue(1.0)
+        self._out_wl_delay.setToolTip(
+            "Pause zwischen zwei Uploads (Standard: 1,0 s).\n"
+            "Bei HTTP-500-Fehlern erhöhen (z.B. 2,0 s).")
+        wl.addRow("Pause zwischen Uploads:", self._out_wl_delay)
         self._wl_test_btn = QPushButton("Verbindung testen")
         self._wl_test_btn.clicked.connect(self._on_test_wavelog)
         wl.addRow(self._wl_test_btn)
@@ -905,6 +916,7 @@ class ConfigDialog(QDialog):
         self._set(self._out_wl_key, wlcfg.get("api_key"))
         self._out_wl_station.setValue(wlcfg.get("station_profile_id", 1))
         self._out_wl_verify_ssl.setChecked(wlcfg.get("verify_ssl", True))
+        self._out_wl_delay.setValue(wlcfg.get("upload_delay", 1.0))
 
         # Peer sync
         sync_cfg = cfg.get("sync", {})
@@ -1035,6 +1047,7 @@ class ConfigDialog(QDialog):
                 "api_key":            self._out_wl_key.text().strip(),
                 "station_profile_id": self._out_wl_station.value(),
                 "verify_ssl":         self._out_wl_verify_ssl.isChecked(),
+                "upload_delay":       self._out_wl_delay.value(),
             },
             "qrz_upload": {
                 "enabled": self._qrz_up_enabled.isChecked(),
