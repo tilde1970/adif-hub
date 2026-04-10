@@ -1400,6 +1400,12 @@ class MainWindow(QMainWindow):
             "zu initialisieren. Danach werden nur noch fehlende QSOs hochgeladen.")
         wl_baseline_action.triggered.connect(self._on_wavelog_baseline)
         tools_menu.addAction(wl_baseline_action)
+        wl_reset_action = QAction("Wavelog Tracking-DB &zurücksetzen…", self)
+        wl_reset_action.setToolTip(
+            "Löscht die lokale Upload-Tracking-Datenbank und lädt alle QSOs neu hoch.\n"
+            "Vorher bitte alle QSOs in der Wavelog-Weboberfläche löschen.")
+        wl_reset_action.triggered.connect(self._on_wavelog_reset_tracking)
+        tools_menu.addAction(wl_reset_action)
         tools_menu.addSeparator()
 
         qlog_backup_action = QAction("Alle QSOs → &QLog schreiben (mit Backup)…", self)
@@ -2219,6 +2225,51 @@ class MainWindow(QMainWindow):
             f"{count} QSOs aus der ADIF-Datei als hochgeladen markiert.\n"
             "Der Diff-Sync startet jetzt im Hintergrund.",
         )
+
+    def _on_wavelog_reset_tracking(self) -> None:
+        """Clear the Wavelog upload tracking DB and trigger a full re-upload."""
+        from PyQt6.QtWidgets import QMessageBox
+        from ..outputs.wavelog import WavelogOutput
+
+        wl = next((o for o in self.outputs if isinstance(o, WavelogOutput)), None)
+        if wl is None:
+            QMessageBox.information(
+                self, "Wavelog",
+                "Kein Wavelog-Output konfiguriert.\n"
+                "Bitte zuerst Wavelog in der Konfiguration aktivieren.",
+            )
+            return
+
+        n_store = len(self.hub.store.get_all())
+        reply = QMessageBox.warning(
+            self,
+            "Wavelog Tracking-DB zurücksetzen",
+            f"<b>Vor dem Fortfahren bitte alle QSOs in der Wavelog-Weboberfläche löschen!</b>"
+            f"<br><br>"
+            f"Danach setzt dieser Vorgang die lokale Tracking-Datenbank zurück "
+            f"und lädt alle <b>{n_store} QSOs</b> neu hoch."
+            f"<br><br>"
+            f"Tracking-Datenbank jetzt zurücksetzen?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        wl.reset_tracking_db()
+
+        if wl._enabled:
+            self.statusBar().showMessage(
+                f"Wavelog Tracking-DB zurückgesetzt — {n_store} QSO(s) werden neu hochgeladen…",
+                10_000,
+            )
+        else:
+            QMessageBox.information(
+                self, "Wavelog Tracking-DB zurückgesetzt",
+                "Die Tracking-Datenbank wurde geleert.\n\n"
+                "Wavelog-Output ist momentan deaktiviert. "
+                "Beim nächsten Aktivieren werden alle QSOs neu hochgeladen.",
+            )
 
     def _on_export_adif(self) -> None:
         """Write every QSO from the hub store to a new ADIF file."""

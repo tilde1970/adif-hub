@@ -286,6 +286,34 @@ class WavelogOutput(BaseOutput):
         ).start()
         return count
 
+    def reset_tracking_db(self) -> None:
+        """Clear the upload tracking DB so that all QSOs are re-uploaded.
+
+        Call this after manually deleting all QSOs in the Wavelog web UI.
+        Triggers a full re-upload immediately if the output is currently enabled.
+        """
+        with self._track_lock:
+            self._track_conn.execute("DELETE FROM uploaded")
+            self._track_conn.commit()
+        self._uploaded = 0
+        log.info("Wavelog: Tracking-DB zurückgesetzt — vollständiger Re-Upload ausgelöst")
+        # Reset wavelog_qso_upload_status for all QSOs in the store to blank
+        # so the table columns no longer show green for "already uploaded".
+        from copy import copy as _copy
+        for qso in self.hub.store.get_all():
+            if getattr(qso, "wavelog_qso_upload_status", "") == "Y":
+                cleared = _copy(qso)
+                cleared.wavelog_qso_upload_status = ""
+                cleared._live = False
+                cleared._from_update = True
+                self.hub.post(cleared)
+        if self._enabled:
+            threading.Thread(
+                target=self._schedule_initial_sync,
+                name="wavelog-reset-sync",
+                daemon=True,
+            ).start()
+
     # ------------------------------------------------------------------
     # Public handle (called by hub for every dispatched QSO)
     # ------------------------------------------------------------------
