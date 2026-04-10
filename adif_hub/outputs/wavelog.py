@@ -385,6 +385,7 @@ class WavelogOutput(BaseOutput):
         send_qso = _copy(qso)
         send_qso.wavelog_qso_upload_status = ""
         adif_string = AdifWriter.record(send_qso).strip()
+        log.debug("Wavelog ADIF für %s: %s", qso.call, adif_string)
         payload = json.dumps({
             "key": self.api_key,
             "station_profile_id": str(self.station_profile_id),
