@@ -1408,6 +1408,14 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(wl_reset_action)
         tools_menu.addSeparator()
 
+        hrdlog_sync_action = QAction("HRDLog.net — Ausstehende QSOs hochladen…", self)
+        hrdlog_sync_action.setToolTip(
+            "Lädt alle QSOs hoch, die noch nicht an HRDLog.net übermittelt wurden.\n"
+            "Bereits hochgeladene QSOs werden übersprungen.")
+        hrdlog_sync_action.triggered.connect(self._on_hrdlog_sync)
+        tools_menu.addAction(hrdlog_sync_action)
+        tools_menu.addSeparator()
+
         qlog_backup_action = QAction("Alle QSOs → &QLog schreiben (mit Backup)…", self)
         qlog_backup_action.setToolTip(
             "Schreibt alle QSOs aus dem Hub in die QLog-Datenbank.\n"
@@ -2269,6 +2277,39 @@ class MainWindow(QMainWindow):
                 "Die Tracking-Datenbank wurde geleert.\n\n"
                 "Wavelog-Output ist momentan deaktiviert. "
                 "Beim nächsten Aktivieren werden alle QSOs neu hochgeladen.",
+            )
+
+    def _on_hrdlog_sync(self) -> None:
+        """Enqueue all QSOs not yet uploaded to HRDLog.net."""
+        from PyQt6.QtWidgets import QMessageBox
+        from ..outputs.hrdlog_upload import HrdlogUploadOutput
+
+        hl = next((o for o in self.outputs if isinstance(o, HrdlogUploadOutput)), None)
+        if hl is None:
+            QMessageBox.information(
+                self, "HRDLog.net",
+                "Kein HRDLog.net-Output konfiguriert.\n"
+                "Bitte zuerst HRDLog.net in der Konfiguration aktivieren.",
+            )
+            return
+        if not hl._enabled:
+            QMessageBox.warning(
+                self, "HRDLog.net",
+                "Der HRDLog.net-Output ist momentan deaktiviert.\n"
+                "Bitte zuerst aktivieren.",
+            )
+            return
+
+        n = hl.sync_pending()
+        if n == 0:
+            QMessageBox.information(
+                self, "HRDLog.net",
+                "Alle QSOs wurden bereits hochgeladen — nichts zu tun.",
+            )
+        else:
+            self.statusBar().showMessage(
+                f"HRDLog.net: {n} QSO(s) zur Warteschlange hinzugefügt…",
+                10_000,
             )
 
     def _on_export_adif(self) -> None:

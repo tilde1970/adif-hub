@@ -13,6 +13,16 @@ Response (XML):
   Duplicate: <NewEntry><insert>0</insert></NewEntry>
   Error:     <NewEntry><error>message</error></NewEntry>
 
+Initial-sync strategy
+---------------------
+A local SQLite tracking DB (~/.local/share/adif_hub/hrdlog_uploaded.db) records
+every QSO key that has been acknowledged by HRDLog.net.
+
+On startup, once all sources finish loading, we diff the hub store against the
+tracking DB and enqueue only the missing QSOs.  Because HRDLog.net deduplicates
+server-side (returns <insert>0</insert>) there is no baseline mechanism: on the
+first run the full store is uploaded and duplicates are silently skipped.
+
 Source: https://github.com/iw1qlh/HRDLOG-net-library
 """
 
@@ -20,10 +30,13 @@ from __future__ import annotations
 
 import logging
 import queue
+import sqlite3
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 from ..core.adif_parser import AdifWriter
 from ..core.hub import AdifHub, SourceStatus
@@ -32,12 +45,16 @@ from .base import BaseOutput
 
 log = logging.getLogger(__name__)
 
-_API_URL   = "https://robot.hrdlog.net/NewEntry.aspx"
-_APP_NAME  = "ADIF-Hub"
+_API_URL    = "https://robot.hrdlog.net/NewEntry.aspx"
+_APP_NAME   = "ADIF-Hub"
 _USER_AGENT = "ADIF-Hub/0.1 (github.com/tilde1970/adif-hub)"
 
+_STATE_DIR = Path.home() / ".local" / "share" / "adif_hub"
+
+# Pause between uploads during initial sync (seconds).
+_UPLOAD_DELAY = 0.5
+
 # Extra-dict fields that HRDLog may not handle — strip before sending.
-# (Same blocklist logic as the Wavelog output.)
 _BLOCKED_SUFFIXES: tuple[str, ...] = (
     "_qso_upload_status",
     "_intl",
@@ -51,8 +68,29 @@ _BLOCKED_FIELDS: frozenset[str] = frozenset({
 })
 
 
+def _qso_key(qso: QSO) -> str:
+    """Stable deduplication key (mirrors the Wavelog implementation)."""
+    call = str(qso.call or "").upper().strip()
+
+    date_val = qso.qso_date or ""
+    if hasattr(date_val, "strftime"):
+        date_str = date_val.strftime("%Y%m%d")
+    else:
+        date_str = str(date_val).replace("-", "")[:8].strip()
+
+    time_val = qso.time_on or ""
+    if hasattr(time_val, "strftime"):
+        time_str = time_val.strftime("%H%M")
+    else:
+        time_str = str(time_val).replace(":", "")[:4].strip()
+
+    band = str(qso.band or "").lower().strip()
+    mode = str(qso.mode or "").upper().strip()
+    return "|".join([call, date_str, time_str, band, mode])
+
+
 class HrdlogUploadOutput(BaseOutput):
-    """Posts each live QSO to HRDLog.net's real-time upload endpoint."""
+    """Posts QSOs to HRDLog.net with deduplication via a local tracking DB."""
 
     remote: bool = True
 
@@ -66,25 +104,161 @@ class HrdlogUploadOutput(BaseOutput):
         self.upload_code = upload_code
         self.timeout     = timeout
         self._uploaded   = 0
+
         self._queue: queue.Queue[QSO] = queue.Queue()
-        self._set_status(SourceStatus.ACTIVE, "HRDLog.net")
+        self._track_lock = threading.Lock()
+        self._track_conn = self._open_tracking_db()
+        self._sync_scheduled = False
+
+        self._set_status(SourceStatus.ACTIVE,
+                         f"HRDLog.net ({self.callsign})" if self.callsign
+                         else "HRDLog.net")
+
         self._thread = threading.Thread(
             target=self._worker, name="hrdlog-uploader", daemon=True
         )
         self._thread.start()
+
+    # ------------------------------------------------------------------
+    # Tracking DB
+    # ------------------------------------------------------------------
+
+    def _open_tracking_db(self) -> sqlite3.Connection:
+        _STATE_DIR.mkdir(parents=True, exist_ok=True)
+        db_path = _STATE_DIR / "hrdlog_uploaded.db"
+        conn = sqlite3.connect(str(db_path), check_same_thread=False)
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS uploaded (key TEXT PRIMARY KEY)"
+        )
+        conn.commit()
+        return conn
+
+    def _is_uploaded(self, qso: QSO) -> bool:
+        key = _qso_key(qso)
+        with self._track_lock:
+            row = self._track_conn.execute(
+                "SELECT 1 FROM uploaded WHERE key = ?", (key,)
+            ).fetchone()
+        return row is not None
+
+    def _mark_uploaded(self, qso: QSO) -> None:
+        key = _qso_key(qso)
+        with self._track_lock:
+            self._track_conn.execute(
+                "INSERT OR IGNORE INTO uploaded (key) VALUES (?)", (key,)
+            )
+            self._track_conn.commit()
+        # Feed upload status back to the store so the table column turns green.
+        from copy import copy as _copy
+        status_qso = _copy(qso)
+        status_qso.hrdlog_qso_upload_status = "Y"
+        status_qso._live = False
+        status_qso._from_update = True
+        self.hub.post(status_qso)
+
+    # ------------------------------------------------------------------
+    # Enable / disable
+    # ------------------------------------------------------------------
+
+    def set_enabled(self, enabled: bool) -> None:
+        super().set_enabled(enabled)
+        if enabled:
+            self._set_active(f"{self._uploaded} hochgeladen")
+            if not self._sync_scheduled:
+                self._sync_scheduled = True
+                self.hub.on_loading_complete(self._schedule_initial_sync)
 
     @property
     def label(self) -> str:
         cs = f" {self.callsign}" if self.callsign else ""
         return f"HRDLog.net{cs}"
 
+    # ------------------------------------------------------------------
+    # Initial diff-sync
+    # ------------------------------------------------------------------
+
+    def _schedule_initial_sync(self) -> None:
+        """Upload all QSOs not yet in the tracking DB.
+
+        Unlike Wavelog there is no "baseline" requirement: HRDLog.net
+        handles duplicates server-side, so uploading already-known QSOs
+        is harmless (server returns <insert>0</insert>).
+        """
+        try:
+            if not self._enabled:
+                return
+            all_qsos = self.hub.store.get_all()
+            pending  = [q for q in all_qsos if not self._is_uploaded(q)]
+            if not pending:
+                log.info("HRDLog.net initial sync: alle QSOs bereits hochgeladen")
+                self._set_active(f"{self._uploaded} hochgeladen")
+                return
+            log.info("HRDLog.net initial sync: %d QSO(s) werden hochgeladen",
+                     len(pending))
+            self._set_status(SourceStatus.CONNECTING,
+                             f"Sync: {len(pending)} QSO(s) ausstehend…")
+            for qso in pending:
+                self._queue.put(qso)
+        except Exception:
+            log.exception("HRDLog.net initial sync error")
+
+    def sync_pending(self) -> int:
+        """Enqueue all QSOs not yet uploaded.  Returns the number enqueued.
+
+        Safe to call at any time (e.g. from the GUI Tools menu).
+        """
+        all_qsos = self.hub.store.get_all()
+        pending  = [q for q in all_qsos if not self._is_uploaded(q)]
+        for qso in pending:
+            self._queue.put(qso)
+        if pending:
+            log.info("HRDLog.net: %d QSO(s) zur Warteschlange hinzugefügt",
+                     len(pending))
+            self._set_status(SourceStatus.CONNECTING,
+                             f"Sync: {len(pending)} QSO(s) ausstehend…")
+        return len(pending)
+
+    def reset_tracking_db(self) -> None:
+        """Clear the tracking DB and trigger a full re-upload.
+
+        Use after manually deleting QSOs from the HRDLog.net logbook.
+        """
+        with self._track_lock:
+            self._track_conn.execute("DELETE FROM uploaded")
+            self._track_conn.commit()
+        self._uploaded = 0
+        log.info("HRDLog.net: Tracking-DB zurückgesetzt")
+        # Clear green status flags in store
+        from copy import copy as _copy
+        for qso in self.hub.store.get_all():
+            if getattr(qso, "hrdlog_qso_upload_status", "") == "Y":
+                cleared = _copy(qso)
+                cleared.hrdlog_qso_upload_status = ""
+                cleared._live = False
+                cleared._from_update = True
+                self.hub.post(cleared)
+        if self._enabled:
+            threading.Thread(
+                target=self._schedule_initial_sync,
+                name="hrdlog-reset-sync",
+                daemon=True,
+            ).start()
+
+    # ------------------------------------------------------------------
+    # Handle (live QSOs from hub)
+    # ------------------------------------------------------------------
+
     def handle(self, qso: QSO) -> None:
         if not qso._live:
             return
-        if getattr(qso, "hrdlog_qso_upload_status", "") == "Y":
+        if self._is_uploaded(qso):
             log.debug("HRDLog.net: already uploaded, skipping: %s", qso)
             return
         self._queue.put(qso)
+
+    # ------------------------------------------------------------------
+    # Worker
+    # ------------------------------------------------------------------
 
     def _worker(self) -> None:
         while True:
@@ -92,6 +266,7 @@ class HrdlogUploadOutput(BaseOutput):
             if not self._enabled:
                 continue
             self._post(qso)
+            time.sleep(_UPLOAD_DELAY)
 
     def _post(self, qso: QSO) -> None:
         self._set_status(SourceStatus.CONNECTING, "Sende…")
@@ -142,24 +317,24 @@ class HrdlogUploadOutput(BaseOutput):
             self._set_error(f"HTTP {http_status}: {body[:100]}")
             return
 
-        # Parse XML response
         if "<error>" in body_lower:
             start  = body_lower.find("<error>")  + 7
             end    = body_lower.find("</error>")
             reason = body[start:end].strip() if end > start else body[:200]
             if "unknown" in reason.lower():
-                log.error("HRDLog.net: Authentifizierungsfehler (unbekannter Nutzer): %s",
-                          reason)
+                log.error(
+                    "HRDLog.net: Authentifizierungsfehler (unbekannter Nutzer): %s",
+                    reason)
                 self._set_error(f"Auth-Fehler: {reason[:100]}")
             else:
                 log.error("HRDLog.net upload failed für %s: %s", qso.call, reason)
                 self._set_error(reason[:100])
             return
 
-        # Extract record number from <insert>N</insert>
+        # Parse record number
         record_num = 0
         if "<insert>" in body_lower:
-            start = body_lower.find("<insert>")  + 8
+            start = body_lower.find("<insert>") + 8
             end   = body_lower.find("</insert>")
             try:
                 record_num = int(body[start:end].strip())
@@ -167,17 +342,10 @@ class HrdlogUploadOutput(BaseOutput):
                 record_num = 0
 
         if record_num == 0:
-            # Duplicate — count as success so the status column turns green
             log.debug("HRDLog.net: duplicate skipped: %s", qso)
         else:
             log.info("HRDLog.net: logged %s (record #%d)", qso, record_num)
 
         self._uploaded += 1
         self._set_active(f"{self._uploaded} hochgeladen")
-
-        # Feed upload status back to the store so the column turns green.
-        from copy import copy as _copy
-        status_qso = _copy(qso)
-        status_qso.hrdlog_qso_upload_status = "Y"
-        status_qso._live = False
-        self.hub.post(status_qso)
+        self._mark_uploaded(qso)
