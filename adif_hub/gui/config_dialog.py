@@ -464,6 +464,16 @@ class ConfigDialog(QDialog):
         self._hrdlog_code.setPlaceholderText(
             "Upload-Code aus HRDLog.net Profil → \"Resend my code\"")
         hf.addRow("Upload-Code:", self._hrdlog_code)
+        self._hrdlog_delay = QDoubleSpinBox()
+        self._hrdlog_delay.setRange(0.1, 10.0)
+        self._hrdlog_delay.setSingleStep(0.5)
+        self._hrdlog_delay.setSuffix(" s")
+        self._hrdlog_delay.setDecimals(1)
+        self._hrdlog_delay.setValue(0.5)
+        self._hrdlog_delay.setToolTip(
+            "Pause zwischen zwei Uploads beim Bulk-Sync (Standard: 0,5 s).\n"
+            "Live-QSOs werden immer sofort gesendet.")
+        hf.addRow("Pause Bulk-Upload:", self._hrdlog_delay)
         layout.addWidget(box)
         layout.addStretch()
         return w
@@ -912,6 +922,7 @@ class ConfigDialog(QDialog):
         self._hrdlog_enabled.setChecked(hrdlog.get("enabled", False))
         self._set(self._hrdlog_call, hrdlog.get("callsign"))
         self._set(self._hrdlog_code, hrdlog.get("upload_code"))
+        self._hrdlog_delay.setValue(hrdlog.get("upload_delay", 0.5))
 
         # Outputs
         a = out.get("adif_file", {})
@@ -1099,9 +1110,10 @@ class ConfigDialog(QDialog):
                 "callsign": self._hleu_call.text().strip().upper(),
             },
             "hrdlog_upload": {
-                "enabled":     self._hrdlog_enabled.isChecked(),
-                "callsign":    self._hrdlog_call.text().strip().upper(),
-                "upload_code": self._hrdlog_code.text().strip(),
+                "enabled":      self._hrdlog_enabled.isChecked(),
+                "callsign":     self._hrdlog_call.text().strip().upper(),
+                "upload_code":  self._hrdlog_code.text().strip(),
+                "upload_delay": self._hrdlog_delay.value(),
             },
         }
         cfg["sync"] = {

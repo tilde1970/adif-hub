@@ -51,8 +51,10 @@ _USER_AGENT = "ADIF-Hub/0.1 (github.com/tilde1970/adif-hub)"
 
 _STATE_DIR = Path.home() / ".local" / "share" / "adif_hub"
 
-# Pause between uploads during initial sync (seconds).
-_UPLOAD_DELAY = 0.5
+# Default pause between bulk-upload items (seconds).
+# Applied only to non-live QSOs (initial sync / on-demand sync).
+# Live QSOs are sent immediately without delay.
+_DEFAULT_UPLOAD_DELAY = 0.5
 
 # Extra-dict fields that HRDLog may not handle — strip before sending.
 _BLOCKED_SUFFIXES: tuple[str, ...] = (
@@ -98,12 +100,14 @@ class HrdlogUploadOutput(BaseOutput):
                  hub: AdifHub,
                  callsign: str,
                  upload_code: str,
+                 upload_delay: float = _DEFAULT_UPLOAD_DELAY,
                  timeout: float = 15.0) -> None:
         super().__init__(hub, "hrdlog_upload")
-        self.callsign    = callsign.upper()
-        self.upload_code = upload_code
-        self.timeout     = timeout
-        self._uploaded   = 0
+        self.callsign     = callsign.upper()
+        self.upload_code  = upload_code
+        self.upload_delay = upload_delay   # only applied to bulk QSOs
+        self.timeout      = timeout
+        self._uploaded    = 0
 
         self._queue: queue.Queue[QSO] = queue.Queue()
         self._track_lock = threading.Lock()
@@ -266,7 +270,9 @@ class HrdlogUploadOutput(BaseOutput):
             if not self._enabled:
                 continue
             self._post(qso)
-            time.sleep(_UPLOAD_DELAY)
+            # Only throttle bulk/sync QSOs (_live=False); live QSOs go immediately.
+            if not qso._live:
+                time.sleep(self.upload_delay)
 
     def _post(self, qso: QSO) -> None:
         self._set_status(SourceStatus.CONNECTING, "Sende…")

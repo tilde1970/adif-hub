@@ -236,6 +236,7 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
             hub,
             callsign=hrdlog["callsign"],
             upload_code=hrdlog["upload_code"],
+            upload_delay=hrdlog.get("upload_delay", 0.5),
         )
         hub.add_output(o.handle)
         outputs.append(o)

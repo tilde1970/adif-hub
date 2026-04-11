@@ -1414,6 +1414,12 @@ class MainWindow(QMainWindow):
             "Bereits hochgeladene QSOs werden übersprungen.")
         hrdlog_sync_action.triggered.connect(self._on_hrdlog_sync)
         tools_menu.addAction(hrdlog_sync_action)
+        hrdlog_reset_action = QAction("HRDLog.net — Tracking-DB zurücksetzen…", self)
+        hrdlog_reset_action.setToolTip(
+            "Löscht die lokale Upload-Tracking-Datenbank und lädt alle QSOs neu hoch.\n"
+            "Nützlich nach manuellem Löschen des HRDLog.net-Logbuchs.")
+        hrdlog_reset_action.triggered.connect(self._on_hrdlog_reset_tracking)
+        tools_menu.addAction(hrdlog_reset_action)
         tools_menu.addSeparator()
 
         qlog_backup_action = QAction("Alle QSOs → &QLog schreiben (mit Backup)…", self)
@@ -2310,6 +2316,50 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(
                 f"HRDLog.net: {n} QSO(s) zur Warteschlange hinzugefügt…",
                 10_000,
+            )
+
+    def _on_hrdlog_reset_tracking(self) -> None:
+        """Clear the HRDLog.net upload tracking DB and trigger a full re-upload."""
+        from PyQt6.QtWidgets import QMessageBox
+        from ..outputs.hrdlog_upload import HrdlogUploadOutput
+
+        hl = next((o for o in self.outputs if isinstance(o, HrdlogUploadOutput)), None)
+        if hl is None:
+            QMessageBox.information(
+                self, "HRDLog.net",
+                "Kein HRDLog.net-Output konfiguriert.\n"
+                "Bitte zuerst HRDLog.net in der Konfiguration aktivieren.",
+            )
+            return
+
+        n_store = len(self.hub.store.get_all())
+        reply = QMessageBox.warning(
+            self,
+            "HRDLog.net Tracking-DB zurücksetzen",
+            f"Die lokale Tracking-Datenbank wird geleert und alle "
+            f"<b>{n_store} QSOs</b> neu hochgeladen.<br><br>"
+            f"HRDLog.net erkennt Duplikate serverseitig — "
+            f"bereits vorhandene QSOs werden dabei übersprungen.<br><br>"
+            f"Jetzt fortfahren?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        hl.reset_tracking_db()
+
+        if hl._enabled:
+            self.statusBar().showMessage(
+                f"HRDLog.net Tracking-DB zurückgesetzt — {n_store} QSO(s) werden neu hochgeladen…",
+                10_000,
+            )
+        else:
+            QMessageBox.information(
+                self, "HRDLog.net Tracking-DB zurückgesetzt",
+                "Die Tracking-Datenbank wurde geleert.\n\n"
+                "HRDLog.net-Output ist momentan deaktiviert. "
+                "Beim nächsten Aktivieren werden alle QSOs neu hochgeladen.",
             )
 
     def _on_export_adif(self) -> None:
