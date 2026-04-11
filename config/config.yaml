@@ -129,6 +129,11 @@ outputs:
     api_key: ""              # HamLog.eu API key (Konto → Einstellungen → API)
     callsign: ""             # your callsign
 
+  hrdlog_upload:
+    enabled: false
+    callsign: ""             # your callsign (Rufzeichen)
+    upload_code: ""          # upload code from HRDLog.net profile ("Resend my code")
+
 store:
   db_path: "~/.local/share/adif_hub/qsos.db"
   # Two QSOs are duplicates if same CALL+BAND+MODE within this many seconds

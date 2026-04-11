@@ -137,6 +137,7 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
     from .outputs.qrz_upload import QrzUploadOutput
     from .outputs.clublog_upload import ClublogUploadOutput
     from .outputs.hamqth_upload import HamqthUploadOutput
+    from .outputs.hrdlog_upload import HrdlogUploadOutput
 
     outputs = []
     out = cfg.get("outputs", {})
@@ -225,6 +226,16 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
             hub,
             api_key=hleu["api_key"],
             callsign=hleu.get("callsign", ""),
+        )
+        hub.add_output(o.handle)
+        outputs.append(o)
+
+    hrdlog = out.get("hrdlog_upload", {})
+    if hrdlog.get("enabled", False) and hrdlog.get("callsign") and hrdlog.get("upload_code"):
+        o = HrdlogUploadOutput(
+            hub,
+            callsign=hrdlog["callsign"],
+            upload_code=hrdlog["upload_code"],
         )
         hub.add_output(o.handle)
         outputs.append(o)

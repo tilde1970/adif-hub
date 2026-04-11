@@ -161,6 +161,7 @@ class ConfigDialog(QDialog):
         tabs.addTab(self._tab_qrz_logbook(),  "QRZ.com")
         tabs.addTab(self._tab_hamqth(),       "HamQTH")
         tabs.addTab(self._tab_hamlogeu(),     "HamLog.eu")
+        tabs.addTab(self._tab_hrdlog(),       "HRDLog.net")
         tabs.addTab(self._tab_wavelog(),      "Wavelog")
         tabs.addTab(self._tab_outputs(),      "Ausgaben")
         tabs.addTab(self._tab_peer_sync(),    "Peer Sync")
@@ -444,6 +445,26 @@ class ConfigDialog(QDialog):
         self._hleu_call.setPlaceholderText("Dein Rufzeichen")
         hf.addRow("Rufzeichen:", self._hleu_call)
         layout.addWidget(ul_box)
+        layout.addStretch()
+        return w
+
+    def _tab_hrdlog(self) -> QWidget:
+        w = QWidget()
+        layout = QVBoxLayout(w)
+
+        box = QGroupBox("HRDLog.net — Upload")
+        hf = QFormLayout(box)
+        self._hrdlog_enabled = QCheckBox("HRDLog.net Upload aktivieren")
+        hf.addRow(self._hrdlog_enabled)
+        self._hrdlog_call = QLineEdit()
+        self._hrdlog_call.setPlaceholderText("Dein Rufzeichen")
+        hf.addRow("Rufzeichen:", self._hrdlog_call)
+        self._hrdlog_code = QLineEdit()
+        self._hrdlog_code.setEchoMode(QLineEdit.EchoMode.Password)
+        self._hrdlog_code.setPlaceholderText(
+            "Upload-Code aus HRDLog.net Profil → \"Resend my code\"")
+        hf.addRow("Upload-Code:", self._hrdlog_code)
+        layout.addWidget(box)
         layout.addStretch()
         return w
 
@@ -886,6 +907,12 @@ class ConfigDialog(QDialog):
         self._set(self._hleu_key,  hleu.get("api_key"))
         self._set(self._hleu_call, hleu.get("callsign"))
 
+        # HRDLog.net Upload (output)
+        hrdlog = out.get("hrdlog_upload", {})
+        self._hrdlog_enabled.setChecked(hrdlog.get("enabled", False))
+        self._set(self._hrdlog_call, hrdlog.get("callsign"))
+        self._set(self._hrdlog_code, hrdlog.get("upload_code"))
+
         # Outputs
         a = out.get("adif_file", {})
         self._out_adif_enabled.setChecked(a.get("enabled", True))
@@ -1070,6 +1097,11 @@ class ConfigDialog(QDialog):
                 "enabled":  self._hleu_enabled.isChecked(),
                 "api_key":  self._hleu_key.text().strip(),
                 "callsign": self._hleu_call.text().strip().upper(),
+            },
+            "hrdlog_upload": {
+                "enabled":     self._hrdlog_enabled.isChecked(),
+                "callsign":    self._hrdlog_call.text().strip().upper(),
+                "upload_code": self._hrdlog_code.text().strip(),
             },
         }
         cfg["sync"] = {
