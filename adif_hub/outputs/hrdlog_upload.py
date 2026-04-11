@@ -56,6 +56,14 @@ _STATE_DIR = Path.home() / ".local" / "share" / "adif_hub"
 # Live QSOs are sent immediately without delay.
 _DEFAULT_UPLOAD_DELAY = 0.5
 
+# Per-QSO retry on timeout: how many extra attempts and wait between them.
+_TIMEOUT_RETRIES  = 2    # up to 2 retries → 3 total attempts
+_TIMEOUT_WAIT     = 10   # seconds between retries for the same QSO
+
+# Circuit-breaker: after this many consecutive QSO failures pause the worker.
+_MAX_CONSECUTIVE_ERRORS = 3
+_PAUSE_ON_ERRORS        = 120   # seconds
+
 # Extra-dict fields that HRDLog may not handle — strip before sending.
 _BLOCKED_SUFFIXES: tuple[str, ...] = (
     "_qso_upload_status",
@@ -265,16 +273,60 @@ class HrdlogUploadOutput(BaseOutput):
     # ------------------------------------------------------------------
 
     def _worker(self) -> None:
+        consecutive_errors = 0
         while True:
             qso = self._queue.get()
             if not self._enabled:
                 continue
-            self._post(qso)
+
+            # Per-QSO retry loop for transient network errors.
+            result = "timeout"
+            for attempt in range(_TIMEOUT_RETRIES + 1):
+                result = self._post(qso)
+                if result != "timeout":
+                    break
+                if attempt < _TIMEOUT_RETRIES:
+                    log.warning(
+                        "HRDLog.net: Timeout für %s — Retry %d/%d in %d s…",
+                        qso.call, attempt + 1, _TIMEOUT_RETRIES, _TIMEOUT_WAIT,
+                    )
+                    self._set_status(SourceStatus.CONNECTING,
+                                     f"Timeout — Retry {attempt + 1}/{_TIMEOUT_RETRIES}…")
+                    time.sleep(_TIMEOUT_WAIT)
+
+            if result in ("ok", "duplicate"):
+                consecutive_errors = 0
+            else:
+                consecutive_errors += 1
+                if result == "timeout":
+                    log.warning(
+                        "HRDLog.net: %s nach %d Versuchen übersprungen (bleibt ausstehend)",
+                        qso.call, _TIMEOUT_RETRIES + 1,
+                    )
+                # Circuit-breaker: pause after too many consecutive failures.
+                if consecutive_errors >= _MAX_CONSECUTIVE_ERRORS:
+                    log.error(
+                        "HRDLog.net: %d aufeinanderfolgende Fehler — "
+                        "Pause %d s vor nächstem Versuch…",
+                        consecutive_errors, _PAUSE_ON_ERRORS,
+                    )
+                    self._set_status(
+                        SourceStatus.CONNECTING,
+                        f"Pause {_PAUSE_ON_ERRORS} s nach {consecutive_errors} Fehlern…",
+                    )
+                    time.sleep(_PAUSE_ON_ERRORS)
+                    consecutive_errors = 0
+
             # Only throttle bulk/sync QSOs (_live=False); live QSOs go immediately.
-            if not qso._live:
+            if not qso._live and result in ("ok", "duplicate"):
                 time.sleep(self.upload_delay)
 
-    def _post(self, qso: QSO) -> None:
+    def _post(self, qso: QSO) -> str:
+        """Try to upload one QSO.
+
+        Returns one of: ``'ok'``, ``'duplicate'``, ``'timeout'``,
+        ``'auth_error'``, ``'error'``.
+        """
         self._set_status(SourceStatus.CONNECTING, "Sende…")
 
         # Strip non-standard extra fields to avoid server errors.
@@ -308,20 +360,21 @@ class HrdlogUploadOutput(BaseOutput):
             body        = exc.read().decode("utf-8", errors="replace").strip()
             http_status = exc.code
         except OSError as exc:
-            log.error("HRDLog.net upload error: %s", exc)
-            self._set_error(str(exc))
-            return
+            # Covers timeouts, connection refused, DNS failures, …
+            log.warning("HRDLog.net network error für %s: %s", qso.call, exc)
+            self._set_status(SourceStatus.CONNECTING, f"Netzwerkfehler: {exc}")
+            return "timeout"
 
-        self._handle_response(http_status, body, qso)
+        return self._handle_response(http_status, body, qso)
 
-    def _handle_response(self, http_status: int, body: str, qso: QSO) -> None:
+    def _handle_response(self, http_status: int, body: str, qso: QSO) -> str:
         body_lower = body.lower()
 
         if http_status not in (200, 201):
             log.error("HRDLog.net upload failed (HTTP %d) für %s: %s",
                       http_status, qso.call, body[:200])
             self._set_error(f"HTTP {http_status}: {body[:100]}")
-            return
+            return "error"
 
         if "<error>" in body_lower:
             start  = body_lower.find("<error>")  + 7
@@ -332,10 +385,10 @@ class HrdlogUploadOutput(BaseOutput):
                     "HRDLog.net: Authentifizierungsfehler (unbekannter Nutzer): %s",
                     reason)
                 self._set_error(f"Auth-Fehler: {reason[:100]}")
-            else:
-                log.error("HRDLog.net upload failed für %s: %s", qso.call, reason)
-                self._set_error(reason[:100])
-            return
+                return "auth_error"
+            log.error("HRDLog.net upload failed für %s: %s", qso.call, reason)
+            self._set_error(reason[:100])
+            return "error"
 
         # Parse record number
         record_num = 0
@@ -349,9 +402,13 @@ class HrdlogUploadOutput(BaseOutput):
 
         if record_num == 0:
             log.debug("HRDLog.net: duplicate skipped: %s", qso)
-        else:
-            log.info("HRDLog.net: logged %s (record #%d)", qso, record_num)
+            self._uploaded += 1
+            self._set_active(f"{self._uploaded} hochgeladen")
+            self._mark_uploaded(qso)
+            return "duplicate"
 
+        log.info("HRDLog.net: logged %s (record #%d)", qso, record_num)
         self._uploaded += 1
         self._set_active(f"{self._uploaded} hochgeladen")
         self._mark_uploaded(qso)
+        return "ok"
