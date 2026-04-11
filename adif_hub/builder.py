@@ -226,6 +226,7 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
             hub,
             api_key=hleu["api_key"],
             callsign=hleu.get("callsign", ""),
+            upload_delay=hleu.get("upload_delay", 1.5),
         )
         hub.add_output(o.handle)
         outputs.append(o)

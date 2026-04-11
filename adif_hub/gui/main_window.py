@@ -1408,7 +1408,26 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(wl_reset_action)
         tools_menu.addSeparator()
 
-        hrdlog_baseline_action = QAction("HRDLog.net — &ADIF-Baseline einspielen…", self)
+        hleu_baseline_action = QAction("HamLog.eu — ADIF-Baseline einspielen…", self)
+        hleu_baseline_action.setToolTip(
+            "ADIF-Export aus HamLog.eu importieren, um die lokale Tracking-Datenbank\n"
+            "zu initialisieren. Danach werden nur noch fehlende QSOs hochgeladen.")
+        hleu_baseline_action.triggered.connect(self._on_hamlogeu_baseline)
+        tools_menu.addAction(hleu_baseline_action)
+        hleu_sync_action = QAction("HamLog.eu — Ausstehende QSOs hochladen…", self)
+        hleu_sync_action.setToolTip(
+            "Lädt alle QSOs hoch, die noch nicht an HamLog.eu übermittelt wurden.\n"
+            "Bereits hochgeladene QSOs werden übersprungen.")
+        hleu_sync_action.triggered.connect(self._on_hamlogeu_sync)
+        tools_menu.addAction(hleu_sync_action)
+        hleu_reset_action = QAction("HamLog.eu — Tracking-DB zurücksetzen…", self)
+        hleu_reset_action.setToolTip(
+            "Löscht die lokale Upload-Tracking-Datenbank und lädt alle QSOs neu hoch.")
+        hleu_reset_action.triggered.connect(self._on_hamlogeu_reset_tracking)
+        tools_menu.addAction(hleu_reset_action)
+        tools_menu.addSeparator()
+
+        hrdlog_baseline_action = QAction("HRDLog.net — ADIF-Baseline einspielen…", self)
         hrdlog_baseline_action.setToolTip(
             "ADIF-Export aus HRDLog.net importieren, um die lokale Tracking-Datenbank\n"
             "zu initialisieren. Danach werden nur noch fehlende QSOs hochgeladen.\n"
@@ -2291,6 +2310,84 @@ class MainWindow(QMainWindow):
                 "Wavelog-Output ist momentan deaktiviert. "
                 "Beim nächsten Aktivieren werden alle QSOs neu hochgeladen.",
             )
+
+    def _on_hamlogeu_baseline(self) -> None:
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+        from ..outputs.hamlogeu_upload import HamlogeuUploadOutput
+
+        hl = next((o for o in self.outputs if isinstance(o, HamlogeuUploadOutput)), None)
+        if hl is None:
+            QMessageBox.information(self, "HamLog.eu Baseline",
+                "Kein HamLog.eu-Output konfiguriert.\n"
+                "Bitte zuerst HamLog.eu in der Konfiguration aktivieren.")
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "HamLog.eu ADIF-Export öffnen", str(Path.home()),
+            "ADIF files (*.adi *.adif);;All files (*)")
+        if not path:
+            return
+        try:
+            count = hl.import_adif_baseline(path)
+        except Exception as exc:
+            QMessageBox.critical(self, "Fehler", f"Import fehlgeschlagen:\n{exc}")
+            return
+        QMessageBox.information(self, "HamLog.eu Baseline",
+            f"{count} QSOs aus der ADIF-Datei als hochgeladen markiert.\n"
+            "Der Diff-Sync startet jetzt im Hintergrund.")
+
+    def _on_hamlogeu_sync(self) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+        from ..outputs.hamlogeu_upload import HamlogeuUploadOutput
+
+        hl = next((o for o in self.outputs if isinstance(o, HamlogeuUploadOutput)), None)
+        if hl is None:
+            QMessageBox.information(self, "HamLog.eu",
+                "Kein HamLog.eu-Output konfiguriert.\n"
+                "Bitte zuerst HamLog.eu in der Konfiguration aktivieren.")
+            return
+        if not hl._enabled:
+            QMessageBox.warning(self, "HamLog.eu",
+                "Der HamLog.eu-Output ist momentan deaktiviert.\n"
+                "Bitte zuerst aktivieren.")
+            return
+        n = hl.sync_pending()
+        if n == 0:
+            QMessageBox.information(self, "HamLog.eu",
+                "Alle QSOs wurden bereits hochgeladen — nichts zu tun.")
+        else:
+            self.statusBar().showMessage(
+                f"HamLog.eu: {n} QSO(s) zur Warteschlange hinzugefügt…", 10_000)
+
+    def _on_hamlogeu_reset_tracking(self) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+        from ..outputs.hamlogeu_upload import HamlogeuUploadOutput
+
+        hl = next((o for o in self.outputs if isinstance(o, HamlogeuUploadOutput)), None)
+        if hl is None:
+            QMessageBox.information(self, "HamLog.eu",
+                "Kein HamLog.eu-Output konfiguriert.\n"
+                "Bitte zuerst HamLog.eu in der Konfiguration aktivieren.")
+            return
+        n_store = len(self.hub.store.get_all())
+        reply = QMessageBox.warning(
+            self, "HamLog.eu Tracking-DB zurücksetzen",
+            f"Die lokale Tracking-Datenbank wird geleert und alle "
+            f"<b>{n_store} QSOs</b> neu hochgeladen.<br><br>"
+            f"Jetzt fortfahren?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel)
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        hl.reset_tracking_db()
+        if hl._enabled:
+            self.statusBar().showMessage(
+                f"HamLog.eu Tracking-DB zurückgesetzt — {n_store} QSO(s) werden neu hochgeladen…",
+                10_000)
+        else:
+            QMessageBox.information(self, "HamLog.eu Tracking-DB zurückgesetzt",
+                "Die Tracking-Datenbank wurde geleert.\n\n"
+                "HamLog.eu-Output ist momentan deaktiviert. "
+                "Beim nächsten Aktivieren werden alle QSOs neu hochgeladen.")
 
     def _on_hrdlog_baseline(self) -> None:
         """Import a HRDLog.net ADIF export as the upload baseline."""

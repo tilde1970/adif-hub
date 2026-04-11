@@ -128,6 +128,7 @@ outputs:
     enabled: false
     api_key: ""              # HamLog.eu API key (Konto → Einstellungen → API)
     callsign: ""             # your callsign
+    upload_delay: 1.5        # seconds between bulk-upload items (live QSOs are not delayed)
 
   hrdlog_upload:
     enabled: false

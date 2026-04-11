@@ -444,6 +444,16 @@ class ConfigDialog(QDialog):
         self._hleu_call = QLineEdit()
         self._hleu_call.setPlaceholderText("Dein Rufzeichen")
         hf.addRow("Rufzeichen:", self._hleu_call)
+        self._hleu_delay = QDoubleSpinBox()
+        self._hleu_delay.setRange(0.1, 10.0)
+        self._hleu_delay.setSingleStep(0.5)
+        self._hleu_delay.setSuffix(" s")
+        self._hleu_delay.setDecimals(1)
+        self._hleu_delay.setValue(1.5)
+        self._hleu_delay.setToolTip(
+            "Pause zwischen zwei Uploads beim Bulk-Sync (Standard: 1,5 s).\n"
+            "Live-QSOs werden immer sofort gesendet.")
+        hf.addRow("Pause Bulk-Upload:", self._hleu_delay)
         layout.addWidget(ul_box)
         layout.addStretch()
         return w
@@ -916,6 +926,7 @@ class ConfigDialog(QDialog):
         self._hleu_enabled.setChecked(hleu.get("enabled", False))
         self._set(self._hleu_key,  hleu.get("api_key"))
         self._set(self._hleu_call, hleu.get("callsign"))
+        self._hleu_delay.setValue(hleu.get("upload_delay", 1.5))
 
         # HRDLog.net Upload (output)
         hrdlog = out.get("hrdlog_upload", {})
@@ -1105,9 +1116,10 @@ class ConfigDialog(QDialog):
                 "callsign": self._hq_call.text().strip().upper(),
             },
             "hamlogeu_upload": {
-                "enabled":  self._hleu_enabled.isChecked(),
-                "api_key":  self._hleu_key.text().strip(),
-                "callsign": self._hleu_call.text().strip().upper(),
+                "enabled":      self._hleu_enabled.isChecked(),
+                "api_key":      self._hleu_key.text().strip(),
+                "callsign":     self._hleu_call.text().strip().upper(),
+                "upload_delay": self._hleu_delay.value(),
             },
             "hrdlog_upload": {
                 "enabled":      self._hrdlog_enabled.isChecked(),
