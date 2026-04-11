@@ -2,7 +2,8 @@
 
 API endpoint: POST https://www.hamlog.eu/api/qso/upload/
 Parameters (form-encoded):
-  api_key  - HamLog.eu API key
+  username - HamLog.eu username
+  password - HamLog.eu password
   adif     - single ADIF record string
 
 The API returns "OK" on success or an error message.
@@ -89,12 +90,14 @@ class HamlogeuUploadOutput(BaseOutput):
 
     def __init__(self,
                  hub: AdifHub,
-                 api_key: str,
+                 username: str,
+                 password: str,
                  callsign: str = "",
                  upload_delay: float = _DEFAULT_UPLOAD_DELAY,
                  timeout: float = 15.0) -> None:
         super().__init__(hub, "hamlogeu_upload")
-        self.api_key      = api_key
+        self.username     = username
+        self.password     = password
         self.callsign     = callsign.upper()
         self.upload_delay = upload_delay
         self.timeout      = timeout
@@ -304,8 +307,9 @@ class HamlogeuUploadOutput(BaseOutput):
         adif_record = AdifWriter.record(send_qso).strip()
 
         params = urllib.parse.urlencode({
-            "api_key": self.api_key,
-            "adif":    adif_record,
+            "username": self.username,
+            "password": self.password,
+            "adif":     adif_record,
         })
         req = urllib.request.Request(
             _API_URL,
@@ -346,7 +350,7 @@ class HamlogeuUploadOutput(BaseOutput):
             return "duplicate"
 
         if http_status in (401, 403) or "invalid" in body_lower or \
-                "api_key" in body_lower or "auth" in body_lower:
+                "password" in body_lower or "auth" in body_lower:
             log.error("HamLog.eu: Authentifizierungsfehler (HTTP %d): %s",
                       http_status, body[:200])
             self._set_error(f"Auth-Fehler: {body[:100]}")

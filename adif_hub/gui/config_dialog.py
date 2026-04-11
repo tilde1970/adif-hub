@@ -437,10 +437,13 @@ class ConfigDialog(QDialog):
         hf = QFormLayout(ul_box)
         self._hleu_enabled = QCheckBox("HamLog.eu Upload aktivieren")
         hf.addRow(self._hleu_enabled)
-        self._hleu_key = QLineEdit()
-        self._hleu_key.setEchoMode(QLineEdit.EchoMode.Password)
-        self._hleu_key.setPlaceholderText("API-Key (Konto → Einstellungen → API)")
-        hf.addRow("API-Key:", self._hleu_key)
+        self._hleu_user = QLineEdit()
+        self._hleu_user.setPlaceholderText("HamLog.eu Benutzername")
+        hf.addRow("Benutzername:", self._hleu_user)
+        self._hleu_pass = QLineEdit()
+        self._hleu_pass.setEchoMode(QLineEdit.EchoMode.Password)
+        self._hleu_pass.setPlaceholderText("HamLog.eu Passwort")
+        hf.addRow("Passwort:", self._hleu_pass)
         self._hleu_call = QLineEdit()
         self._hleu_call.setPlaceholderText("Dein Rufzeichen")
         hf.addRow("Rufzeichen:", self._hleu_call)
@@ -924,7 +927,8 @@ class ConfigDialog(QDialog):
         # HamLog.eu Upload (output)
         hleu = out.get("hamlogeu_upload", {})
         self._hleu_enabled.setChecked(hleu.get("enabled", False))
-        self._set(self._hleu_key,  hleu.get("api_key"))
+        self._set(self._hleu_user, hleu.get("username"))
+        self._set(self._hleu_pass, hleu.get("password"))
         self._set(self._hleu_call, hleu.get("callsign"))
         self._hleu_delay.setValue(hleu.get("upload_delay", 1.5))
 
@@ -1117,7 +1121,8 @@ class ConfigDialog(QDialog):
             },
             "hamlogeu_upload": {
                 "enabled":      self._hleu_enabled.isChecked(),
-                "api_key":      self._hleu_key.text().strip(),
+                "username":     self._hleu_user.text().strip(),
+                "password":     self._hleu_pass.text(),
                 "callsign":     self._hleu_call.text().strip().upper(),
                 "upload_delay": self._hleu_delay.value(),
             },
