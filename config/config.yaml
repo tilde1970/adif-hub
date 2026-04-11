@@ -133,7 +133,7 @@ outputs:
     enabled: false
     callsign: ""             # your callsign (Rufzeichen)
     upload_code: ""          # upload code from HRDLog.net profile ("Resend my code")
-    upload_delay: 0.5        # seconds between bulk-upload items (live QSOs are not delayed)
+    upload_delay: 1.5        # seconds between bulk-upload items (live QSOs are not delayed)
 
 store:
   db_path: "~/.local/share/adif_hub/qsos.db"

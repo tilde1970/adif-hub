@@ -54,7 +54,8 @@ _STATE_DIR = Path.home() / ".local" / "share" / "adif_hub"
 # Default pause between bulk-upload items (seconds).
 # Applied only to non-live QSOs (initial sync / on-demand sync).
 # Live QSOs are sent immediately without delay.
-_DEFAULT_UPLOAD_DELAY = 0.5
+# HRDLog.net is a community server — 1.5 s gives it comfortable breathing room.
+_DEFAULT_UPLOAD_DELAY = 1.5
 
 # Per-QSO retry on timeout: how many extra attempts and wait between them.
 _TIMEOUT_RETRIES  = 2    # up to 2 retries → 3 total attempts
