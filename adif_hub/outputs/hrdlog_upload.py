@@ -241,16 +241,50 @@ class HrdlogUploadOutput(BaseOutput):
     # Initial diff-sync
     # ------------------------------------------------------------------
 
+    def _seed_tracking_db_from_store(self) -> int:
+        """Pre-populate the tracking DB from QSOs that already carry
+        ``hrdlog_qso_upload_status = 'Y'`` in the hub store (e.g. imported
+        from QLog which records the upload status itself).
+
+        Returns the number of newly inserted keys.
+        """
+        all_qsos = self.hub.store.get_all()
+        keys = [
+            _qso_key(q) for q in all_qsos
+            if getattr(q, "hrdlog_qso_upload_status", "").upper() == "Y"
+        ]
+        if not keys:
+            return 0
+        with self._track_lock:
+            self._track_conn.executemany(
+                "INSERT OR IGNORE INTO uploaded (key) VALUES (?)",
+                [(k,) for k in keys],
+            )
+            self._track_conn.commit()
+            # Count how many were actually new (not already tracked).
+            new_count = self._track_conn.execute(
+                "SELECT changes()"
+            ).fetchone()[0]
+        if new_count:
+            log.info(
+                "HRDLog.net: %d QSO(s) aus Store-Status vormarkiert "
+                "(hrdlog_qso_upload_status=Y)",
+                new_count,
+            )
+        return new_count
+
     def _schedule_initial_sync(self) -> None:
         """Upload all QSOs not yet in the tracking DB.
 
-        Unlike Wavelog there is no "baseline" requirement: HRDLog.net
-        handles duplicates server-side, so uploading already-known QSOs
-        is harmless (server returns <insert>0</insert>).
+        Before computing the diff, seeds the tracking DB from QSOs that
+        already have hrdlog_qso_upload_status='Y' in the hub store — so
+        QSOs imported from QLog (or another logger that already uploaded
+        them) are never sent again.
         """
         try:
             if not self._enabled:
                 return
+            self._seed_tracking_db_from_store()
             all_qsos = self.hub.store.get_all()
             pending  = [q for q in all_qsos if not self._is_uploaded(q)]
             if not pending:
