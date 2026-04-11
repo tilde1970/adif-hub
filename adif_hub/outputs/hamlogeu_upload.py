@@ -174,43 +174,6 @@ class HamlogeuUploadOutput(BaseOutput):
             )
         return new_count
 
-    def import_adif_baseline(self, file_path) -> int:
-        """Mark every QSO in a HamLog.eu ADIF export as already uploaded."""
-        from ..core.adif_parser import AdifParser
-        from pathlib import Path as _Path
-
-        keys = [_qso_key(q) for q in AdifParser.stream_file(_Path(file_path))
-                if q.call]
-        if keys:
-            with self._track_lock:
-                self._track_conn.execute("DELETE FROM uploaded")
-                self._track_conn.executemany(
-                    "INSERT OR IGNORE INTO uploaded (key) VALUES (?)",
-                    [(k,) for k in keys],
-                )
-                self._track_conn.commit()
-
-        count = len(keys)
-        log.info("HamLog.eu baseline: %d QSOs aus %s markiert", count, file_path)
-
-        if keys:
-            key_set = set(keys)
-            from copy import copy as _copy
-            for qso in self.hub.store.get_all():
-                if _qso_key(qso) in key_set:
-                    status_qso = _copy(qso)
-                    status_qso.hamlogeu_qso_upload_status = "Y"
-                    status_qso._live = False
-                    status_qso._from_update = True
-                    self.hub.post(status_qso)
-
-        threading.Thread(
-            target=self._schedule_initial_sync,
-            name="hamlogeu-baseline-sync",
-            daemon=True,
-        ).start()
-        return count
-
     # ------------------------------------------------------------------
     # Enable / disable
     # ------------------------------------------------------------------
@@ -264,28 +227,6 @@ class HamlogeuUploadOutput(BaseOutput):
             self._set_status(SourceStatus.CONNECTING,
                              f"Sync: {len(pending)} QSO(s) ausstehend…")
         return len(pending)
-
-    def reset_tracking_db(self) -> None:
-        """Clear the tracking DB and trigger a full re-upload."""
-        with self._track_lock:
-            self._track_conn.execute("DELETE FROM uploaded")
-            self._track_conn.commit()
-        self._uploaded = 0
-        log.info("HamLog.eu: Tracking-DB zurückgesetzt")
-        from copy import copy as _copy
-        for qso in self.hub.store.get_all():
-            if getattr(qso, "hamlogeu_qso_upload_status", "") == "Y":
-                cleared = _copy(qso)
-                cleared.hamlogeu_qso_upload_status = ""
-                cleared._live = False
-                cleared._from_update = True
-                self.hub.post(cleared)
-        if self._enabled:
-            threading.Thread(
-                target=self._schedule_initial_sync,
-                name="hamlogeu-reset-sync",
-                daemon=True,
-            ).start()
 
     # ------------------------------------------------------------------
     # Handle (live QSOs from hub)

@@ -170,58 +170,6 @@ class HrdlogUploadOutput(BaseOutput):
         self.hub.post(status_qso)
 
     # ------------------------------------------------------------------
-    # Baseline import
-    # ------------------------------------------------------------------
-
-    def import_adif_baseline(self, file_path) -> int:
-        """Mark every QSO in *file_path* (a HRDLog.net ADIF export) as already
-        uploaded.  Returns the number of QSOs marked.
-
-        Call this once when the user imports an ADIF export from their
-        HRDLog.net logbook.  Afterwards ``_schedule_initial_sync`` will
-        compute the diff and only upload genuinely missing QSOs.
-        """
-        from ..core.adif_parser import AdifParser
-        from pathlib import Path as _Path
-
-        keys: list[str] = []
-        for qso in AdifParser.stream_file(_Path(file_path)):
-            if qso.call:
-                keys.append(_qso_key(qso))
-
-        if keys:
-            with self._track_lock:
-                self._track_conn.execute("DELETE FROM uploaded")
-                self._track_conn.executemany(
-                    "INSERT OR IGNORE INTO uploaded (key) VALUES (?)",
-                    [(k,) for k in keys],
-                )
-                self._track_conn.commit()
-
-        count = len(keys)
-        log.info("HRDLog.net baseline: %d QSOs aus %s markiert", count, file_path)
-
-        # Update hrdlog_qso_upload_status = "Y" for all matched store QSOs.
-        if keys:
-            key_set = set(keys)
-            from copy import copy as _copy
-            for qso in self.hub.store.get_all():
-                if _qso_key(qso) in key_set:
-                    status_qso = _copy(qso)
-                    status_qso.hrdlog_qso_upload_status = "Y"
-                    status_qso._live = False
-                    status_qso._from_update = True
-                    self.hub.post(status_qso)
-
-        # Trigger diff-sync — uploads only QSOs missing from the baseline.
-        threading.Thread(
-            target=self._schedule_initial_sync,
-            name="hrdlog-baseline-sync",
-            daemon=True,
-        ).start()
-        return count
-
-    # ------------------------------------------------------------------
     # Enable / disable
     # ------------------------------------------------------------------
 
@@ -316,32 +264,6 @@ class HrdlogUploadOutput(BaseOutput):
             self._set_status(SourceStatus.CONNECTING,
                              f"Sync: {len(pending)} QSO(s) ausstehend…")
         return len(pending)
-
-    def reset_tracking_db(self) -> None:
-        """Clear the tracking DB and trigger a full re-upload.
-
-        Use after manually deleting QSOs from the HRDLog.net logbook.
-        """
-        with self._track_lock:
-            self._track_conn.execute("DELETE FROM uploaded")
-            self._track_conn.commit()
-        self._uploaded = 0
-        log.info("HRDLog.net: Tracking-DB zurückgesetzt")
-        # Clear green status flags in store
-        from copy import copy as _copy
-        for qso in self.hub.store.get_all():
-            if getattr(qso, "hrdlog_qso_upload_status", "") == "Y":
-                cleared = _copy(qso)
-                cleared.hrdlog_qso_upload_status = ""
-                cleared._live = False
-                cleared._from_update = True
-                self.hub.post(cleared)
-        if self._enabled:
-            threading.Thread(
-                target=self._schedule_initial_sync,
-                name="hrdlog-reset-sync",
-                daemon=True,
-            ).start()
 
     # ------------------------------------------------------------------
     # Handle (live QSOs from hub)
