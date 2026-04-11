@@ -307,9 +307,9 @@ class HamlogeuUploadOutput(BaseOutput):
         adif_record = AdifWriter.record(send_qso).strip()
 
         params = urllib.parse.urlencode({
-            "username": self.username,
-            "password": self.password,
-            "adif":     adif_record,
+            "user": self.username,
+            "pwd":  self.password,
+            "adif": adif_record,
         })
         req = urllib.request.Request(
             _API_URL,

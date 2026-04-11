@@ -126,8 +126,8 @@ outputs:
 
   hamlogeu_upload:
     enabled: false
-    username: ""             # HamLog.eu Benutzername
-    password: ""             # HamLog.eu Passwort
+    username: ""             # HamLog.eu Rufzeichen (Login-Callsign, API-Feld: user)
+    password: ""             # HamLog.eu Passwort   (API-Feld: pwd)
     callsign: ""             # your callsign
     upload_delay: 1.5        # seconds between bulk-upload items (live QSOs are not delayed)
 

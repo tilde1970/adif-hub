@@ -100,9 +100,9 @@ def _test_hamlogeu_connection(username: str, password: str) -> tuple[bool, str]:
     test_adif = ("<CALL:6>TEST00<BAND:3>20m<MODE:3>SSB"
                  "<QSO_DATE:8>20000101<TIME_ON:6>000000<EOR>")
     params = urllib.parse.urlencode({
-        "username": username,
-        "password": password,
-        "adif":     test_adif,
+        "user": username,
+        "pwd":  password,
+        "adif": test_adif,
     })
     req = urllib.request.Request(
         _API_URL,
@@ -482,8 +482,8 @@ class ConfigDialog(QDialog):
         self._hleu_enabled = QCheckBox("HamLog.eu Upload aktivieren")
         hf.addRow(self._hleu_enabled)
         self._hleu_user = QLineEdit()
-        self._hleu_user.setPlaceholderText("HamLog.eu Benutzername")
-        hf.addRow("Benutzername:", self._hleu_user)
+        self._hleu_user.setPlaceholderText("HamLog.eu Rufzeichen (Login-Callsign)")
+        hf.addRow("Rufzeichen:", self._hleu_user)
         self._hleu_pass = QLineEdit()
         self._hleu_pass.setEchoMode(QLineEdit.EchoMode.Password)
         self._hleu_pass.setPlaceholderText("HamLog.eu Passwort")
