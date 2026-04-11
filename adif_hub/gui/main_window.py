@@ -1408,6 +1408,13 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(wl_reset_action)
         tools_menu.addSeparator()
 
+        hrdlog_baseline_action = QAction("HRDLog.net — &ADIF-Baseline einspielen…", self)
+        hrdlog_baseline_action.setToolTip(
+            "ADIF-Export aus HRDLog.net importieren, um die lokale Tracking-Datenbank\n"
+            "zu initialisieren. Danach werden nur noch fehlende QSOs hochgeladen.\n"
+            "Export: HRDLog.net → Logbuch → Export → ADIF")
+        hrdlog_baseline_action.triggered.connect(self._on_hrdlog_baseline)
+        tools_menu.addAction(hrdlog_baseline_action)
         hrdlog_sync_action = QAction("HRDLog.net — Ausstehende QSOs hochladen…", self)
         hrdlog_sync_action.setToolTip(
             "Lädt alle QSOs hoch, die noch nicht an HRDLog.net übermittelt wurden.\n"
@@ -2284,6 +2291,39 @@ class MainWindow(QMainWindow):
                 "Wavelog-Output ist momentan deaktiviert. "
                 "Beim nächsten Aktivieren werden alle QSOs neu hochgeladen.",
             )
+
+    def _on_hrdlog_baseline(self) -> None:
+        """Import a HRDLog.net ADIF export as the upload baseline."""
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+        from ..outputs.hrdlog_upload import HrdlogUploadOutput
+
+        hl = next((o for o in self.outputs if isinstance(o, HrdlogUploadOutput)), None)
+        if hl is None:
+            QMessageBox.information(
+                self, "HRDLog.net Baseline",
+                "Kein HRDLog.net-Output konfiguriert.\n"
+                "Bitte zuerst HRDLog.net in der Konfiguration aktivieren.",
+            )
+            return
+
+        path, _ = QFileDialog.getOpenFileName(
+            self, "HRDLog.net ADIF-Export öffnen", str(Path.home()),
+            "ADIF files (*.adi *.adif);;All files (*)",
+        )
+        if not path:
+            return
+
+        try:
+            count = hl.import_adif_baseline(path)
+        except Exception as exc:
+            QMessageBox.critical(self, "Fehler", f"Import fehlgeschlagen:\n{exc}")
+            return
+
+        QMessageBox.information(
+            self, "HRDLog.net Baseline",
+            f"{count} QSOs aus der ADIF-Datei als hochgeladen markiert.\n"
+            "Der Diff-Sync startet jetzt im Hintergrund — nur fehlende QSOs werden hochgeladen.",
+        )
 
     def _on_hrdlog_sync(self) -> None:
         """Enqueue all QSOs not yet uploaded to HRDLog.net."""
