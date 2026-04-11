@@ -81,6 +81,9 @@ class HrdlogUploadOutput(BaseOutput):
     def handle(self, qso: QSO) -> None:
         if not qso._live:
             return
+        if getattr(qso, "hrdlog_qso_upload_status", "") == "Y":
+            log.debug("HRDLog.net: already uploaded, skipping: %s", qso)
+            return
         self._queue.put(qso)
 
     def _worker(self) -> None:
