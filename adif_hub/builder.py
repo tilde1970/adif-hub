@@ -219,19 +219,6 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
         hub.add_output(o.handle)
         outputs.append(o)
 
-    hleu = out.get("hamlogeu_upload", {})
-    if hleu.get("enabled", False) and hleu.get("username"):
-        from .outputs.hamlogeu_upload import HamlogeuUploadOutput
-        o = HamlogeuUploadOutput(
-            hub,
-            username=hleu["username"],
-            password=hleu.get("password", ""),
-            callsign=hleu.get("callsign", ""),
-            upload_delay=hleu.get("upload_delay", 1.5),
-        )
-        hub.add_output(o.handle)
-        outputs.append(o)
-
     hrdlog = out.get("hrdlog_upload", {})
     if hrdlog.get("enabled", False) and hrdlog.get("callsign") and hrdlog.get("upload_code"):
         o = HrdlogUploadOutput(

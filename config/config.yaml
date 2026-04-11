@@ -124,13 +124,6 @@ outputs:
     password: ""             # HamQTH.com password
     callsign: ""             # your callsign
 
-  hamlogeu_upload:
-    enabled: false
-    username: ""             # HamLog.eu Rufzeichen (Login-Callsign, API-Feld: user)
-    password: ""             # HamLog.eu Passwort   (API-Feld: pwd)
-    callsign: ""             # your callsign
-    upload_delay: 1.5        # seconds between bulk-upload items (live QSOs are not delayed)
-
   hrdlog_upload:
     enabled: false
     callsign: ""             # your callsign (Rufzeichen)

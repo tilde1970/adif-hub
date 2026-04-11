@@ -101,7 +101,6 @@ _ALWAYS_UPDATE = frozenset({
     "hrdlog_qso_upload_status",  "hrdlog_qso_upload_date",
     "qrzcom_qso_upload_status",  "qrzcom_qso_upload_date",
     "qrzcom_qso_download_status","qrzcom_qso_download_date",
-    "hamlogeu_qso_upload_status","hamlogeu_qso_upload_date",
     "hamqth_qso_upload_status",  "hamqth_qso_upload_date",
     "wavelog_qso_upload_status",
 })

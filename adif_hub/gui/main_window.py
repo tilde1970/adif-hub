@@ -41,7 +41,6 @@ _QSL_STATUS_ATTRS = frozenset({
     "clublog_qso_upload_status",
     "hrdlog_qso_upload_status",
     "qrzcom_qso_upload_status",
-    "hamlogeu_qso_upload_status",
     "hamqth_qso_upload_status",
 })
 
@@ -274,8 +273,6 @@ _COLUMN_CATEGORIES: list[tuple[str, list[tuple[str, str]]]] = [
         ("QRZ.com Up-Date",  "qrzcom_qso_upload_date"),
         ("QRZ.com Down",     "qrzcom_qso_download_status"),
         ("QRZ.com Dl-Date",  "qrzcom_qso_download_date"),
-        ("HamLog.eu",        "hamlogeu_qso_upload_status"),
-        ("HamLog.eu Date",   "hamlogeu_qso_upload_date"),
         ("HamQTH",           "hamqth_qso_upload_status"),
         ("HamQTH Date",      "hamqth_qso_upload_date"),
         ("Wavelog",          "wavelog_qso_upload_status"),
@@ -384,8 +381,6 @@ _COL_WIDTHS: dict[str, int] = {
     "qrzcom_qso_upload_date": 80,
     "qrzcom_qso_download_status": 80,
     "qrzcom_qso_download_date": 80,
-    "hamlogeu_qso_upload_status": 80,
-    "hamlogeu_qso_upload_date": 80,
     "hamqth_qso_upload_status": 65,
     "hamqth_qso_upload_date": 80,
     "wavelog_qso_upload_status": 65,
@@ -1408,12 +1403,6 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(wl_reset_action)
         tools_menu.addSeparator()
 
-        hleu_sync_action = QAction("HamLog.eu — Ausstehende QSOs hochladen…", self)
-        hleu_sync_action.setToolTip(
-            "Lädt alle QSOs hoch, die noch nicht an HamLog.eu übermittelt wurden.\n"
-            "Bereits hochgeladene QSOs werden übersprungen.")
-        hleu_sync_action.triggered.connect(self._on_hamlogeu_sync)
-        tools_menu.addAction(hleu_sync_action)
         hrdlog_sync_action = QAction("HRDLog.net — Ausstehende QSOs hochladen…", self)
         hrdlog_sync_action.setToolTip(
             "Lädt alle QSOs hoch, die noch nicht an HRDLog.net übermittelt wurden.\n"
@@ -2284,29 +2273,6 @@ class MainWindow(QMainWindow):
                 "Wavelog-Output ist momentan deaktiviert. "
                 "Beim nächsten Aktivieren werden alle QSOs neu hochgeladen.",
             )
-
-    def _on_hamlogeu_sync(self) -> None:
-        from PyQt6.QtWidgets import QMessageBox
-        from ..outputs.hamlogeu_upload import HamlogeuUploadOutput
-
-        hl = next((o for o in self.outputs if isinstance(o, HamlogeuUploadOutput)), None)
-        if hl is None:
-            QMessageBox.information(self, "HamLog.eu",
-                "Kein HamLog.eu-Output konfiguriert.\n"
-                "Bitte zuerst HamLog.eu in der Konfiguration aktivieren.")
-            return
-        if not hl._enabled:
-            QMessageBox.warning(self, "HamLog.eu",
-                "Der HamLog.eu-Output ist momentan deaktiviert.\n"
-                "Bitte zuerst aktivieren.")
-            return
-        n = hl.sync_pending()
-        if n == 0:
-            QMessageBox.information(self, "HamLog.eu",
-                "Alle QSOs wurden bereits hochgeladen — nichts zu tun.")
-        else:
-            self.statusBar().showMessage(
-                f"HamLog.eu: {n} QSO(s) zur Warteschlange hinzugefügt…", 10_000)
 
     def _on_hrdlog_sync(self) -> None:
         """Enqueue all QSOs not yet uploaded to HRDLog.net."""

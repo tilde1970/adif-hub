@@ -88,50 +88,6 @@ def _test_wavelog_connection(base_url: str, api_key: str,
     return False, f"Unerwartete Antwort (HTTP {http_status}): {reason}"
 
 
-def _test_hamlogeu_connection(username: str, password: str) -> tuple[bool, str]:
-    """Send a minimal test QSO to HamLog.eu. Returns (success, message)."""
-    import urllib.error
-    import urllib.parse
-    import urllib.request
-
-    _API_URL = "https://www.hamlog.eu/api/qso/upload/"
-    _USER_AGENT = "ADIF-Hub/0.1 (github.com/tilde1970/adif-hub)"
-    # Minimal ADIF record — use a clearly fake callsign
-    test_adif = ("<CALL:6>TEST00<BAND:3>20m<MODE:3>SSB"
-                 "<QSO_DATE:8>20000101<TIME_ON:6>000000<EOR>")
-    params = urllib.parse.urlencode({
-        "user": username,
-        "pwd":  password,
-        "adif": test_adif,
-    })
-    req = urllib.request.Request(
-        _API_URL,
-        data=params.encode(),
-        method="POST",
-        headers={"User-Agent": _USER_AGENT},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            body        = resp.read().decode("utf-8", errors="replace").strip()
-            http_status = resp.status
-    except urllib.error.HTTPError as exc:
-        body        = exc.read().decode("utf-8", errors="replace").strip()
-        http_status = exc.code
-    except OSError as exc:
-        return False, f"Verbindungsfehler: {exc}"
-
-    body_lower = body.lower()
-    if http_status in (401, 403) or "invalid" in body_lower or \
-            "password" in body_lower or "auth" in body_lower:
-        return False, f"Authentifizierung fehlgeschlagen (HTTP {http_status}):\n{body[:300]}"
-    if http_status in (200, 201):
-        return True, (
-            f"Verbindung erfolgreich (HTTP {http_status}).\n"
-            f"Server antwortet: {body[:200] or '(leer)'}"
-        )
-    return False, f"Unerwartete Antwort (HTTP {http_status}):\n{body[:300]}"
-
-
 class _PathEdit(QWidget):
     """QLineEdit + Browse button for file paths."""
 
@@ -204,7 +160,6 @@ class ConfigDialog(QDialog):
         tabs.addTab(self._tab_clublog(),      "Club Log")
         tabs.addTab(self._tab_qrz_logbook(),  "QRZ.com")
         tabs.addTab(self._tab_hamqth(),       "HamQTH")
-        tabs.addTab(self._tab_hamlogeu(),     "HamLog.eu")
         tabs.addTab(self._tab_hrdlog(),       "HRDLog.net")
         tabs.addTab(self._tab_wavelog(),      "Wavelog")
         tabs.addTab(self._tab_outputs(),      "Ausgaben")
@@ -469,41 +424,6 @@ class ConfigDialog(QDialog):
             "<small>Dieselben Zugangsdaten werden auch für den "
             "Rufzeichen-Lookup (Rechtsklickmenü) verwendet.</small>"
         ))
-        layout.addWidget(ul_box)
-        layout.addStretch()
-        return w
-
-    def _tab_hamlogeu(self) -> QWidget:
-        w = QWidget()
-        layout = QVBoxLayout(w)
-
-        ul_box = QGroupBox("HamLog.eu — Upload")
-        hf = QFormLayout(ul_box)
-        self._hleu_enabled = QCheckBox("HamLog.eu Upload aktivieren")
-        hf.addRow(self._hleu_enabled)
-        self._hleu_user = QLineEdit()
-        self._hleu_user.setPlaceholderText("HamLog.eu Rufzeichen (Login-Callsign)")
-        hf.addRow("Rufzeichen:", self._hleu_user)
-        self._hleu_pass = QLineEdit()
-        self._hleu_pass.setEchoMode(QLineEdit.EchoMode.Password)
-        self._hleu_pass.setPlaceholderText("HamLog.eu Passwort")
-        hf.addRow("Passwort:", self._hleu_pass)
-        self._hleu_call = QLineEdit()
-        self._hleu_call.setPlaceholderText("Dein Rufzeichen")
-        hf.addRow("Rufzeichen:", self._hleu_call)
-        self._hleu_delay = QDoubleSpinBox()
-        self._hleu_delay.setRange(0.1, 10.0)
-        self._hleu_delay.setSingleStep(0.5)
-        self._hleu_delay.setSuffix(" s")
-        self._hleu_delay.setDecimals(1)
-        self._hleu_delay.setValue(1.5)
-        self._hleu_delay.setToolTip(
-            "Pause zwischen zwei Uploads beim Bulk-Sync (Standard: 1,5 s).\n"
-            "Live-QSOs werden immer sofort gesendet.")
-        hf.addRow("Pause Bulk-Upload:", self._hleu_delay)
-        self._hleu_test_btn = QPushButton("Verbindung testen")
-        self._hleu_test_btn.clicked.connect(self._on_test_hamlogeu)
-        hf.addRow(self._hleu_test_btn)
         layout.addWidget(ul_box)
         layout.addStretch()
         return w
@@ -971,14 +891,6 @@ class ConfigDialog(QDialog):
         self._set(self._hq_pass, hq.get("password"))
         self._set(self._hq_call, hq.get("callsign"))
 
-        # HamLog.eu Upload (output)
-        hleu = out.get("hamlogeu_upload", {})
-        self._hleu_enabled.setChecked(hleu.get("enabled", False))
-        self._set(self._hleu_user, hleu.get("username"))
-        self._set(self._hleu_pass, hleu.get("password"))
-        self._set(self._hleu_call, hleu.get("callsign"))
-        self._hleu_delay.setValue(hleu.get("upload_delay", 1.5))
-
         # HRDLog.net Upload (output)
         hrdlog = out.get("hrdlog_upload", {})
         self._hrdlog_enabled.setChecked(hrdlog.get("enabled", False))
@@ -1166,13 +1078,6 @@ class ConfigDialog(QDialog):
                 "password": self._hq_pass.text(),
                 "callsign": self._hq_call.text().strip().upper(),
             },
-            "hamlogeu_upload": {
-                "enabled":      self._hleu_enabled.isChecked(),
-                "username":     self._hleu_user.text().strip(),
-                "password":     self._hleu_pass.text(),
-                "callsign":     self._hleu_call.text().strip().upper(),
-                "upload_delay": self._hleu_delay.value(),
-            },
             "hrdlog_upload": {
                 "enabled":      self._hrdlog_enabled.isChecked(),
                 "callsign":     self._hrdlog_call.text().strip().upper(),
@@ -1222,34 +1127,6 @@ class ConfigDialog(QDialog):
             QMessageBox.information(self, "Wavelog Test — Erfolg", message)
         else:
             QMessageBox.critical(self, "Wavelog Test — Fehler", message)
-
-    def _on_test_hamlogeu(self) -> None:
-        from PyQt6.QtWidgets import QMessageBox
-        from PyQt6.QtCore import Qt
-        from PyQt6.QtGui import QCursor
-
-        username = self._hleu_user.text().strip()
-        password = self._hleu_pass.text()
-
-        if not username or not password:
-            QMessageBox.warning(self, "HamLog.eu Test",
-                                "Benutzername und Passwort müssen ausgefüllt sein.")
-            return
-
-        self._hleu_test_btn.setEnabled(False)
-        self._hleu_test_btn.setText("Teste…")
-        self.setCursor(QCursor(Qt.CursorShape.WaitCursor))
-        try:
-            success, message = _test_hamlogeu_connection(username, password)
-        finally:
-            self.unsetCursor()
-            self._hleu_test_btn.setEnabled(True)
-            self._hleu_test_btn.setText("Verbindung testen")
-
-        if success:
-            QMessageBox.information(self, "HamLog.eu Test — Erfolg", message)
-        else:
-            QMessageBox.critical(self, "HamLog.eu Test — Fehler", message)
 
     def _on_accept(self) -> None:
         self._cfg = self._save()
