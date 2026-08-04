@@ -53,7 +53,7 @@ jobs:
           if tag != version:
               print(f"::warning::Tag {tag} does not match pyproject.toml version {version}")
           else:
-              print(f"Tag {tag} matches pyproject.toml version {version} ✓")
+              print(f"Tag {tag} matches pyproject.toml version {version} - OK")
 
       - name: Generate .ico from Python icon resource
         shell: python
