@@ -41,7 +41,6 @@ _QSL_STATUS_ATTRS = frozenset({
     "clublog_qso_upload_status",
     "hrdlog_qso_upload_status",
     "qrzcom_qso_upload_status",
-    "hamlogeu_qso_upload_status",
     "hamqth_qso_upload_status",
 })
 
@@ -69,6 +68,7 @@ _SOURCE_BADGE_MAP: dict[str, tuple[str, str]] = {
     "eQSL":        ("EQ", "#7a6a1a"),
     "ClubLog":     ("CL", "#5a1a8a"),
     "QRZ.com":     ("QR", "#7a1a4a"),
+    "Wavelog":     ("WL", "#1a6a7a"),
 }
 _BADGE_H        = 14   # badge height in pixels
 _BADGE_PAD_X    = 4    # horizontal text padding inside badge
@@ -274,8 +274,6 @@ _COLUMN_CATEGORIES: list[tuple[str, list[tuple[str, str]]]] = [
         ("QRZ.com Up-Date",  "qrzcom_qso_upload_date"),
         ("QRZ.com Down",     "qrzcom_qso_download_status"),
         ("QRZ.com Dl-Date",  "qrzcom_qso_download_date"),
-        ("HamLog.eu",        "hamlogeu_qso_upload_status"),
-        ("HamLog.eu Date",   "hamlogeu_qso_upload_date"),
         ("HamQTH",           "hamqth_qso_upload_status"),
         ("HamQTH Date",      "hamqth_qso_upload_date"),
         ("Wavelog",          "wavelog_qso_upload_status"),
@@ -384,8 +382,6 @@ _COL_WIDTHS: dict[str, int] = {
     "qrzcom_qso_upload_date": 80,
     "qrzcom_qso_download_status": 80,
     "qrzcom_qso_download_date": 80,
-    "hamlogeu_qso_upload_status": 80,
-    "hamlogeu_qso_upload_date": 80,
     "hamqth_qso_upload_status": 65,
     "hamqth_qso_upload_date": 80,
     "wavelog_qso_upload_status": 65,
@@ -703,6 +699,223 @@ _LOG_COLORS = {
 _LOG_MAX_LINES = 2000   # lines kept in the rolling buffer
 
 
+def _hilfe_path() -> Path | None:
+    """Locate HILFE.md in dev tree and PyInstaller bundles."""
+    import sys as _sys
+    if hasattr(_sys, "_MEIPASS"):          # PyInstaller extraction dir
+        p = Path(_sys._MEIPASS) / "HILFE.md"
+        if p.exists():
+            return p
+    # Development: this file lives at adif_hub/gui/main_window.py
+    p = Path(__file__).resolve().parent.parent.parent / "HILFE.md"
+    if p.exists():
+        return p
+    return None
+
+
+def _md_to_html(md: str) -> str:
+    """Convert the Markdown subset used in HILFE.md to styled HTML."""
+    import re
+    import html as _h
+
+    def esc(t: str) -> str:
+        return _h.escape(t, quote=False)
+
+    def inline(t: str) -> str:
+        t = re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', t)
+        t = re.sub(r'`([^`]+)`',
+                   r'<code style="background:#2d2d2d;padding:1px 4px;'
+                   r'border-radius:3px;font-family:monospace;">\1</code>', t)
+        t = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', r'<a href="\2">\1</a>', t)
+        return t
+
+    lines = md.splitlines()
+    out: list[str] = []
+    i = 0
+    list_stack: list[str] = []
+
+    def close_lists() -> None:
+        while list_stack:
+            out.append(f'</{list_stack.pop()}>')
+
+    while i < len(lines):
+        line = lines[i]
+
+        # Fenced code block
+        if line.startswith('```'):
+            close_lists()
+            code_lines: list[str] = []
+            i += 1
+            while i < len(lines) and not lines[i].startswith('```'):
+                code_lines.append(esc(lines[i]))
+                i += 1
+            i += 1
+            out.append(
+                '<pre style="background:#2d2d2d;color:#e0e0e0;padding:10px 14px;'
+                'border-radius:4px;overflow-x:auto;font-family:monospace;'
+                'font-size:12px;margin:6px 0;">'
+                '<code>' + '\n'.join(code_lines) + '</code></pre>'
+            )
+            continue
+
+        # Horizontal rule
+        if re.match(r'^-{3,}\s*$', line) or re.match(r'^={3,}\s*$', line):
+            close_lists()
+            out.append('<hr style="border:none;border-top:1px solid #444;margin:10px 0;">')
+            i += 1
+            continue
+
+        # Blockquote
+        if line.startswith('>'):
+            close_lists()
+            content = line[1:].strip()
+            out.append(
+                '<blockquote style="border-left:4px solid #555;margin:6px 0;'
+                'padding:4px 12px;color:#aaa;">'
+                + inline(esc(content)) + '</blockquote>'
+            )
+            i += 1
+            continue
+
+        # ATX header
+        m = re.match(r'^(#{1,4})\s+(.+?)(?:\s+#+)?$', line)
+        if m:
+            close_lists()
+            level = len(m.group(1))
+            text = m.group(2)
+            anchor = re.sub(r'[\s]+', '-', re.sub(r'[^\w\s-]', '', text.lower()).strip())
+            sizes = {1: '1.5em', 2: '1.25em', 3: '1.05em', 4: '1.0em'}
+            margins = {1: '18px 0 6px', 2: '14px 0 5px', 3: '10px 0 3px', 4: '8px 0 2px'}
+            border = 'border-bottom:1px solid #3a3a3a;padding-bottom:3px;' if level <= 2 else ''
+            out.append(
+                f'<h{level} id="{anchor}" style="font-size:{sizes[level]};'
+                f'color:#d4d4d4;margin:{margins[level]};{border}">'
+                f'{inline(esc(text))}</h{level}>'
+            )
+            i += 1
+            continue
+
+        # GFM table (look-ahead: next line is a separator)
+        if '|' in line and i + 1 < len(lines) and re.match(r'^[\s|:\-]+$', lines[i + 1]):
+            close_lists()
+            headers = [c.strip() for c in line.strip().strip('|').split('|')]
+            out.append(
+                '<table style="border-collapse:collapse;width:100%;'
+                'margin:8px 0;font-size:12px;">'
+                '<thead><tr>'
+            )
+            for h in headers:
+                out.append(
+                    f'<th style="border:1px solid #444;padding:4px 10px;'
+                    f'text-align:left;background:#2a2a2a;color:#ccc;">'
+                    f'{inline(esc(h))}</th>'
+                )
+            out.append('</tr></thead><tbody>')
+            i += 2
+            while i < len(lines) and '|' in lines[i] and lines[i].strip():
+                cells = [c.strip() for c in lines[i].strip().strip('|').split('|')]
+                bg = '#1e1e1e' if (i % 2 == 0) else '#232323'
+                out.append('<tr>')
+                for c in cells:
+                    out.append(
+                        f'<td style="border:1px solid #444;padding:3px 10px;'
+                        f'background:{bg};">{inline(esc(c))}</td>'
+                    )
+                out.append('</tr>')
+                i += 1
+            out.append('</tbody></table>')
+            continue
+
+        # Unordered list
+        m = re.match(r'^\s*[-*+]\s+(.+)$', line)
+        if m:
+            if not list_stack or list_stack[-1] != 'ul':
+                if list_stack:
+                    out.append(f'</{list_stack.pop()}>')
+                out.append('<ul style="margin:4px 0;padding-left:1.6em;">')
+                list_stack.append('ul')
+            out.append(f'<li style="margin:2px 0;">{inline(esc(m.group(1)))}</li>')
+            i += 1
+            continue
+
+        # Ordered list
+        m = re.match(r'^\s*\d+[.)]\s+(.+)$', line)
+        if m:
+            if not list_stack or list_stack[-1] != 'ol':
+                if list_stack:
+                    out.append(f'</{list_stack.pop()}>')
+                out.append('<ol style="margin:4px 0;padding-left:1.6em;">')
+                list_stack.append('ol')
+            out.append(f'<li style="margin:2px 0;">{inline(esc(m.group(1)))}</li>')
+            i += 1
+            continue
+
+        # Empty line
+        if not line.strip():
+            close_lists()
+            i += 1
+            continue
+
+        # Paragraph
+        close_lists()
+        out.append(f'<p style="margin:2px 0;">{inline(esc(line))}</p>')
+        i += 1
+
+    close_lists()
+    return '\n'.join(out)
+
+
+class HelpViewerDialog(QDialog):
+    """Non-modal, scrollable help viewer for HILFE.md."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("ADIF Hub — Bedienungsanleitung")
+        self.setMinimumSize(820, 600)
+        self.resize(980, 720)
+        self.setWindowFlags(
+            Qt.WindowType.Window |
+            Qt.WindowType.WindowMinimizeButtonHint |
+            Qt.WindowType.WindowCloseButtonHint
+        )
+
+        from PyQt6.QtWidgets import QTextBrowser
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        self._browser = QTextBrowser()
+        self._browser.setOpenExternalLinks(True)
+        self._browser.setStyleSheet(
+            "QTextBrowser { background:#1e1e1e; color:#d4d4d4; "
+            "font-family: sans-serif; font-size: 13px; "
+            "padding: 16px; border: none; }"
+        )
+        layout.addWidget(self._browser)
+
+        md_path = _hilfe_path()
+        if md_path:
+            try:
+                md = md_path.read_text(encoding="utf-8", errors="replace")
+                html_body = _md_to_html(md)
+                self._browser.setHtml(
+                    '<html><head><style>'
+                    'body{background:#1e1e1e;color:#d4d4d4;font-family:sans-serif;'
+                    'font-size:13px;line-height:1.5;}'
+                    'a{color:#4a9eff;}'
+                    'code{font-family:monospace;}'
+                    '</style></head><body>'
+                    + html_body +
+                    '</body></html>'
+                )
+            except OSError as exc:
+                self._browser.setPlainText(
+                    f"Hilfedatei konnte nicht geladen werden:\n{exc}"
+                )
+        else:
+            self._browser.setPlainText("Hilfedatei (HILFE.md) nicht gefunden.")
+
+
 class LogViewerDialog(QDialog):
     """Non-modal, scrollable log window.  Stays open while the user works."""
 
@@ -859,6 +1072,7 @@ class MainWindow(QMainWindow):
         import collections
         self._log_buffer: collections.deque = collections.deque(maxlen=5000)
         self._log_viewer: LogViewerDialog | None = None
+        self._help_viewer: HelpViewerDialog | None = None
         self._log_handler = _GuiLogHandler(self._log_buffer)
         logging.getLogger().addHandler(self._log_handler)
         self._log_drain_timer = QTimer(self)
@@ -1182,6 +1396,20 @@ class MainWindow(QMainWindow):
             "zu initialisieren. Danach werden nur noch fehlende QSOs hochgeladen.")
         wl_baseline_action.triggered.connect(self._on_wavelog_baseline)
         tools_menu.addAction(wl_baseline_action)
+        wl_reset_action = QAction("Wavelog Tracking-DB &zurücksetzen…", self)
+        wl_reset_action.setToolTip(
+            "Löscht die lokale Upload-Tracking-Datenbank und lädt alle QSOs neu hoch.\n"
+            "Vorher bitte alle QSOs in der Wavelog-Weboberfläche löschen.")
+        wl_reset_action.triggered.connect(self._on_wavelog_reset_tracking)
+        tools_menu.addAction(wl_reset_action)
+        tools_menu.addSeparator()
+
+        hrdlog_sync_action = QAction("HRDLog.net — Ausstehende QSOs hochladen…", self)
+        hrdlog_sync_action.setToolTip(
+            "Lädt alle QSOs hoch, die noch nicht an HRDLog.net übermittelt wurden.\n"
+            "Bereits hochgeladene QSOs werden übersprungen.")
+        hrdlog_sync_action.triggered.connect(self._on_hrdlog_sync)
+        tools_menu.addAction(hrdlog_sync_action)
         tools_menu.addSeparator()
 
         qlog_backup_action = QAction("Alle QSOs → &QLog schreiben (mit Backup)…", self)
@@ -1205,6 +1433,11 @@ class MainWindow(QMainWindow):
 
         # Help menu
         help_menu = bar.addMenu("&Help")
+        hilfe_action = QAction("&Bedienungsanleitung…", self)
+        hilfe_action.setShortcut("F1")
+        hilfe_action.triggered.connect(self._on_show_help)
+        help_menu.addAction(hilfe_action)
+        help_menu.addSeparator()
         log_action = QAction("&Log anzeigen…", self)
         log_action.setShortcut("Ctrl+L")
         log_action.triggered.connect(self._on_show_log)
@@ -1296,7 +1529,9 @@ class MainWindow(QMainWindow):
             status, detail = self.hub.get_output_status(output.output_id)
             self._output_panel.update_source(output.output_id, status, detail)
 
-            if not initially_enabled:
+            if initially_enabled:
+                output.set_enabled(True)   # triggers deferred initial sync (e.g. Wavelog)
+            else:
                 try:
                     self.hub.remove_output(output.handle)
                 except ValueError:
@@ -1995,6 +2230,84 @@ class MainWindow(QMainWindow):
             "Der Diff-Sync startet jetzt im Hintergrund.",
         )
 
+    def _on_wavelog_reset_tracking(self) -> None:
+        """Clear the Wavelog upload tracking DB and trigger a full re-upload."""
+        from PyQt6.QtWidgets import QMessageBox
+        from ..outputs.wavelog import WavelogOutput
+
+        wl = next((o for o in self.outputs if isinstance(o, WavelogOutput)), None)
+        if wl is None:
+            QMessageBox.information(
+                self, "Wavelog",
+                "Kein Wavelog-Output konfiguriert.\n"
+                "Bitte zuerst Wavelog in der Konfiguration aktivieren.",
+            )
+            return
+
+        n_store = len(self.hub.store.get_all())
+        reply = QMessageBox.warning(
+            self,
+            "Wavelog Tracking-DB zurücksetzen",
+            f"<b>Vor dem Fortfahren bitte alle QSOs in der Wavelog-Weboberfläche löschen!</b>"
+            f"<br><br>"
+            f"Danach setzt dieser Vorgang die lokale Tracking-Datenbank zurück "
+            f"und lädt alle <b>{n_store} QSOs</b> neu hoch."
+            f"<br><br>"
+            f"Tracking-Datenbank jetzt zurücksetzen?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        wl.reset_tracking_db()
+
+        if wl._enabled:
+            self.statusBar().showMessage(
+                f"Wavelog Tracking-DB zurückgesetzt — {n_store} QSO(s) werden neu hochgeladen…",
+                10_000,
+            )
+        else:
+            QMessageBox.information(
+                self, "Wavelog Tracking-DB zurückgesetzt",
+                "Die Tracking-Datenbank wurde geleert.\n\n"
+                "Wavelog-Output ist momentan deaktiviert. "
+                "Beim nächsten Aktivieren werden alle QSOs neu hochgeladen.",
+            )
+
+    def _on_hrdlog_sync(self) -> None:
+        """Enqueue all QSOs not yet uploaded to HRDLog.net."""
+        from PyQt6.QtWidgets import QMessageBox
+        from ..outputs.hrdlog_upload import HrdlogUploadOutput
+
+        hl = next((o for o in self.outputs if isinstance(o, HrdlogUploadOutput)), None)
+        if hl is None:
+            QMessageBox.information(
+                self, "HRDLog.net",
+                "Kein HRDLog.net-Output konfiguriert.\n"
+                "Bitte zuerst HRDLog.net in der Konfiguration aktivieren.",
+            )
+            return
+        if not hl._enabled:
+            QMessageBox.warning(
+                self, "HRDLog.net",
+                "Der HRDLog.net-Output ist momentan deaktiviert.\n"
+                "Bitte zuerst aktivieren.",
+            )
+            return
+
+        n = hl.sync_pending()
+        if n == 0:
+            QMessageBox.information(
+                self, "HRDLog.net",
+                "Alle QSOs wurden bereits hochgeladen — nichts zu tun.",
+            )
+        else:
+            self.statusBar().showMessage(
+                f"HRDLog.net: {n} QSO(s) zur Warteschlange hinzugefügt…",
+                10_000,
+            )
+
     def _on_export_adif(self) -> None:
         """Write every QSO from the hub store to a new ADIF file."""
         from PyQt6.QtWidgets import QFileDialog, QMessageBox
@@ -2228,6 +2541,14 @@ class MainWindow(QMainWindow):
 
         threading.Thread(target=_run, name="peer-sync-client", daemon=True).start()
 
+    def _on_show_help(self) -> None:
+        """Open (or raise) the help viewer window."""
+        if self._help_viewer is None:
+            self._help_viewer = HelpViewerDialog(parent=None)
+        self._help_viewer.show()
+        self._help_viewer.raise_()
+        self._help_viewer.activateWindow()
+
     def _on_show_log(self) -> None:
         """Open (or raise) the log viewer window."""
         if self._log_viewer is None:
@@ -2290,9 +2611,15 @@ class MainWindow(QMainWindow):
         self._save_config()
 
     def _save_config(self) -> None:
+        from ..core import secrets
+
         self._config_path.parent.mkdir(parents=True, exist_ok=True)
+        # Split secrets into the OS keyring; write only the scrubbed dict to
+        # disk.  When the keyring is unavailable, strip_and_persist returns
+        # the cfg unchanged and we fall back to the plaintext YAML path.
+        scrubbed, _ = secrets.strip_and_persist(self._config)
         with self._config_path.open("w", encoding="utf-8") as fh:
-            yaml.dump(self._config, fh, default_flow_style=False,
+            yaml.dump(scrubbed, fh, default_flow_style=False,
                       allow_unicode=True)
         log.info("Config saved to %s", self._config_path)
 

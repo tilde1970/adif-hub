@@ -141,8 +141,6 @@ class QSO:
     qrzcom_qso_upload_date: str = ""
     qrzcom_qso_download_status: str = ""
     qrzcom_qso_download_date: str = ""
-    hamlogeu_qso_upload_status: str = ""
-    hamlogeu_qso_upload_date: str = ""
     hamqth_qso_upload_status: str = ""
     hamqth_qso_upload_date: str = ""
     wavelog_qso_upload_status: str = ""

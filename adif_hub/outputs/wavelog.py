@@ -37,11 +37,33 @@ from .base import BaseOutput
 
 log = logging.getLogger(__name__)
 
-# How long to wait between successful uploads to avoid triggering rate limits.
-_INTER_UPLOAD_DELAY = 0.3   # seconds
-
 # Fallback wait time if a 429 response contains no parsable "Try again in N"
 _DEFAULT_RATE_LIMIT_WAIT = 60  # seconds
+
+# Adaptive throttle: on 500 errors the delay is multiplied by this factor
+# (up to _MAX_UPLOAD_DELAY), then halved again after each successful upload.
+_THROTTLE_FACTOR   = 3.0
+_MAX_UPLOAD_DELAY  = 10.0  # seconds
+
+# Extra-dict field filters: Wavelog's PHP crashes (HTTP 500) on fields it
+# doesn't know.  QLog (and other loggers) write non-standard fields into the
+# ADIF that ADIF Hub stores in qso.extra and would otherwise forward verbatim.
+#
+# Rule 1: drop any field whose lowercased name ends with one of these suffixes.
+_WL_BLOCKED_SUFFIXES: tuple[str, ...] = (
+    "_qso_upload_status",   # CLUBLOG_, HRDLOG_, QRZCOM_, … → internal only
+    "_intl",                # ADDRESS_INTL, NAME_INTL, MY_CITY_INTL, …
+)
+# Rule 2: drop these exact field names (lowercased).
+_WL_BLOCKED_FIELDS: frozenset[str] = frozenset({
+    "dcl_qsl_sent",
+    "dcl_qsl_rcvd",
+    "my_darc_dok",
+    "swl",
+    "qso_complete",
+    "a_index",
+    "sfi",
+})
 
 _STATE_DIR = Path.home() / ".local" / "share" / "adif_hub"
 
@@ -96,18 +118,21 @@ class WavelogOutput(BaseOutput):
                  api_key: str,
                  station_profile_id: int = 1,
                  verify_ssl: bool = True,
-                 timeout: float = 15.0) -> None:
+                 timeout: float = 15.0,
+                 upload_delay: float = 1.0) -> None:
         super().__init__(hub, "wavelog")
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.station_profile_id = station_profile_id
         self.verify_ssl = verify_ssl
         self.timeout = timeout
+        self._upload_delay = upload_delay   # base delay; adapts on 500 errors
 
         self._queue: queue.Queue[QSO] = queue.Queue()
         self._uploaded = 0
         self._track_lock = threading.Lock()
         self._track_conn = self._open_tracking_db()
+        self._sync_scheduled = False   # becomes True once on_loading_complete is registered
 
         self._set_status(SourceStatus.ACTIVE,
                          self.base_url.replace("https://", "").replace("http://", ""))
@@ -117,8 +142,11 @@ class WavelogOutput(BaseOutput):
         )
         self._thread.start()
 
-        # Schedule diff-sync once all sources have finished loading.
-        hub.on_loading_complete(self._schedule_initial_sync)
+        # Initial diff-sync is deliberately NOT registered here.
+        # It is registered by set_enabled(True) — called by the GUI after it has
+        # applied the saved enabled/disabled state — so a user-disabled Wavelog
+        # output never starts syncing in the background.
+        # In headless mode main.py calls set_enabled(True) explicitly.
 
     # ------------------------------------------------------------------
     # Tracking DB
@@ -172,6 +200,13 @@ class WavelogOutput(BaseOutput):
         super().set_enabled(enabled)  # drains queue + sets INACTIVE status
         if enabled:
             self._set_active(f"{self._uploaded} hochgeladen")
+            if not self._sync_scheduled:
+                self._sync_scheduled = True
+                # Register the diff-sync callback now that we know the output is
+                # actually active.  If sources are already loading the callback
+                # waits; if none are loading it fires on the next end_loading or,
+                # when no sources ever call begin_loading, immediately.
+                self.hub.on_loading_complete(self._schedule_initial_sync)
 
     @property
     def label(self) -> str:
@@ -182,7 +217,7 @@ class WavelogOutput(BaseOutput):
     # Initial diff-sync
     # ------------------------------------------------------------------
 
-    def _schedule_initial_sync(self) -> None:
+    def _schedule_initial_sync(self, force: bool = False) -> None:
         """Run after all sources have finished loading.
 
         If the tracking DB is empty (first run / DB deleted), we cannot
@@ -192,11 +227,14 @@ class WavelogOutput(BaseOutput):
 
         Once the tracking DB has entries we compute the diff and upload
         only the QSOs that are missing.
+
+        Pass ``force=True`` to skip the empty-DB safety guard (used after
+        an intentional reset via Tools → Wavelog Tracking-DB zurücksetzen).
         """
         try:
             if not self._enabled:
                 return
-            if self._tracking_db_empty():
+            if self._tracking_db_empty() and not force:
                 store_count = len(self.hub.store.get_all())
                 if store_count > 0:
                     log.warning(
@@ -275,6 +313,35 @@ class WavelogOutput(BaseOutput):
         ).start()
         return count
 
+    def reset_tracking_db(self) -> None:
+        """Clear the upload tracking DB so that all QSOs are re-uploaded.
+
+        Call this after manually deleting all QSOs in the Wavelog web UI.
+        Triggers a full re-upload immediately if the output is currently enabled.
+        """
+        with self._track_lock:
+            self._track_conn.execute("DELETE FROM uploaded")
+            self._track_conn.commit()
+        self._uploaded = 0
+        log.info("Wavelog: Tracking-DB zurückgesetzt — vollständiger Re-Upload ausgelöst")
+        # Reset wavelog_qso_upload_status for all QSOs in the store to blank
+        # so the table columns no longer show green for "already uploaded".
+        from copy import copy as _copy
+        for qso in self.hub.store.get_all():
+            if getattr(qso, "wavelog_qso_upload_status", "") == "Y":
+                cleared = _copy(qso)
+                cleared.wavelog_qso_upload_status = ""
+                cleared._live = False
+                cleared._from_update = True
+                self.hub.post(cleared)
+        if self._enabled:
+            threading.Thread(
+                target=self._schedule_initial_sync,
+                args=(True,),   # force=True: skip the empty-DB safety guard
+                name="wavelog-reset-sync",
+                daemon=True,
+            ).start()
+
     # ------------------------------------------------------------------
     # Public handle (called by hub for every dispatched QSO)
     # ------------------------------------------------------------------
@@ -292,24 +359,60 @@ class WavelogOutput(BaseOutput):
     # ------------------------------------------------------------------
 
     def _worker(self) -> None:
+        current_delay = self._upload_delay
         while True:
             qso = self._queue.get()
             if not self._enabled:
                 continue   # dropped — queue was drained but race; discard
+            retries = 0
             while True:
                 result = self._post(qso)
                 if result == "rate_limited":
                     # _post already slept; retry the same QSO
                     continue
+                if result == "server_error" and retries < 3:
+                    retries += 1
+                    wait = (5, 15, 30)[retries - 1]
+                    log.warning(
+                        "Wavelog: HTTP 500 für %s — Retry %d/3 in %d s…",
+                        qso.call, retries, wait,
+                    )
+                    time.sleep(wait)
+                    continue
                 if result in ("ok", "duplicate"):
                     self._mark_uploaded(qso)
-                time.sleep(_INTER_UPLOAD_DELAY)
+                    # Gradually recover toward the base delay after successes
+                    current_delay = max(self._upload_delay,
+                                        current_delay / _THROTTLE_FACTOR)
+                elif result == "server_error":
+                    # Still failing after retries → slow down for next QSOs
+                    current_delay = min(current_delay * _THROTTLE_FACTOR,
+                                        _MAX_UPLOAD_DELAY)
+                    log.error(
+                        "Wavelog: %s nach 3 Versuchen übersprungen — "
+                        "Upload-Delay auf %.1f s erhöht",
+                        qso.call, current_delay,
+                    )
+                time.sleep(current_delay)
                 break
 
     def _post(self, qso: QSO) -> str:
         """Try to upload one QSO.  Returns 'ok', 'duplicate', 'rate_limited', or 'error'."""
         self._set_status(SourceStatus.CONNECTING, "Sende…")
-        adif_string = AdifWriter.record(qso).strip()
+        # Strip internal tracking fields and non-standard extras before
+        # sending — Wavelog's PHP crashes (HTTP 500) on unknown ADIF fields.
+        from copy import copy as _copy
+        send_qso = _copy(qso)
+        send_qso.wavelog_qso_upload_status = ""
+        # Filter extra fields by suffix and exact-name blocklists.
+        send_qso.extra = {
+            k: v for k, v in (qso.extra or {}).items()
+            if not any(k.lower().endswith(s) for s in _WL_BLOCKED_SUFFIXES)
+            and k.lower() not in _WL_BLOCKED_FIELDS
+        }
+        adif_string = AdifWriter.record(send_qso).strip()
+        log.debug("Wavelog ADIF für %s: %s", qso.call, adif_string)
+        self._last_adif = adif_string   # kept for error reporting
         payload = json.dumps({
             "key": self.api_key,
             "station_profile_id": str(self.station_profile_id),
@@ -374,13 +477,14 @@ class WavelogOutput(BaseOutput):
             self._set_active(f"{self._uploaded} hochgeladen")
             return "ok"
 
-        # ── 400 / other errors ────────────────────────────────────────────────
+        # ── 400 / 500 / other errors ──────────────────────────────────────────
         messages = data.get("messages", [])
         reason = (
             data.get("reason")
             or data.get("message")
             or "; ".join(m for m in messages if m)
             or body[:200]
+            or "(leere Antwort)"
         )
 
         # Wavelog returns 400 for duplicates in some versions — mark as done
@@ -389,6 +493,15 @@ class WavelogOutput(BaseOutput):
             self._set_active(f"{self._uploaded} hochgeladen")
             return "duplicate"
 
-        log.error("Wavelog upload failed (HTTP %d): %s", http_status, reason)
+        # 500 = transient server error → worker will retry
+        if http_status == 500:
+            log.warning("Wavelog HTTP 500 für %s: %s\n  ADIF: %s",
+                        qso.call, reason,
+                        getattr(self, "_last_adif", "?"))
+            self._set_status(SourceStatus.CONNECTING, f"HTTP 500 — Retry…")
+            return "server_error"
+
+        log.error("Wavelog upload failed (HTTP %d) für %s: %s",
+                  http_status, qso.call, reason)
         self._set_error(f"HTTP {http_status}: {reason[:100]}")
         return "error"

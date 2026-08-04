@@ -73,6 +73,9 @@ _SOURCE_TIER: dict[str, int] = {
     "eqsl":          3,
     "clublog_source": 3,
     "qrz_logbook":   3,
+    "wavelog":       3,
+    # Display-label aliases (match QSO._source strings set by the parser)
+    "Wavelog":       3,
 }
 _DEFAULT_TIER = 2   # fallback for unknown source IDs
 
@@ -101,7 +104,6 @@ _ALWAYS_UPDATE = frozenset({
     "hrdlog_qso_upload_status",  "hrdlog_qso_upload_date",
     "qrzcom_qso_upload_status",  "qrzcom_qso_upload_date",
     "qrzcom_qso_download_status","qrzcom_qso_download_date",
-    "hamlogeu_qso_upload_status","hamlogeu_qso_upload_date",
     "hamqth_qso_upload_status",  "hamqth_qso_upload_date",
     "wavelog_qso_upload_status",
 })

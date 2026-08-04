@@ -24,6 +24,7 @@ def build_sources(cfg: dict, hub: AdifHub) -> list:
     from .sources.lotw_eqsl import LotwSource, EqslSource
     from .sources.qrz_logbook import QrzLogbookSource
     from .sources.log4om import Log4omSource
+    from .sources.wavelog import WavelogSource
 
     sources = []
     src = cfg.get("sources", {})
@@ -125,6 +126,17 @@ def build_sources(cfg: dict, hub: AdifHub) -> list:
                                     poll_interval=l4om.get("poll_interval", 5.0),
                                     table_name=l4om.get("table_name", "")))
 
+    wl_src = src.get("wavelog", {})
+    if wl_src.get("enabled", False) and wl_src.get("base_url") and wl_src.get("api_key"):
+        sources.append(WavelogSource(
+            hub,
+            base_url=wl_src["base_url"],
+            api_key=wl_src["api_key"],
+            station_id=wl_src.get("station_id", 1),
+            verify_ssl=wl_src.get("verify_ssl", True),
+            poll_hours=wl_src.get("poll_hours", 6.0),
+        ))
+
     return sources
 
 
@@ -137,6 +149,7 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
     from .outputs.qrz_upload import QrzUploadOutput
     from .outputs.clublog_upload import ClublogUploadOutput
     from .outputs.hamqth_upload import HamqthUploadOutput
+    from .outputs.hrdlog_upload import HrdlogUploadOutput
 
     outputs = []
     out = cfg.get("outputs", {})
@@ -184,6 +197,7 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
             api_key=wl.get("api_key", ""),
             station_profile_id=wl.get("station_profile_id", 1),
             verify_ssl=wl.get("verify_ssl", True),
+            upload_delay=wl.get("upload_delay", 1.0),
         )
         hub.add_output(o.handle)
         outputs.append(o)
@@ -217,13 +231,13 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
         hub.add_output(o.handle)
         outputs.append(o)
 
-    hleu = out.get("hamlogeu_upload", {})
-    if hleu.get("enabled", False) and hleu.get("api_key"):
-        from .outputs.hamlogeu_upload import HamlogeuUploadOutput
-        o = HamlogeuUploadOutput(
+    hrdlog = out.get("hrdlog_upload", {})
+    if hrdlog.get("enabled", False) and hrdlog.get("callsign") and hrdlog.get("upload_code"):
+        o = HrdlogUploadOutput(
             hub,
-            api_key=hleu["api_key"],
-            callsign=hleu.get("callsign", ""),
+            callsign=hrdlog["callsign"],
+            upload_code=hrdlog["upload_code"],
+            upload_delay=hrdlog.get("upload_delay", 1.5),
         )
         hub.add_output(o.handle)
         outputs.append(o)

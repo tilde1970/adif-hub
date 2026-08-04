@@ -2,6 +2,8 @@
 
 Zentraler ADIF-Aggregator für Amateur-Funk-Logging unter Linux und Windows, geschrieben in Python mit einer PyQt6-GUI.
 
+![ADIF Hub Screenshot](docs/screenshot.png)
+
 Sammelt QSOs aus mehreren Quellen gleichzeitig (Radio-Software, Logbuch-Programme, Online-Dienste), normalisiert sie in ein gemeinsames Datenmodell, führt Duplikate zusammen und leitet sie an mehrere Ausgaben weiter. Alle QSOs werden in einer lokalen SQLite-Datenbank gespeichert.
 
 Eine vollständige Bedienungsanleitung steht in **[HILFE.md](HILFE.md)**.
@@ -145,7 +147,7 @@ cp config/config.yaml ~/.config/adif_hub/config.yaml
 
 Die Konfigurationsdatei liegt unter `~/.config/adif_hub/config.yaml`.
 
-> **Sicherheit:** Passwörter werden im Klartext gespeichert — `chmod 600 ~/.config/adif_hub/config.yaml` empfohlen.
+> **Sicherheit:** Passwörter und API-Keys werden im OS-Schlüsselbund (GNOME Keyring, KWallet, macOS Keychain, Windows Credential Manager) gespeichert — `config.yaml` enthält nur die unkritischen Einstellungen. Bestehende Klartext-Secrets aus der YAML werden beim ersten Start automatisch in den Schlüsselbund migriert und aus der Datei entfernt. Ist kein Schlüsselbund verfügbar (z. B. headless ohne DBus), fällt ADIF Hub transparent auf die alte YAML-Speicherung zurück — dann weiterhin `chmod 600 ~/.config/adif_hub/config.yaml` empfohlen.
 
 **Alle Quellen und Ausgaben starten inaktiv** — die Aktivierung erfolgt über die Schaltflächen im GUI. Der Zustand wird über Neustarts hinweg gespeichert.
 

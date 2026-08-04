@@ -65,7 +65,9 @@ jobs:
             --hidden-import PyQt6.sip \
             --hidden-import PyQt6.QtSvg \
             --collect-all PyQt6 \
+            --collect-all keyring \
             --add-data "config/config.yaml:config" \
+            --add-data "HILFE.md:." \
             main.py
 
       - name: Download appimagetool

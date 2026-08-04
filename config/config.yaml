@@ -82,6 +82,14 @@ sources:
     poll_interval: 5.0       # seconds between polls
     table_name: ""           # leave empty for auto-detection
 
+  wavelog:
+    enabled: false
+    base_url: ""             # https://wavelog.example.com (shared with outputs.wavelog)
+    api_key: ""              # Wavelog API key (read-only key is sufficient)
+    station_id: 1            # Wavelog Station Profile ID (same as outputs.wavelog.station_profile_id)
+    verify_ssl: true         # disable for self-signed certificates
+    poll_hours: 6.0          # how often to pull new/updated QSOs and their upload-status
+
 outputs:
   adif_file:
     enabled: true
@@ -124,10 +132,11 @@ outputs:
     password: ""             # HamQTH.com password
     callsign: ""             # your callsign
 
-  hamlogeu_upload:
+  hrdlog_upload:
     enabled: false
-    api_key: ""              # HamLog.eu API key (Konto → Einstellungen → API)
-    callsign: ""             # your callsign
+    callsign: ""             # your callsign (Rufzeichen)
+    upload_code: ""          # upload code from HRDLog.net profile ("Resend my code")
+    upload_delay: 1.5        # seconds between bulk-upload items (live QSOs are not delayed)
 
 store:
   db_path: "~/.local/share/adif_hub/qsos.db"

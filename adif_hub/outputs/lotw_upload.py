@@ -76,6 +76,11 @@ class LotwUploadOutput(BaseOutput):
         self._passphrase = passphrase
         self._queue: queue.Queue[QSO] = queue.Queue()
         self._uploaded = 0
+        # Sticky flag set when tqsl reports an unrecoverable config error
+        # (e.g. station_location not defined).  Further QSOs are rejected
+        # in handle() until the user re-enables the output after fixing
+        # the config — retrying would just burn every QSO in the queue.
+        self._config_error: str = ""
         self._set_status(SourceStatus.ACTIVE, station_location)
         self._thread = threading.Thread(
             target=self._worker, name="lotw-uploader", daemon=True
@@ -90,7 +95,21 @@ class LotwUploadOutput(BaseOutput):
         # Only upload genuinely new QSOs, not merged updates or history loads.
         if not qso._live:
             return
+        if self._config_error:
+            log.warning("LoTW upload: QSO %s verworfen — %s",
+                        qso.call, self._config_error)
+            return
         self._queue.put(qso)
+
+    def set_enabled(self, enabled: bool) -> None:
+        # Re-enabling clears the sticky config-error block so the user can
+        # toggle the output off/on after correcting station_location in
+        # the config dialog.
+        if enabled and self._config_error:
+            log.info("LoTW upload: Config-Fehler zurückgesetzt (%s)",
+                     self._config_error)
+            self._config_error = ""
+        super().set_enabled(enabled)
 
     def _worker(self) -> None:
         batch: list[QSO] = []
