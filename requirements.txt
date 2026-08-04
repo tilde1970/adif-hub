@@ -1,5 +1,6 @@
 PyQt6>=6.4.0
 PyYAML>=6.0
+keyring>=24.0
 pymysql>=1.1.0       # optional: CQRLOG MySQL source
 # watchdog>=3.0.0    # optional: inotify-based file watching (FLdigi/ADIF sources)
 # requests>=2.31.0   # optional: alternative HTTP client for LoTW/eQSL

@@ -73,6 +73,9 @@ _SOURCE_TIER: dict[str, int] = {
     "eqsl":          3,
     "clublog_source": 3,
     "qrz_logbook":   3,
+    "wavelog":       3,
+    # Display-label aliases (match QSO._source strings set by the parser)
+    "Wavelog":       3,
 }
 _DEFAULT_TIER = 2   # fallback for unknown source IDs
 

@@ -24,6 +24,7 @@ def build_sources(cfg: dict, hub: AdifHub) -> list:
     from .sources.lotw_eqsl import LotwSource, EqslSource
     from .sources.qrz_logbook import QrzLogbookSource
     from .sources.log4om import Log4omSource
+    from .sources.wavelog import WavelogSource
 
     sources = []
     src = cfg.get("sources", {})
@@ -124,6 +125,17 @@ def build_sources(cfg: dict, hub: AdifHub) -> list:
                                     db_path=Path(l4om["db_path"]).expanduser(),
                                     poll_interval=l4om.get("poll_interval", 5.0),
                                     table_name=l4om.get("table_name", "")))
+
+    wl_src = src.get("wavelog", {})
+    if wl_src.get("enabled", False) and wl_src.get("base_url") and wl_src.get("api_key"):
+        sources.append(WavelogSource(
+            hub,
+            base_url=wl_src["base_url"],
+            api_key=wl_src["api_key"],
+            station_id=wl_src.get("station_id", 1),
+            verify_ssl=wl_src.get("verify_ssl", True),
+            poll_hours=wl_src.get("poll_hours", 6.0),
+        ))
 
     return sources
 

@@ -68,6 +68,7 @@ _SOURCE_BADGE_MAP: dict[str, tuple[str, str]] = {
     "eQSL":        ("EQ", "#7a6a1a"),
     "ClubLog":     ("CL", "#5a1a8a"),
     "QRZ.com":     ("QR", "#7a1a4a"),
+    "Wavelog":     ("WL", "#1a6a7a"),
 }
 _BADGE_H        = 14   # badge height in pixels
 _BADGE_PAD_X    = 4    # horizontal text padding inside badge
@@ -2610,9 +2611,15 @@ class MainWindow(QMainWindow):
         self._save_config()
 
     def _save_config(self) -> None:
+        from ..core import secrets
+
         self._config_path.parent.mkdir(parents=True, exist_ok=True)
+        # Split secrets into the OS keyring; write only the scrubbed dict to
+        # disk.  When the keyring is unavailable, strip_and_persist returns
+        # the cfg unchanged and we fall back to the plaintext YAML path.
+        scrubbed, _ = secrets.strip_and_persist(self._config)
         with self._config_path.open("w", encoding="utf-8") as fh:
-            yaml.dump(self._config, fh, default_flow_style=False,
+            yaml.dump(scrubbed, fh, default_flow_style=False,
                       allow_unicode=True)
         log.info("Config saved to %s", self._config_path)
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.4.0 — 2026-08-04
+
+### Neu
+
+#### Sicherheit
+- **Passwörter/API-Keys im OS-Schlüsselbund**: Alle Zugangsdaten (LoTW, eQSL, Club Log, QRZ.com, Wavelog, HamQTH, HRDLog, CQRLOG) werden jetzt im OS-Keyring (GNOME Keyring / KWallet / macOS Keychain / Windows Credential Manager) gespeichert statt im Klartext in `config.yaml`. Bestehende Klartext-Secrets werden beim ersten Start automatisch migriert und aus der YAML entfernt. Ohne verfügbaren Keyring (z. B. headless ohne DBus) fällt ADIF Hub transparent auf die alte Klartext-Speicherung zurück.
+
+#### Quellen
+- **Wavelog-Abruf**: Neue Quelle, die QSOs inkl. Upload-Status-Feldern (`LOTW_QSL_SENT`, `EQSL_QSL_SENT`, `QRZCOM_QSO_UPLOAD_STATUS`, …) über die Wavelog-REST-API abruft und die lokale Anzeige aktualisiert. URL/API-Key/Station Profile ID werden mit dem bestehenden Wavelog-Upload-Ausgang geteilt.
+
+### Fixes
+- **LoTW-Upload**: Ein dauerhafter tqsl-Konfigurationsfehler (z. B. fehlende `station_location`) blockiert jetzt zuverlässig die Warteschlange statt jede folgende QSO einzeln erneut fehlschlagen zu lassen; Zurücksetzen durch Aus-/Wiedereinschalten der Ausgabe im GUI.
+
+---
+
 ## v0.3.0 — 2026-04-09
 
 ### Neu

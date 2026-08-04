@@ -82,6 +82,14 @@ sources:
     poll_interval: 5.0       # seconds between polls
     table_name: ""           # leave empty for auto-detection
 
+  wavelog:
+    enabled: false
+    base_url: ""             # https://wavelog.example.com (shared with outputs.wavelog)
+    api_key: ""              # Wavelog API key (read-only key is sufficient)
+    station_id: 1            # Wavelog Station Profile ID (same as outputs.wavelog.station_profile_id)
+    verify_ssl: true         # disable for self-signed certificates
+    poll_hours: 6.0          # how often to pull new/updated QSOs and their upload-status
+
 outputs:
   adif_file:
     enabled: true

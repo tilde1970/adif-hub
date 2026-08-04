@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QDialog, QDialogButtonBox, QTabWidget, QWidget,
     QFormLayout, QVBoxLayout, QHBoxLayout,
@@ -13,6 +14,63 @@ from PyQt6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QHeaderView,
     QAbstractItemView, QComboBox, QMessageBox,
 )
+
+
+def _eye_icon(revealed: bool) -> QIcon:
+    """Return a small eye icon — struck-through when ``revealed`` is True.
+
+    Tries the XDG icon theme first (KDE / GNOME ship ``view-reveal`` /
+    ``view-conceal``); falls back to a hand-painted pixmap on Windows and
+    macOS so the toggle always has something visible to click.
+    """
+    themed = QIcon.fromTheme("view-reveal" if revealed else "view-conceal")
+    if not themed.isNull():
+        return themed
+    pm = QPixmap(16, 16)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = p.pen()
+    pen.setColor(QColor(90, 90, 90))
+    pen.setWidth(1)
+    p.setPen(pen)
+    p.drawEllipse(1, 5, 14, 6)
+    p.setBrush(QColor(60, 60, 60))
+    p.drawEllipse(6, 6, 4, 4)
+    if revealed:
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        pen.setColor(QColor(200, 50, 50))
+        pen.setWidth(2)
+        p.setPen(pen)
+        p.drawLine(2, 13, 14, 3)
+    p.end()
+    return QIcon(pm)
+
+
+def _add_reveal_toggle(le: QLineEdit) -> None:
+    """Attach an in-field show/hide action to a password QLineEdit.
+
+    The line edit object is unchanged — callers keep calling ``.text()``
+    on the same instance.  The action sits inside the field at the
+    trailing edge and flips echo mode between Password and Normal.
+    """
+    le.setEchoMode(QLineEdit.EchoMode.Password)
+    action = QAction(le)
+    action.setCheckable(True)
+    action.setIcon(_eye_icon(False))
+    action.setToolTip("Passwort anzeigen")
+
+    def _toggle(checked: bool) -> None:
+        le.setEchoMode(
+            QLineEdit.EchoMode.Normal if checked
+            else QLineEdit.EchoMode.Password
+        )
+        action.setIcon(_eye_icon(checked))
+        action.setToolTip("Passwort verbergen" if checked
+                          else "Passwort anzeigen")
+
+    action.toggled.connect(_toggle)
+    le.addAction(action, QLineEdit.ActionPosition.TrailingPosition)
 
 
 def _test_wavelog_connection(base_url: str, api_key: str,
@@ -307,8 +365,8 @@ class ConfigDialog(QDialog):
         self._cqrlog_user.setPlaceholderText("cqrlog")
         form.addRow("User:", self._cqrlog_user)
         self._cqrlog_pass = QLineEdit()
-        self._cqrlog_pass.setEchoMode(QLineEdit.EchoMode.Password)
         self._cqrlog_pass.setPlaceholderText("Passwort")
+        _add_reveal_toggle(self._cqrlog_pass)
         form.addRow("Passwort:", self._cqrlog_pass)
         self._cqrlog_db = QLineEdit()
         self._cqrlog_db.setPlaceholderText("cqrlog")
@@ -370,8 +428,8 @@ class ConfigDialog(QDialog):
         self._qrz_lb_enabled = QCheckBox("QRZ.com Logbuch-Abruf aktivieren")
         sf.addRow(self._qrz_lb_enabled)
         self._qrz_lb_key = QLineEdit()
-        self._qrz_lb_key.setEchoMode(QLineEdit.EchoMode.Password)
         self._qrz_lb_key.setPlaceholderText("API-Key (QRZ.com → Logbuch → API Key)")
+        _add_reveal_toggle(self._qrz_lb_key)
         sf.addRow("API-Key:", self._qrz_lb_key)
         self._qrz_lb_call = QLineEdit()
         self._qrz_lb_call.setPlaceholderText("Dein Rufzeichen (nur zur Anzeige)")
@@ -386,8 +444,8 @@ class ConfigDialog(QDialog):
         self._qrz_lb_user.setPlaceholderText("QRZ.com Benutzername")
         sf.addRow("Benutzername:", self._qrz_lb_user)
         self._qrz_lb_pass_xml = QLineEdit()
-        self._qrz_lb_pass_xml.setEchoMode(QLineEdit.EchoMode.Password)
         self._qrz_lb_pass_xml.setPlaceholderText("QRZ.com Passwort")
+        _add_reveal_toggle(self._qrz_lb_pass_xml)
         sf.addRow("Passwort:", self._qrz_lb_pass_xml)
         layout.addWidget(src_box)
 
@@ -414,8 +472,8 @@ class ConfigDialog(QDialog):
         self._hq_user.setPlaceholderText("HamQTH Benutzername")
         hf.addRow("Benutzername:", self._hq_user)
         self._hq_pass = QLineEdit()
-        self._hq_pass.setEchoMode(QLineEdit.EchoMode.Password)
         self._hq_pass.setPlaceholderText("HamQTH Passwort")
+        _add_reveal_toggle(self._hq_pass)
         hf.addRow("Passwort:", self._hq_pass)
         self._hq_call = QLineEdit()
         self._hq_call.setPlaceholderText("Dein Rufzeichen")
@@ -440,9 +498,9 @@ class ConfigDialog(QDialog):
         self._hrdlog_call.setPlaceholderText("Dein Rufzeichen")
         hf.addRow("Rufzeichen:", self._hrdlog_call)
         self._hrdlog_code = QLineEdit()
-        self._hrdlog_code.setEchoMode(QLineEdit.EchoMode.Password)
         self._hrdlog_code.setPlaceholderText(
             "Upload-Code aus HRDLog.net Profil → \"Resend my code\"")
+        _add_reveal_toggle(self._hrdlog_code)
         hf.addRow("Upload-Code:", self._hrdlog_code)
         self._hrdlog_delay = QDoubleSpinBox()
         self._hrdlog_delay.setRange(0.1, 10.0)
@@ -471,6 +529,7 @@ class ConfigDialog(QDialog):
         wl.addRow("URL:", self._out_wl_url)
         self._out_wl_key = QLineEdit()
         self._out_wl_key.setPlaceholderText("API-Key")
+        _add_reveal_toggle(self._out_wl_key)
         wl.addRow("API-Key:", self._out_wl_key)
         self._out_wl_station = QSpinBox()
         self._out_wl_station.setRange(1, 9999)
@@ -494,6 +553,25 @@ class ConfigDialog(QDialog):
         self._wl_test_btn.clicked.connect(self._on_test_wavelog)
         wl.addRow(self._wl_test_btn)
         layout.addWidget(wl_box)
+
+        src_box = QGroupBox("Wavelog — Abruf (Upload-Status synchronisieren)")
+        sf = QFormLayout(src_box)
+        self._src_wl_enabled = QCheckBox("Wavelog Abruf aktivieren")
+        sf.addRow(self._src_wl_enabled)
+        sf.addRow(QLabel(
+            "<small>Holt QSOs inkl. der Upload-Status-Felder "
+            "(LOTW_QSL_SENT, EQSL_QSL_SENT, QRZCOM_QSO_UPLOAD_STATUS, …) "
+            "aus Wavelog und aktualisiert die lokale Anzeige.<br>"
+            "URL, API-Key und Station Profile ID werden aus den Upload-"
+            "Einstellungen oben übernommen.</small>"
+        ))
+        self._src_wl_hours = QDoubleSpinBox()
+        self._src_wl_hours.setRange(0.5, 168.0)
+        self._src_wl_hours.setSuffix(" h")
+        self._src_wl_hours.setValue(6.0)
+        sf.addRow("Alle:", self._src_wl_hours)
+        layout.addWidget(src_box)
+
         layout.addStretch()
         return w
 
@@ -509,8 +587,8 @@ class ConfigDialog(QDialog):
         self._lotw_user.setPlaceholderText("Rufzeichen / LoTW-Benutzername")
         lf.addRow("Benutzername:", self._lotw_user)
         self._lotw_pass = QLineEdit()
-        self._lotw_pass.setEchoMode(QLineEdit.EchoMode.Password)
         self._lotw_pass.setPlaceholderText("LoTW-Passwort")
+        _add_reveal_toggle(self._lotw_pass)
         lf.addRow("Passwort:", self._lotw_pass)
         self._lotw_days = QSpinBox()
         self._lotw_days.setRange(1, 3650)
@@ -549,8 +627,8 @@ class ConfigDialog(QDialog):
         self._eqsl_user.setPlaceholderText("Rufzeichen / eQSL-Benutzername")
         ef.addRow("Benutzername:", self._eqsl_user)
         self._eqsl_pass = QLineEdit()
-        self._eqsl_pass.setEchoMode(QLineEdit.EchoMode.Password)
         self._eqsl_pass.setPlaceholderText("eQSL-Passwort")
+        _add_reveal_toggle(self._eqsl_pass)
         ef.addRow("Passwort:", self._eqsl_pass)
         self._eqsl_days = QSpinBox()
         self._eqsl_days.setRange(1, 3650)
@@ -591,15 +669,15 @@ class ConfigDialog(QDialog):
         self._cl_enabled = QCheckBox("Club Log Upload aktivieren")
         uf.addRow(self._cl_enabled)
         self._cl_key = QLineEdit()
-        self._cl_key.setEchoMode(QLineEdit.EchoMode.Password)
         self._cl_key.setPlaceholderText("Club Log API-Key")
+        _add_reveal_toggle(self._cl_key)
         uf.addRow("API-Key:", self._cl_key)
         self._cl_email = QLineEdit()
         self._cl_email.setPlaceholderText("E-Mail-Adresse")
         uf.addRow("E-Mail:", self._cl_email)
         self._cl_pass = QLineEdit()
-        self._cl_pass.setEchoMode(QLineEdit.EchoMode.Password)
         self._cl_pass.setPlaceholderText("Club Log Passwort")
+        _add_reveal_toggle(self._cl_pass)
         uf.addRow("Passwort:", self._cl_pass)
         self._cl_call = QLineEdit()
         self._cl_call.setPlaceholderText("Dein Rufzeichen")
@@ -930,6 +1008,10 @@ class ConfigDialog(QDialog):
         self._out_wl_verify_ssl.setChecked(wlcfg.get("verify_ssl", True))
         self._out_wl_delay.setValue(wlcfg.get("upload_delay", 1.0))
 
+        wlsrc = src.get("wavelog", {})
+        self._src_wl_enabled.setChecked(wlsrc.get("enabled", False))
+        self._src_wl_hours.setValue(wlsrc.get("poll_hours", 6.0))
+
         # Peer sync
         sync_cfg = cfg.get("sync", {})
         self._sync_server_enabled.setChecked(sync_cfg.get("server_enabled", False))
@@ -1031,6 +1113,14 @@ class ConfigDialog(QDialog):
                 "poll_hours": self._qrz_lb_hours.value(),
                 "username":   self._qrz_lb_user.text().strip(),
                 "password":   self._qrz_lb_pass_xml.text(),
+            },
+            "wavelog": {
+                "enabled":    self._src_wl_enabled.isChecked(),
+                "base_url":   self._out_wl_url.text().strip(),
+                "api_key":    self._out_wl_key.text().strip(),
+                "station_id": self._out_wl_station.value(),
+                "verify_ssl": self._out_wl_verify_ssl.isChecked(),
+                "poll_hours": self._src_wl_hours.value(),
             },
         }
         cfg["outputs"] = {

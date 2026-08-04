@@ -29,6 +29,35 @@ def load_config(path: Path) -> dict:
     return {}
 
 
+def _migrate_and_resolve_secrets(cfg: dict, path: Path) -> dict:
+    """One-time migration of plaintext secrets into the OS keyring.
+
+    If the loaded config contains non-empty secret fields and a keyring
+    backend is available, write them to the keyring, blank them in the
+    YAML, and save the scrubbed YAML back.  Then return the in-memory cfg
+    with secrets re-resolved from the keyring for the current session.
+
+    When the keyring is unavailable this is a no-op and cfg passes through
+    unchanged — the app keeps using plaintext like before.
+    """
+    from adif_hub.core import secrets
+    if not secrets.is_available():
+        return cfg
+    scrubbed, moved = secrets.strip_and_persist(cfg)
+    if moved and path.exists():
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("w", encoding="utf-8") as fh:
+                yaml.dump(scrubbed, fh, default_flow_style=False,
+                          allow_unicode=True)
+            logging.getLogger(__name__).info(
+                "Migrated %d secret(s) from %s into OS keyring", moved, path)
+        except OSError as exc:
+            logging.getLogger(__name__).warning(
+                "Could not rewrite %s after secret migration: %s", path, exc)
+    return secrets.resolve(scrubbed if moved else cfg)
+
+
 def _bootstrap_config(user_path: Path, fallback_path: Path) -> dict:
     """Return config dict and ensure the user config file exists.
 
@@ -115,6 +144,10 @@ def main() -> None:
     log_file = setup_logging(cfg)
     log = logging.getLogger(__name__)
     log.info("ADIF Hub starting (config: %s)", config_path)
+
+    # Move any plaintext secrets from config.yaml into the OS keyring,
+    # then fill the runtime cfg with the keyring values.
+    cfg = _migrate_and_resolve_secrets(cfg, config_path)
 
     store_cfg = cfg.get("store", {})
     db_path = Path(store_cfg.get("db_path",
