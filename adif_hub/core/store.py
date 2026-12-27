@@ -16,9 +16,8 @@ import logging
 import sqlite3
 import threading
 from dataclasses import fields as dc_fields
-from datetime import date, time, datetime, timedelta, timezone
+from datetime import date, time, datetime, timedelta
 from pathlib import Path
-from typing import Iterator
 
 from .qso import QSO
 
@@ -388,6 +387,10 @@ def _merge_into(existing: dict, incoming: QSO,
     return existing, changed
 
 
+# Seconds a get_all() result stays cached.
+_CACHE_TTL_S = 30.0
+
+
 class QsoStore:
     """SQLite-backed persistent QSO store with deduplication and merging."""
 
@@ -422,6 +425,7 @@ class QsoStore:
         # concurrently (which the GIL would serialise anyway, just slower).
         self._read_cache_inflight: dict[tuple[str, int], threading.Event] = {}
         self._read_cache_generation = 0
+        self._read_cache_timer: threading.Timer | None = None
 
         # Write connection — held by _lock during every mutation
         self._conn = sqlite3.connect(
@@ -600,6 +604,15 @@ class QsoStore:
             self._read_cache.clear()
             self._read_cache_generation += 1
 
+    def _schedule_cache_release(self) -> None:
+        """Drop the cache later; it only serves bursts.  Hold the cache lock."""
+        if self._read_cache_timer:
+            self._read_cache_timer.cancel()
+        self._read_cache_timer = threading.Timer(
+            _CACHE_TTL_S, self._invalidate_read_cache)
+        self._read_cache_timer.daemon = True
+        self._read_cache_timer.start()
+
     def get_all(self, order: str = "qso_date ASC, time_on ASC",
                 min_sources: int = 0) -> list[QSO]:
         cache_key = (order, min_sources)
@@ -643,6 +656,7 @@ class QsoStore:
             with self._read_cache_lock:
                 if self._read_cache_generation == generation:
                     self._read_cache[cache_key] = result
+                    self._schedule_cache_release()
             return [copy.copy(q) for q in result]
         finally:
             with self._read_cache_lock:

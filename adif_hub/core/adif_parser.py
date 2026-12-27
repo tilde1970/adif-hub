@@ -231,11 +231,6 @@ class AdifParser:
         return list(AdifParser.stream_string(text, source))
 
     @staticmethod
-    def parse_file(path: str | Path, source: str = "") -> list[QSO]:
-        """Parse an ADIF file and return a list of QSOs."""
-        return list(AdifParser.stream_file(path, source))
-
-    @staticmethod
     def stream_file(
         path: str | Path, source: str = ""
     ) -> Generator[QSO, None, None]:

@@ -255,7 +255,7 @@ class WavelogOutput(BaseOutput):
             if not self._enabled:
                 return
             if not self._has_baseline() and not force:
-                store_count = len(self.hub.store.get_all())
+                store_count = self.hub.store.count()
                 if store_count > 0:
                     log.warning(
                         "Wavelog: Tracking-DB leer und %d QSO(s) im Store. "

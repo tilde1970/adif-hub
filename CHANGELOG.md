@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.7.1 — 2026-12-27
+
+### Verbesserungen
+- Deutlich kleinere AppImage/EXE: nur noch die benötigten Teile von PyQt6 werden eingepackt.
+- Weniger Arbeitsspeicher: Der QSO-Zwischenspeicher wird nach 30 Sekunden freigegeben.
+- Toten Code und doppelten Code im Hauptfenster entfernt.
+
+---
+
 ## v0.7.0 — 2026-12-27
 
 ### Neu

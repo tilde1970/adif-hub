@@ -180,3 +180,17 @@ class TestPersistence:
         assert s2.count() == 1
         assert s2.get_all()[0].call == "OE3ABC"
         s2.close()
+
+
+def test_read_cache_is_released(tmp_path, monkeypatch):
+    import time as _time
+    from adif_hub.core import store as store_mod
+
+    monkeypatch.setattr(store_mod, "_CACHE_TTL_S", 0.05)
+    s = store_mod.QsoStore(tmp_path / "q.db")
+    assert s.get_all() == []
+    assert s._read_cache
+    _time.sleep(0.3)
+    assert not s._read_cache
+    assert s.get_all() == []
+    s.close()

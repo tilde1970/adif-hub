@@ -9,15 +9,15 @@ from typing import TYPE_CHECKING
 
 import yaml
 from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer, QRectF, QSize
-from PyQt6.QtGui import QAction, QIcon, QColor, QPalette, QPainter
+from PyQt6.QtGui import QAction, QColor, QPalette, QPainter
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QGroupBox, QTableWidget, QTableWidgetItem,
     QLabel, QStatusBar, QSplitter, QPushButton,
-    QHeaderView, QAbstractItemView, QMenuBar, QMenu,
+    QHeaderView, QAbstractItemView, QMenu,
     QSystemTrayIcon, QApplication,
     QDialog, QTreeWidget, QTreeWidgetItem, QDialogButtonBox,
-    QListWidget, QListWidgetItem, QScrollArea, QLineEdit,
+    QListWidget, QListWidgetItem, QLineEdit,
     QButtonGroup, QRadioButton,
     QStyledItemDelegate, QStyleOptionViewItem, QStyle,
 )
@@ -1528,7 +1528,20 @@ class MainWindow(QMainWindow):
             self._bridge.output_status_changed.emit)
         self.hub.on_loading_progress(self._bridge.loading_progress.emit)
 
-        ui_cfg = self._config.get("ui", {})
+        import time as _time
+        _t = _time.monotonic()
+        self._add_to_panels(self._config.get("ui", {}))
+        log.debug("outputs loop: %.2fs", _time.monotonic() - _t)
+        # Reading + converting the full store (CPU-bound, pure Python) can take
+        # a second or more on large logs, and under the GIL it competes with
+        # whatever other startup work (source polling, other get_all() callers)
+        # is running concurrently. Done off-thread so it never delays the
+        # window's first paint; the table fills in a moment after showing.
+        threading.Thread(target=self._preload_store, daemon=True,
+                         name="store-preload").start()
+
+    def _add_to_panels(self, ui_cfg: dict) -> None:
+        """Show all sources/outputs and start the ones enabled in *ui_cfg*."""
         enabled_sources = set(ui_cfg.get("enabled_sources", []))
         enabled_outputs = set(ui_cfg.get("enabled_outputs", []))
 
@@ -1552,8 +1565,6 @@ class MainWindow(QMainWindow):
             if initially_enabled:
                 source.start()
 
-        import time as _time
-        _t = _time.monotonic()
         for output in self.outputs:
             initially_enabled = output.output_id in enabled_outputs
 
@@ -1581,15 +1592,6 @@ class MainWindow(QMainWindow):
                 except ValueError:
                     pass
                 output.set_enabled(False)
-
-        log.debug("outputs loop: %.2fs", _time.monotonic() - _t)
-        # Reading + converting the full store (CPU-bound, pure Python) can take
-        # a second or more on large logs, and under the GIL it competes with
-        # whatever other startup work (source polling, other get_all() callers)
-        # is running concurrently. Done off-thread so it never delays the
-        # window's first paint; the table fills in a moment after showing.
-        threading.Thread(target=self._preload_store, daemon=True,
-                         name="store-preload").start()
 
     def _preload_store(self) -> None:
         import time as _time
@@ -2359,7 +2361,7 @@ class MainWindow(QMainWindow):
             )
             return
 
-        n_store = len(self.hub.store.get_all())
+        n_store = self.hub.store.count()
         reply = QMessageBox.warning(
             self,
             "Wavelog Tracking-DB zurücksetzen",
@@ -2795,48 +2797,6 @@ class MainWindow(QMainWindow):
 
         for src in self.sources:
             src.stop()
-        self.sources = []
-
-        # Rebuild source panel
-        src_box = self._status_panel.parent()
-        src_inner = src_box.layout()
-        src_inner.removeWidget(self._status_panel)
-        self._status_panel.deleteLater()
-        self._status_panel = SourceStatusPanel()
-        src_inner.addWidget(self._status_panel)
-
-        # Rebuild output panel
-        out_box = self._output_panel.parent()
-        out_inner = out_box.layout()
-        out_inner.removeWidget(self._output_panel)
-        self._output_panel.deleteLater()
-        self._output_panel = SourceStatusPanel()
-        out_inner.addWidget(self._output_panel)
-
-        ui_cfg = cfg.get("ui", {})
-        enabled_sources = set(ui_cfg.get("enabled_sources", []))
-        enabled_outputs = set(ui_cfg.get("enabled_outputs", []))
-
-        self.sources = build_sources(cfg, self.hub)
-        for src in self.sources:
-            initially_enabled = src.source_id in enabled_sources
-
-            def _src_toggle(enabled: bool, s=src) -> None:
-                s.start() if enabled else s.stop()
-                self._update_enabled_list("enabled_sources", s.source_id, enabled)
-
-            self._status_panel.add_source(
-                src.source_id, src.label, remote=src.remote,
-                on_toggle=_src_toggle,
-                on_export=getattr(src, "fetch_now", None) if src.remote else None,
-                export_icon="↻",
-                export_tooltip="Jetzt abrufen (Drosselung überspringen)",
-                initially_enabled=initially_enabled)
-            status, detail = self.hub.get_source_status(src.source_id)
-            self._status_panel.update_source(src.source_id, status, detail)
-            if initially_enabled:
-                src.start()
-
         # Detach the previous outputs, or every QSO would be handled twice.
         for old in self.outputs:
             try:
@@ -2845,34 +2805,18 @@ class MainWindow(QMainWindow):
                 pass
             old.set_enabled(False)
 
+        # Rebuild both panels
+        for attr in ("_status_panel", "_output_panel"):
+            panel = getattr(self, attr)
+            layout = panel.parent().layout()
+            layout.removeWidget(panel)
+            panel.deleteLater()
+            setattr(self, attr, SourceStatusPanel())
+            layout.addWidget(getattr(self, attr))
+
+        self.sources = build_sources(cfg, self.hub)
         self.outputs = build_outputs(cfg, self.hub)
-        for out in self.outputs:
-            initially_enabled = out.output_id in enabled_outputs
-
-            def _out_toggle(enabled: bool, o=out) -> None:
-                if enabled:
-                    self.hub.add_output(o.handle)
-                else:
-                    self.hub.remove_output(o.handle)
-                o.set_enabled(enabled)
-                self._update_enabled_list("enabled_outputs", o.output_id, enabled)
-
-            self._output_panel.add_source(
-                out.output_id, out.label, remote=out.remote,
-                on_toggle=_out_toggle,
-                on_export=getattr(out, "write_now", None),
-                initially_enabled=initially_enabled)
-            status, detail = self.hub.get_output_status(out.output_id)
-            self._output_panel.update_source(out.output_id, status, detail)
-            if initially_enabled:
-                out.set_enabled(True)
-            else:
-                try:
-                    self.hub.remove_output(out.handle)
-                except ValueError:
-                    pass
-                out.set_enabled(False)
-
+        self._add_to_panels(cfg.get("ui", {}))
         log.info("Sources reloaded: %s", [s.source_id for s in self.sources])
         log.info("Outputs reloaded: %s", [o.output_id for o in self.outputs])
         self._start_sync_server()

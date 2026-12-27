@@ -246,12 +246,6 @@ class AdifHub:
             threading.Thread(target=cb, daemon=True,
                              name="loading-complete-cb").start()
 
-    @property
-    def is_loading(self) -> bool:
-        """True while at least one source is still in its initial load phase."""
-        with self._lock:
-            return bool(self._loading_sources)
-
     def on_tier_complete(self, tier: int, cb: Callable[[], None]) -> None:
         """Register *cb* to be called once all tier-*tier* sources finish loading.
 

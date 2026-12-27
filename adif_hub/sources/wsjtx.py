@@ -15,7 +15,7 @@ import struct
 import threading
 from datetime import date, time
 
-from ..core.hub import AdifHub, SourceStatus
+from ..core.hub import AdifHub
 from ..core.qso import QSO
 from .base import BaseSource
 
@@ -43,15 +43,6 @@ def _read_uint32(data: bytes, pos: int) -> tuple[int, int]:
     return struct.unpack_from(">I", data, pos)[0], pos + 4
 
 
-def _read_int32(data: bytes, pos: int) -> tuple[int, int]:
-    return struct.unpack_from(">i", data, pos)[0], pos + 4
-
-
-def _read_bool(data: bytes, pos: int) -> tuple[bool, int]:
-    v, pos = _read_uint8(data, pos)
-    return bool(v), pos
-
-
 def _read_utf8(data: bytes, pos: int) -> tuple[str, int]:
     """Read a Qt-style UTF-8 string: uint32 length + bytes.
     Length of 0xFFFFFFFF means null/empty string."""
@@ -71,7 +62,6 @@ def _read_qdatetime(data: bytes, pos: int) -> tuple[tuple[date | None, time | No
     pos += 8
     ms = struct.unpack_from(">I", data, pos)[0]
     pos += 4
-    _tz = data[pos]
     pos += 1
     try:
         # Julian day → Gregorian calendar (algorithm from Wikipedia)

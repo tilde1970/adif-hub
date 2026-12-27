@@ -14,7 +14,6 @@ from pathlib import Path
 
 from ..core.adif_parser import AdifParser
 from ..core.hub import AdifHub, SourceStatus
-from ..core.qso import QSO
 from .base import BaseSource
 
 log = logging.getLogger(__name__)

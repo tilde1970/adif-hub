@@ -65,7 +65,6 @@ jobs:
             --windowed \
             --hidden-import PyQt6.sip \
             --hidden-import PyQt6.QtSvg \
-            --collect-all PyQt6 \
             --collect-all keyring \
             --copy-metadata adif-hub \
             --add-data "config/config.yaml:config" \

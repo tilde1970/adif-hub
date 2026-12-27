@@ -16,7 +16,7 @@ import sqlite3
 import threading
 import time
 from dataclasses import fields as _dc_fields
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from pathlib import Path
 
 from ..core.hub import AdifHub, SourceStatus

@@ -687,7 +687,6 @@ class ConfigDialog(QDialog):
         return w
 
     def _tab_peer_sync(self) -> QWidget:
-        from PyQt6.QtWidgets import QTextEdit
         from ..sync.peer import key_file_path
         w = QWidget()
         layout = QVBoxLayout(w)
@@ -1140,7 +1139,6 @@ class ConfigDialog(QDialog):
         return cfg
 
     def _on_test_wavelog(self) -> None:
-        from PyQt6.QtWidgets import QMessageBox
         from PyQt6.QtCore import Qt
         from PyQt6.QtGui import QCursor
 

@@ -7,14 +7,12 @@ We tail the file using inotify (via watchdog) and parse new ADIF records.
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 from pathlib import Path
 
 from ..core.adif_parser import AdifParser
 from ..core.hub import AdifHub, SourceStatus
-from ..core.qso import QSO
 from .base import BaseSource
 
 log = logging.getLogger(__name__)

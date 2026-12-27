@@ -46,9 +46,6 @@ class UdpFeedOutput(BaseOutput):
             return f"UDP: {t.host}:{t.port}"
         return "UDP Feed"
 
-    def add_target(self, host: str, port: int) -> None:
-        self._targets.append(UdpTarget(host, port))
-
     def handle(self, qso: QSO) -> None:
         if not qso._live:
             return

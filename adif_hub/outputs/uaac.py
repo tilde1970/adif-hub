@@ -122,16 +122,3 @@ class UaacOutput(BaseOutput):
                                       program_id="ADIF Hub UAAC")
         log.debug("UAAC export: %d QSOs → %s", count, self.path)
 
-    def export_snapshot(self, path: str | Path | None = None) -> str:
-        """Return current QSOs as an ADIF string (or write to path)."""
-        with self._lock:
-            text = AdifWriter.write_string(list(self._qsos.values()),
-                                           program_id="ADIF Hub UAAC")
-        if path:
-            Path(path).write_text(text, encoding="utf-8")
-        return text
-
-    @property
-    def qso_count(self) -> int:
-        with self._lock:
-            return len(self._qsos)
