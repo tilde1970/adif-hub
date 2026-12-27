@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.7.0 — 2026-12-27
+
+### Neu
+- **Zeichensatz-Reparatur beim Einlesen**: Falsch gelesene Umlaute und Sonderzeichen (`STÃ‰PHANE` → `STÉPHANE`) werden aus allen Quellen korrigiert, bevor sie gespeichert werden.
+- **LoTW-Upload von Hand**: QSOs markieren → Rechtsklick → *Zu LoTW hochladen*. Erfolgreich übertragene QSOs (auch automatische) erhalten `LOTW_QSL_SENT = Y`.
+
+### Fixes
+- Linux-AppImage: Menükategorie `Network;HamRadio;`, damit der Eintrag nicht unter „Sonstiges“ landet.
+
+---
+
 ## v0.6.0 — 2026-12-27
 
 ### Neu

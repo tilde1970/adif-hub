@@ -208,3 +208,32 @@ def test_gui_reload_and_close(tmp_path):
     assert r.returncode == 0, r.stderr
     assert "outputs 2" in r.stdout
     assert "running False" in r.stdout
+
+
+@pytest.mark.parametrize("rc,ok,flag", [(0, True, "Y"), (8, True, ""), (1, False, "")])
+def test_lotw_manual_upload_of_history(hub, monkeypatch, rc, ok, flag):
+    runs = []
+
+    class FakeProc:
+        returncode = rc
+
+        def __init__(self, cmd, **kw):
+            runs.append(Path(cmd[cmd.index("-d") + 1]).read_text())
+
+        def communicate(self, timeout=None):
+            return "", "tqsl says no"
+
+        def poll(self):
+            return rc
+
+    monkeypatch.setattr(lotw_upload.subprocess, "Popen", FakeProc)
+    for call in ("DL1AAA", "DL2BBB"):
+        hub.store.insert_or_merge(_qso(call))
+    out = lotw_upload.LotwUploadOutput(hub, station_location="Home")
+    result = []
+    out.upload_now(hub.store.get_all(), on_done=lambda *a: result.append(a))
+    assert _wait(lambda: result)
+    time.sleep(0.2)
+    assert len(runs) == 1 and "DL1AAA" in runs[0] and "DL2BBB" in runs[0]
+    assert result[0][0] is ok and result[0][1]
+    assert {q.lotw_qsl_sent for q in hub.store.get_all()} == {flag}

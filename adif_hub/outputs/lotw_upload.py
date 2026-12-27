@@ -81,6 +81,8 @@ class LotwUploadOutput(UploadOutput):
         # in handle() until the user re-enables the output after fixing
         # the config — retrying would just burn every QSO in the queue.
         self._config_error: str = ""
+        # one tqsl process at a time (worker and manual upload)
+        self._tqsl_lock = threading.Lock()
         self._set_status(SourceStatus.ACTIVE, station_location)
         self._thread = threading.Thread(
             target=self._worker, name="lotw-uploader", daemon=True
@@ -133,8 +135,32 @@ class LotwUploadOutput(UploadOutput):
                     self._done(item) if done else self._failed(item)
             batch = []
 
+    def upload_now(self, qsos: list[QSO], on_done=None) -> None:
+        """Upload *qsos* on request (GUI), all in one tqsl run.
+
+        Works for any stored QSO, also history.  LoTW skips duplicates.
+        *on_done(ok, message)* is called from the upload thread.
+        """
+        def _work() -> None:
+            ok = self._upload(qsos)
+            if ok:
+                for qso in qsos:
+                    self._pending.remove(self.output_id, qso)
+            if on_done:
+                on_done(ok, self._last_message)
+
+        threading.Thread(target=_work, name="lotw-manual", daemon=True).start()
+
     def _upload(self, qsos: list[QSO]) -> bool:
         """Sign and upload *qsos*; True once LoTW has dealt with them."""
+        with self._tqsl_lock:
+            self._last_message = ""
+            done = self._run_tqsl(qsos)
+            if not done:
+                self._last_message = self.hub.get_output_status(self.output_id)[1]
+            return done
+
+    def _run_tqsl(self, qsos: list[QSO]) -> bool:
         log.info("LoTW upload: %d QSO(s)", len(qsos))
         self._set_status(SourceStatus.CONNECTING,
                          f"Lade {len(qsos)} QSO(s) hoch…")
@@ -180,6 +206,16 @@ class LotwUploadOutput(UploadOutput):
             # 0 = uploaded, 8 = nothing to upload (duplicates / date range),
             # 9 = uploaded partly, the rest were duplicates / out of range.
             if proc.returncode in (0, 8, 9):
+                self._last_message = {
+                    0: f"{len(qsos)} QSO(s) an LoTW übertragen.",
+                    8: "Nichts übertragen: alle QSOs sind Duplikate oder "
+                       "außerhalb des Zertifikatszeitraums.",
+                    9: "Teilweise übertragen; der Rest sind Duplikate oder "
+                       "außerhalb des Zertifikatszeitraums.",
+                }[proc.returncode]
+                if proc.returncode == 0:   # only then is it sure for each QSO
+                    for qso in qsos:
+                        self.hub.post_status(qso, {"lotw_qsl_sent": "Y"})
                 if proc.returncode != 8:
                     self._uploaded += len(qsos)
                 self._set_status(SourceStatus.ACTIVE,

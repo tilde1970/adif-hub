@@ -326,6 +326,8 @@ Das Fenster kann minimiert werden (Titelleisten-Schaltfläche) und bleibt im Hin
 
 Beim Start liest ADIF Hub die lokalen Logs vollständig ein und ergänzt fehlende QSOs, auch solche, die bei geschlossenem Programm geloggt wurden; diese werden an die aktiven Ausgaben (außer UDP-Feed) weitergegeben. Bei vorhandenen Einträgen werden nur leere Felder gefüllt und neue QSL-Bestätigungen übernommen.
 
+**LoTW nachholen:** QSOs markieren, Rechtsklick → *Zu LoTW hochladen*. Bereits als gesendet markierte werden übersprungen, Duplikate erkennt LoTW selbst.
+
 Fehlgeschlagene LoTW-, QRZ.com- und HamQTH-Uploads bleiben gespeichert und werden später wiederholt.
 
 ---

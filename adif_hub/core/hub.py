@@ -15,6 +15,7 @@ from enum import Enum, auto
 from pathlib import Path
 from typing import Callable
 
+from . import mojibake
 from .qso import QSO
 from .store import _GENERIC_MODES, _MODE_ALIASES
 
@@ -34,6 +35,16 @@ def _normalize_mode(qso: QSO) -> None:
     canonical = _MODE_ALIASES.get(qso.mode.upper())
     if canonical:
         qso.mode = canonical
+
+def _repair_encoding(qso: QSO) -> None:
+    """Fix mis-decoded umlauts etc. in all text fields, before dedup/merge."""
+    for name, value in vars(qso).items():
+        if not name.startswith("_") and isinstance(value, str) and not value.isascii():
+            setattr(qso, name, mojibake.repair(value))
+    for key, value in qso.extra.items():
+        if isinstance(value, str):
+            qso.extra[key] = mojibake.repair(value)
+
 
 _DEFAULT_DB = Path.home() / ".local" / "share" / "adif_hub" / "qsos.db"
 
@@ -309,6 +320,7 @@ class AdifHub:
 
     def _dispatch(self, qso: QSO) -> None:
         _normalize_mode(qso)
+        _repair_encoding(qso)
         stored_qso, action = self.store.insert_or_merge(qso)
 
         if action == "skipped":

@@ -89,7 +89,7 @@ jobs:
           Exec=ADIF-Hub
           Icon=ADIF-Hub
           Type=Application
-          Categories=HamRadio;
+          Categories=Network;HamRadio;
           EOF
 
           cat > AppDir/AppRun << 'EOF'

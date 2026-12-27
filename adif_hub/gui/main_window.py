@@ -1040,6 +1040,7 @@ class _HubSignalBridge(QObject):
     loading_progress       = pyqtSignal(int, int)          # (done, total)
     store_preloaded        = pyqtSignal(list)               # list[QSO] — initial store contents
     update_checked         = pyqtSignal(object, str, bool)  # (version|None, error, manual)
+    lotw_uploaded          = pyqtSignal(bool, str)          # (ok, message)
 
 
 # ---------------------------------------------------------------------------
@@ -1515,6 +1516,7 @@ class MainWindow(QMainWindow):
         self._bridge.loading_progress.connect(self._on_loading_progress)
         self._bridge.store_preloaded.connect(self._on_store_preloaded)
         self._bridge.update_checked.connect(self._on_update_checked)
+        self._bridge.lotw_uploaded.connect(self._on_lotw_uploaded)
 
     def _register_with_hub(self) -> None:
         # Keep the object: every `.emit` access creates a new, unequal one,
@@ -1744,7 +1746,13 @@ class MainWindow(QMainWindow):
         if qlog_enabled:
             qlog_action = menu.addAction("In QLog schreiben" + suffix)
 
-        if udp_action or qlog_action:
+        lotw = next(
+            (o for o in self.outputs if o.output_id == "lotw_upload"), None)
+        lotw_action = None
+        if lotw is not None:
+            lotw_action = menu.addAction("Zu LoTW hochladen" + suffix)
+
+        if udp_action or qlog_action or lotw_action:
             menu.addSeparator()
 
         # Callsign lookup actions
@@ -1790,6 +1798,9 @@ class MainWindow(QMainWindow):
             for _, qso in qsos:
                 udp.handle(qso)
 
+        elif chosen == lotw_action and lotw is not None:
+            self._upload_to_lotw(lotw, [q for _, q in qsos])
+
         elif chosen == qlog_action:
             self._write_to_qlog([q for _, q in qsos], do_backup=True)
 
@@ -1810,6 +1821,37 @@ class MainWindow(QMainWindow):
 
         elif chosen == delete_action:
             self._delete_qsos(rows, [q for _, q in qsos])
+
+    def _upload_to_lotw(self, lotw, qsos: list) -> None:
+        """Manual LoTW upload of the selected rows, after confirmation."""
+        from PyQt6.QtWidgets import QMessageBox
+
+        # Latest stored data; row objects can be stale after merges.
+        ids = [q._db_id for q in qsos if q._db_id is not None]
+        qsos = self.hub.store.get_by_ids(ids) + [
+            q for q in qsos if q._db_id is None]
+        todo = [q for q in qsos if q.lotw_qsl_sent.upper() != "Y"]
+        sent = len(qsos) - len(todo)
+        if not todo:
+            QMessageBox.information(
+                self, "LoTW", "Alle ausgewählten QSOs sind schon als an LoTW "
+                "gesendet markiert.")
+            return
+        text = f"{len(todo)} QSO(s) zu LoTW hochladen?"
+        if sent:
+            text += f"\n{sent} bereits als gesendet markierte werden übersprungen."
+        if QMessageBox.question(self, "LoTW", text) != QMessageBox.StandardButton.Yes:
+            return
+        self.statusBar().showMessage(f"LoTW: lade {len(todo)} QSO(s) hoch…")
+        lotw.upload_now(todo, on_done=self._bridge.lotw_uploaded.emit)
+
+    def _on_lotw_uploaded(self, ok: bool, message: str) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+        self.statusBar().clearMessage()
+        if ok:
+            QMessageBox.information(self, "LoTW", message)
+        else:
+            QMessageBox.warning(self, "LoTW", f"Upload fehlgeschlagen:\n{message}")
 
     def _write_to_qlog(self, qsos: list, do_backup: bool = False) -> None:
         """Write QSOs directly into QLog's SQLite contacts table."""
