@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import (
 
 from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO
+from .file_dialog import ask_path
 from .status_widget import SourceStatusPanel
 
 if TYPE_CHECKING:
@@ -2429,7 +2430,7 @@ class MainWindow(QMainWindow):
 
     def _on_wavelog_baseline(self) -> None:
         """Import a Wavelog ADIF export to initialise the upload tracking DB."""
-        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+        from PyQt6.QtWidgets import QMessageBox
         from ..outputs.wavelog import WavelogOutput
 
         wl = next((o for o in self.outputs if isinstance(o, WavelogOutput)), None)
@@ -2441,10 +2442,7 @@ class MainWindow(QMainWindow):
             )
             return
 
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Wavelog ADIF-Export öffnen", str(Path.home()),
-            "ADIF-Dateien (*.adi *.adif);;Alle Dateien (*)",
-        )
+        path = ask_path(self, "Wavelog ADIF-Export öffnen")
         if not path:
             return
 
@@ -2540,7 +2538,7 @@ class MainWindow(QMainWindow):
 
     def _on_export_adif(self) -> None:
         """Write every QSO from the hub store to a new ADIF file."""
-        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+        from PyQt6.QtWidgets import QMessageBox
         from ..core.adif_parser import AdifWriter
 
         out_cfg = self._config.get("outputs", {}).get("adif_file", {})
@@ -2548,10 +2546,7 @@ class MainWindow(QMainWindow):
             out_cfg.get("path", "~/adif_hub_log.adi")
         ).expanduser())
 
-        path, _ = QFileDialog.getSaveFileName(
-            self, "ADIF exportieren", default_path,
-            "ADIF files (*.adi *.adif);;All files (*)"
-        )
+        path = ask_path(self, "ADIF exportieren", default_path, "save")
         if not path:
             return
 

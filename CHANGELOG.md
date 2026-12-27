@@ -2,6 +2,9 @@
 
 ## Unveröffentlicht
 
+### Fixes
+- Dateidialoge zeigen versteckte Ordner wie `~/.local` und starten im Ordner des eingetragenen Pfads.
+
 ### Neu
 - Abgeschnittene Texte in Name, QTH, Country und Comment erscheinen beim Überfahren als Tooltip.
 - Schmale Status- und Zonenspalten mit Kürzeln (`CQ`, `ITU`, `LoS`, `eQS` …), zentrierten Werten und vollem Namen als Tooltip.

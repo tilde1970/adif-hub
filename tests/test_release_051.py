@@ -309,3 +309,21 @@ def test_gui_tooltip_only_for_cut_off_text(tmp_path, monkeypatch):
     assert shown[0].startswith("<qt>&lt;b&gt; very long name")
     assert shown[1] is None
     w._shutdown()
+
+
+def test_file_dialog_shows_hidden_folders(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    from PyQt6.QtCore import QDir
+    from PyQt6.QtWidgets import QApplication
+    from adif_hub.gui import file_dialog
+
+    app = QApplication.instance() or QApplication([])
+    logs = tmp_path / ".local" / "share"
+    logs.mkdir(parents=True)
+    (logs / "wsjtx_log.adi").touch()
+    for mode, start in (("open", "~/.local/share/wsjtx_log.adi"),
+                        ("save", "~/.local/share/new.adi"), ("dir", "~/.local/share")):
+        d = file_dialog.build(None, "t", start, mode)
+        assert d.filter() & QDir.Filter.Hidden
+        assert d.directory().absolutePath() == str(logs)

@@ -10,10 +10,12 @@ from PyQt6.QtWidgets import (
     QDialog, QDialogButtonBox, QTabWidget, QWidget,
     QFormLayout, QVBoxLayout, QHBoxLayout,
     QLineEdit, QCheckBox, QSpinBox, QDoubleSpinBox,
-    QFileDialog, QPushButton, QLabel, QGroupBox,
+    QPushButton, QLabel, QGroupBox,
     QTableWidget, QTableWidgetItem, QHeaderView,
     QAbstractItemView, QComboBox, QMessageBox,
 )
+
+from .file_dialog import ask_path
 
 
 def _eye_icon(revealed: bool) -> QIcon:
@@ -162,14 +164,10 @@ class _PathEdit(QWidget):
         layout.addWidget(btn)
 
     def _browse(self) -> None:
-        start = self._edit.text() or str(Path.home())
         if self._mode == "dir":
-            path = QFileDialog.getExistingDirectory(self, "Select directory", start)
+            path = ask_path(self, "Ordner auswählen", self._edit.text(), "dir")
         else:
-            path, _ = QFileDialog.getOpenFileName(
-                self, "Select file", start,
-                "ADIF files (*.adi *.adif);;All files (*)"
-            )
+            path = ask_path(self, "Datei auswählen", self._edit.text())
         if path:
             self._edit.setText(path)
 
@@ -743,10 +741,7 @@ class ConfigDialog(QDialog):
     # ------------------------------------------------------------------
 
     def _adif_add_row(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "ADIF-Datei auswählen", str(Path.home()),
-            "ADIF files (*.adi *.adif);;All files (*)"
-        )
+        path = ask_path(self, "ADIF-Datei auswählen")
         if not path:
             return
         self._adif_insert_row(enabled=True, path=path, one_shot=True)
