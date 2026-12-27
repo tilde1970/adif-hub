@@ -1039,6 +1039,7 @@ class _HubSignalBridge(QObject):
     sync_result            = pyqtSignal(str)               # result message string
     loading_progress       = pyqtSignal(int, int)          # (done, total)
     store_preloaded        = pyqtSignal(list)               # list[QSO] — initial store contents
+    update_checked         = pyqtSignal(object, str, bool)  # (version|None, error, manual)
 
 
 # ---------------------------------------------------------------------------
@@ -1118,6 +1119,9 @@ class MainWindow(QMainWindow):
         # deferred so it never delays the window's first paint.
         QTimer.singleShot(0, self._build_tray)
         QTimer.singleShot(200, self._show_first_run_warning)
+        self._update_label = None
+        if self._config.get("ui", {}).get("check_updates", True):
+            QTimer.singleShot(3000, self._check_for_updates)
 
     # ------------------------------------------------------------------
     # Helpers
@@ -1457,6 +1461,17 @@ class MainWindow(QMainWindow):
         log_action.triggered.connect(self._on_show_log)
         help_menu.addAction(log_action)
         help_menu.addSeparator()
+        update_action = QAction("Nach &Updates suchen…", self)
+        update_action.triggered.connect(
+            lambda: self._check_for_updates(manual=True))
+        help_menu.addAction(update_action)
+        auto_update_action = QAction("Beim &Start nach Updates suchen", self)
+        auto_update_action.setCheckable(True)
+        auto_update_action.setChecked(
+            self._config.get("ui", {}).get("check_updates", True))
+        auto_update_action.toggled.connect(self._set_auto_update_check)
+        help_menu.addAction(auto_update_action)
+        help_menu.addSeparator()
         about_action = QAction("&About", self)
         about_action.triggered.connect(self._on_about)
         help_menu.addAction(about_action)
@@ -1499,6 +1514,7 @@ class MainWindow(QMainWindow):
         )
         self._bridge.loading_progress.connect(self._on_loading_progress)
         self._bridge.store_preloaded.connect(self._on_store_preloaded)
+        self._bridge.update_checked.connect(self._on_update_checked)
 
     def _register_with_hub(self) -> None:
         # Keep the object: every `.emit` access creates a new, unequal one,
@@ -2636,6 +2652,56 @@ class MainWindow(QMainWindow):
             safe = _html.escape(text)
             self._log_viewer.append_record(
                 f'<span style="color:{color};font-family:monospace;">{safe}</span>')
+
+    # ------------------------------------------------------------------
+    # Update check
+    # ------------------------------------------------------------------
+
+    def _set_auto_update_check(self, enabled: bool) -> None:
+        self._config.setdefault("ui", {})["check_updates"] = enabled
+        self._save_config()
+
+    def _check_for_updates(self, manual: bool = False) -> None:
+        """Query GitHub off the GUI thread."""
+        bridge = self._bridge
+
+        def _work() -> None:
+            from ..core.update_check import fetch_newer_version
+            try:
+                version, error = fetch_newer_version(), ""
+            except Exception as exc:   # offline, rate limit, bad answer
+                version, error = None, str(exc)
+            try:
+                bridge.update_checked.emit(version, error, manual)
+            except RuntimeError:
+                pass   # window already closed
+
+        threading.Thread(target=_work, name="update-check", daemon=True).start()
+
+    def _on_update_checked(self, version, error: str, manual: bool) -> None:
+        from PyQt6.QtWidgets import QLabel, QMessageBox
+        from .. import __version__
+        from ..core.update_check import RELEASES_URL
+
+        link = f'<a href="{RELEASES_URL}">Zum Download</a>'
+        if version:
+            if self._update_label is None:
+                self._update_label = QLabel()
+                self._update_label.setOpenExternalLinks(True)
+                self.statusBar().addPermanentWidget(self._update_label)
+            self._update_label.setText(f"Version {version} verfügbar — {link}")
+        elif error:
+            log.info("Update check failed: %s", error)
+        if not manual:
+            return   # silent at startup: no dialogs
+        if version:
+            text = (f"Version {version} ist verfügbar "
+                    f"(installiert: {__version__}).<br>{link}")
+        elif error:
+            text = f"Die Prüfung ist fehlgeschlagen:<br>{error}"
+        else:
+            text = f"ADIF Hub {__version__} ist aktuell."
+        QMessageBox.information(self, "Updates", text)
 
     def _on_about(self) -> None:
         from PyQt6.QtWidgets import QMessageBox

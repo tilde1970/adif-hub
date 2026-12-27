@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.6.0 — 2026-12-27
+
+### Neu
+- **Update-Prüfung**: ADIF Hub fragt beim Start bei GitHub nach einer neueren Version und zeigt unten rechts einen Link. Manuell über *Help → Nach Updates suchen…*, abschaltbar über *Help → Beim Start nach Updates suchen*.
+- **Updates über Gear Lever / AppImageUpdate**: Das Linux-AppImage enthält die Update-Adresse; zum Release gehört eine `.zsync`-Datei.
+
+---
+
 ## v0.5.2 — 2026-12-27
 
 ### Fixes

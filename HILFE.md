@@ -322,6 +322,8 @@ Der Log-Viewer zeigt:
 
 Das Fenster kann minimiert werden (Titelleisten-Schaltfläche) und bleibt im Hintergrund aktiv. Das Schließen über das **X** beendet ADIF Hub.
 
+**Updates:** Beim Start fragt ADIF Hub bei GitHub nach einer neueren Version und zeigt sie unten rechts an (abschaltbar unter *Help → Beim Start nach Updates suchen*). Das Linux-AppImage kann außerdem von Gear Lever oder AppImageUpdate aktualisiert werden.
+
 Beim Start liest ADIF Hub die lokalen Logs vollständig ein und ergänzt fehlende QSOs, auch solche, die bei geschlossenem Programm geloggt wurden; diese werden an die aktiven Ausgaben (außer UDP-Feed) weitergegeben. Bei vorhandenen Einträgen werden nur leere Felder gefüllt und neue QSL-Bestätigungen übernommen.
 
 Fehlgeschlagene LoTW-, QRZ.com- und HamQTH-Uploads bleiben gespeichert und werden später wiederholt.
