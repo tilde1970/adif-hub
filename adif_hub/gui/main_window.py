@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
 from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO
 from .file_dialog import ask_path
+from .qlog_overwrite_dialog import QlogOverwriteDialog
 from .status_widget import SourceStatusPanel
 
 if TYPE_CHECKING:
@@ -1918,7 +1919,8 @@ class MainWindow(QMainWindow):
             self._upload_to_lotw(lotw, [q for _, q in qsos])
 
         elif chosen == qlog_action:
-            self._write_to_qlog([q for _, q in qsos], do_backup=True)
+            self._write_to_qlog([q for _, q in qsos], do_backup=True,
+                                offer_overwrite=True)
 
         elif chosen == qrz_lookup_action:
             self._run_callsign_lookup([q for _, q in qsos], "qrz")
@@ -1969,10 +1971,12 @@ class MainWindow(QMainWindow):
         else:
             QMessageBox.warning(self, "LoTW", f"Upload fehlgeschlagen:\n{message}")
 
-    def _write_to_qlog(self, qsos: list, do_backup: bool = False) -> None:
+    def _write_to_qlog(self, qsos: list, do_backup: bool = False,
+                       offer_overwrite: bool = False) -> None:
         """Write QSOs directly into QLog's SQLite contacts table."""
         from PyQt6.QtWidgets import QMessageBox
-        from ..core.qlog_writer import write_qsos_to_qlog, _DEFAULT_DB
+        from ..core.qlog_writer import (
+            write_qsos_to_qlog, plan_overwrites, apply_overwrites, _DEFAULT_DB)
 
         # Re-fetch QSOs from the store by db_id to guarantee we use the latest
         # merged data (the in-memory UserRole reference can be stale after
@@ -1986,9 +1990,20 @@ class MainWindow(QMainWindow):
         qlog_cfg = self._config.get("sources", {}).get("qlog", {})
         db_path = Path(qlog_cfg.get("db_path", str(_DEFAULT_DB))).expanduser()
 
+        overwrite: list[dict] = []
+        overwritten = 0
         try:
+            if offer_overwrite:
+                changes = plan_overwrites(qsos, db_path)
+                if changes:
+                    dialog = QlogOverwriteDialog(changes, self)
+                    if not dialog.exec():
+                        return
+                    overwrite = dialog.selected()
             inserted, merged, skipped, max_id, backup_path = \
                 write_qsos_to_qlog(qsos, db_path, backup=do_backup)
+            if overwrite:   # after the backup above
+                overwritten = apply_overwrites(overwrite, db_path)
         except FileNotFoundError as exc:
             QMessageBox.warning(self, "QLog", str(exc))
             return
@@ -2014,9 +2029,11 @@ class MainWindow(QMainWindow):
             parts.append(f"{merged} QSO(s) mit fehlenden Feldern ergänzt")
         if skipped:
             parts.append(
-                f"{skipped} QSO(s) bereits in QLog vorhanden und vollständig "
-                f"(QLog neu starten um Änderungen zu sehen)"
-            )
+                f"{skipped} QSO(s) bereits vorhanden, keine leeren Felder")
+        if overwritten:
+            parts.append(f"{overwritten} Wert(e) überschrieben")
+        if merged or overwritten:
+            parts.append("QLog neu starten, um die Änderungen zu sehen.")
         QMessageBox.information(
             self, "In QLog geschrieben", "\n".join(parts) or "Keine QSOs."
         )

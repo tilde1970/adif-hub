@@ -8,9 +8,8 @@ from __future__ import annotations
 
 import logging
 import re
-import shutil
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from .qso import QSO
@@ -188,6 +187,114 @@ def qso_to_contacts_row(qso: QSO) -> dict:
     return row
 
 
+# Fields the user may overwrite in QLog → columns that have to change.
+OVERWRITE_FIELDS: dict[str, tuple[str, ...]] = {
+    "name": ("name", "name_intl"),
+    "qth": ("qth", "qth_intl"),
+    "gridsquare": ("gridsquare",),
+}
+# Same contact if call and band match within this time (as in the hub's dedup).
+_MATCH_WINDOW = timedelta(seconds=120)
+
+
+def _find_contact(conn: sqlite3.Connection, row: dict) -> sqlite3.Row | None:
+    """Return the QLog contact *row* describes, or None.
+
+    QLog stores times as "…T17:27:30.000+00:00", so compare to the second and
+    not the whole text.  If clocks differ slightly, take the closest contact
+    with the same call, band and mode.
+    """
+    start = row.get("start_time")
+    if not start:
+        return None
+    exact = conn.execute(
+        "SELECT * FROM contacts WHERE upper(callsign) = upper(?) "
+        "AND substr(start_time, 1, 19) = ?", (row["callsign"], start[:19])
+    ).fetchone()
+    if exact is not None:
+        return exact
+
+    wanted = datetime.fromisoformat(start[:19])
+    day = timedelta(days=1)
+    modes = {str(row.get(k) or "").upper() for k in ("mode", "submode")} - {""}
+    if "MFSK16" in modes:       # how some logs label old FT4 contacts
+        modes |= {"FT4", "MFSK"}
+    best, best_gap = None, _MATCH_WINDOW
+    for found in conn.execute(
+        "SELECT * FROM contacts WHERE upper(callsign) = upper(?) "
+        "AND substr(start_time, 1, 10) BETWEEN ? AND ?",
+        (row["callsign"], str((wanted - day).date()), str((wanted + day).date())),
+    ):
+        gap = abs(datetime.fromisoformat(found["start_time"][:19]) - wanted)
+        same_band = (found["band"] or "").lower() == (row.get("band") or "").lower()
+        found_modes = {str(found[k] or "").upper() for k in ("mode", "submode")}
+        if same_band and modes & found_modes and gap <= best_gap:
+            best, best_gap = found, gap
+    return best
+
+
+def plan_overwrites(qsos: list[QSO], db_path: Path | str | None = None) -> list[dict]:
+    """Return the filled QLog values the hub would change.
+
+    Empty QLog fields are not listed; the normal write fills them anyway.
+    Read-only.  Each entry: id, call, date, field, old, new.
+    """
+    path = Path(db_path) if db_path else _DEFAULT_DB
+    if not path.exists():
+        raise FileNotFoundError(f"QLog-Datenbank nicht gefunden: {path}")
+
+    changes: dict[tuple[int, str], dict] = {}
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        conn.row_factory = sqlite3.Row
+        for qso in qsos:
+            row = qso_to_contacts_row(qso)
+            found = _find_contact(conn, row)
+            if found is None:
+                continue
+            for field in OVERWRITE_FIELDS:
+                old, new = found[field] or "", (row.get(field) or "").strip()
+                if not old.strip() or not new or old.strip() == new:
+                    continue
+                # A locator differing only in case or precision is no gain.
+                if field == "gridsquare" and old.upper().startswith(new.upper()):
+                    continue
+                changes[found["id"], field] = {
+                    "id": found["id"], "call": found["callsign"],
+                    "date": found["start_time"][:10], "field": field,
+                    "old": old, "new": new,
+                }
+    finally:
+        conn.close()
+    return list(changes.values())
+
+
+def apply_overwrites(changes: list[dict], db_path: Path | str | None = None) -> int:
+    """Write the confirmed *changes* from plan_overwrites(); return the count."""
+    path = Path(db_path) if db_path else _DEFAULT_DB
+    done = 0
+    conn = sqlite3.connect(str(path), timeout=5)
+    try:
+        conn.create_function(
+            "REGEXP", 2,
+            lambda pattern, string: (
+                bool(re.search(pattern, string)) if string is not None else False
+            ),
+        )
+        with conn:
+            for change in changes:
+                columns = OVERWRITE_FIELDS[change["field"]]
+                sets = ", ".join(f'"{c}"=?' for c in columns)
+                # Only if QLog still holds the value the user saw.
+                done += conn.execute(
+                    f'UPDATE contacts SET {sets} WHERE id=? AND "{change["field"]}"=?',
+                    [change["new"]] * len(columns) + [change["id"], change["old"]],
+                ).rowcount
+    finally:
+        conn.close()
+    return done
+
+
 def backup_qlog_db(db_path: Path) -> Path:
     """Create a timestamped backup copy of the QLog database.
 
@@ -202,7 +309,14 @@ def backup_qlog_db(db_path: Path) -> Path:
         raise FileNotFoundError(f"QLog-Datenbank nicht gefunden: {db_path}")
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     backup = db_path.parent / f"{db_path.stem}_backup_{stamp}{db_path.suffix}"
-    shutil.copy2(db_path, backup)
+    # SQLite's backup also includes what is still in the WAL file.
+    source = sqlite3.connect(str(db_path), timeout=5)
+    target = sqlite3.connect(str(backup))
+    try:
+        source.backup(target)
+    finally:
+        target.close()
+        source.close()
     log.info("QLog-Backup erstellt: %s", backup)
     return backup
 
@@ -213,7 +327,7 @@ def write_qsos_to_qlog(qsos: list[QSO],
                        ) -> tuple[int, int, int, int, Path | None]:
     """Insert QSOs into a QLog SQLite database.
 
-    Skips QSOs that already exist (same callsign + start_time).
+    Existing contacts (see _find_contact) only get their empty fields filled.
 
     Args:
         qsos:    QSO objects to write.
@@ -280,12 +394,7 @@ def write_qsos_to_qlog(qsos: list[QSO],
             start_time = row.get("start_time")
 
             # Check whether this contact already exists in QLog
-            existing = None
-            if start_time:
-                existing = conn.execute(
-                    "SELECT * FROM contacts WHERE callsign = ? AND start_time = ?",
-                    (row["callsign"], start_time),
-                ).fetchone()
+            existing = _find_contact(conn, row)
 
             if existing is None:
                 # New contact — insert
@@ -304,7 +413,8 @@ def write_qsos_to_qlog(qsos: list[QSO],
                 # Contact exists — fill only NULL / empty fields (merge)
                 updates: dict[str, object] = {}
                 for col, val in row.items():
-                    if val is None:
+                    # keep QLog's own timestamps
+                    if val is None or col == "start_time":
                         continue
                     existing_val = existing[col] if col in existing.keys() else None
                     if existing_val is None or existing_val == "":

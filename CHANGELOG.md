@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.7.3 — 2026-12-27
+
+### Fixes
+- **In QLog schreiben** legte für vorhandene Kontakte Doppeleinträge an, weil die Startzeit als Text verglichen wurde. Jetzt wird auf die Sekunde (bzw. bei gleichem Band und Mode bis 120 s) zugeordnet.
+- Die QLog-Sicherung enthält auch Änderungen, die noch in der WAL-Datei stehen.
+
+### Neu
+- *In QLog schreiben* zeigt abweichende Werte für Name, QTH und Grid als Vorher-Nachher-Liste und überschreibt die angehakten.
+
+---
+
 ## v0.7.2 — 2026-12-27
 
 ### Fixes

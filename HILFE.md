@@ -228,7 +228,7 @@ Rechtsklick auf eine oder mehrere markierte Tabellenzeilen öffnet das Kontextme
 
 | Eintrag | Funktion |
 |---------|---------|
-| In QLog schreiben (N QSOs) | Alle markierten QSOs exportieren |
+| In QLog schreiben (N QSOs) | Markierte QSOs nach QLog; vorhandene werden ergänzt, abweichende Werte für Name, QTH und Grid nach Rückfrage überschrieben |
 | Rufzeichen nachschlagen → … | Alle markierten Rufzeichen nachschlagen (gecacht pro Call) |
 | QSOs löschen (N) | Alle markierten QSOs löschen |
 
