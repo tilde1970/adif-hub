@@ -353,6 +353,20 @@ _DEFAULT_VISIBLE_ATTRS: list[str] = [
 ]
 
 # Preferred pixel widths per attr (everything else gets 100 px)
+# Header abbreviations for the narrow status columns; the full name is the tooltip.
+_SHORT_LABELS: dict[str, str] = {
+    "qsl_sent": "QSS",      "qsl_rcvd": "QSR",
+    "lotw_qsl_sent": "LoS", "lotw_qsl_rcvd": "LoR",
+    "eqsl_qsl_sent": "eQS", "eqsl_qsl_rcvd": "eQR",
+    "dcl_qsl_sent": "DCS",  "dcl_qsl_rcvd": "DCR",
+    "clublog_qso_upload_status": "CL",
+    "hrdlog_qso_upload_status": "HRD",
+    "qrzcom_qso_upload_status": "QRZ",
+    "qrzcom_qso_download_status": "QRZd",
+    "hamqth_qso_upload_status": "HQTH",
+    "wavelog_qso_upload_status": "WL",
+}
+
 _COL_WIDTHS: dict[str, int] = {
     "qso_date": 90,  "qso_date_off": 90,
     "time_on": 75,   "time_off": 75,
@@ -388,6 +402,7 @@ _COL_WIDTHS: dict[str, int] = {
     "srx": 45,      "stx": 45,
     "a_index": 55,  "k_index": 55,  "sfi": 45,
     "_source": 120,
+    **dict.fromkeys(_SHORT_LABELS, 40),   # overrides the entries above
 }
 
 
@@ -1147,6 +1162,8 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _apply_qsl_color(item: QTableWidgetItem, attr: str, text: str) -> None:
         """Apply traffic-light background to QSL status cells."""
+        if attr in _SHORT_LABELS:
+            item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         if attr not in _QSL_STATUS_ATTRS:
             return
         colors = _QSL_COLORS.get(text.strip().upper())
@@ -1227,10 +1244,13 @@ class MainWindow(QMainWindow):
         self._search_text = ""
 
         self._table = QTableWidget(0, len(self._active_cols))
-        self._table.setHorizontalHeaderLabels([c[0] for c in self._active_cols])
+        self._set_header_labels()
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        # Selected rows must not turn the labels bold (and too wide).
+        self._table.horizontalHeader().setHighlightSections(False)
+        self._table.horizontalHeader().setMinimumSectionSize(20)
         self._table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Interactive)
         self._table.horizontalHeader().setStretchLastSection(False)
@@ -1317,8 +1337,23 @@ class MainWindow(QMainWindow):
         self._applying_widths = False
 
     def _min_column_width(self, col: int) -> int:
-        """Width needed to show the column's header label completely."""
-        return self._table.horizontalHeader().sectionSizeHint(col)
+        """Width needed to show the column's header label completely.
+
+        Not sectionSizeHint(): that reserves room for the sort arrow in every
+        column, which would keep the status columns wide.
+        """
+        header = self._table.horizontalHeader()
+        text = self._table.horizontalHeaderItem(col).text()
+        width = header.fontMetrics().horizontalAdvance(text) + 14
+        if header.sortIndicatorSection() == col:
+            width += 18
+        return width
+
+    def _set_header_labels(self) -> None:
+        for col, (label, attr) in enumerate(self._active_cols):
+            item = QTableWidgetItem(_SHORT_LABELS.get(attr, label))
+            item.setToolTip(label)
+            self._table.setHorizontalHeaderItem(col, item)
 
     def _on_column_resized(self, col: int, _old: int, width: int) -> None:
         """Remember a column width the user has changed."""
@@ -2576,7 +2611,7 @@ class MainWindow(QMainWindow):
         self._table.setSortingEnabled(False)
         self._table.clearContents()
         self._table.setColumnCount(len(self._active_cols))
-        self._table.setHorizontalHeaderLabels([c[0] for c in self._active_cols])
+        self._set_header_labels()
         self._badge_delegate.source_col = next(
             (i for i, (_, a) in enumerate(self._active_cols) if a == "_source"), -1)
         self._apply_column_widths()

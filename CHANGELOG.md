@@ -3,6 +3,7 @@
 ## Unveröffentlicht
 
 ### Neu
+- Schmale Statusspalten mit Kürzeln (`LoS`, `LoR`, `eQS` …), zentrierten Werten und vollem Namen als Tooltip.
 - Geänderte Spaltenbreiten werden gespeichert und beim Start wiederhergestellt.
 - Spalten lassen sich nicht schmaler ziehen als ihre Überschrift.
 - Seitenleiste ein-/ausblenden: Knopf links neben der Suche, *View → Seitenleiste anzeigen* oder `F9`. Der Zustand wird gespeichert.

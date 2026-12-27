@@ -274,7 +274,7 @@ def test_gui_column_widths_persist(tmp_path, monkeypatch):
     hidden._shutdown()
     w._sidebar_btn.click()
     w._table.setColumnWidth(1, 5)    # narrower than the header label
-    hint = w._table.horizontalHeader().sectionSizeHint(1)
+    hint = w._min_column_width(1)
     assert w._table.columnWidth(1) == hint > 5
     assert w._config["column_widths"][attr] == hint
     w._shutdown()
