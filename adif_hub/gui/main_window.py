@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (
     QStyledItemDelegate, QStyleOptionViewItem, QStyle, QToolButton, QToolTip,
 )
 
+from ..core import backup
 from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO
 from .file_dialog import ask_path
@@ -1523,6 +1524,9 @@ class MainWindow(QMainWindow):
             "ADIF- und UAAC-Dateien sofort schreiben (auch im manuellen Modus)")
         export_now_action.triggered.connect(self._on_export_now)
         tools_menu.addAction(export_now_action)
+        rebuild_action = QAction("Datenbank &neu aufbauen…", self)
+        rebuild_action.triggered.connect(self._on_rebuild_db)
+        tools_menu.addAction(rebuild_action)
         tools_menu.addSeparator()
         wl_baseline_action = QAction("Wavelog &ADIF-Baseline einspielen…", self)
         wl_baseline_action.setToolTip(
@@ -2433,7 +2437,8 @@ class MainWindow(QMainWindow):
         from PyQt6.QtWidgets import QMessageBox
         reply = QMessageBox.warning(
             self, "Datenbank leeren",
-            "Alle QSOs unwiderruflich aus der Datenbank löschen?\n\n"
+            "Alle QSOs aus der Datenbank löschen?\n"
+            "Vorher wird eine Sicherung angelegt.\n\n"
             "Die Anzeige wird ebenfalls geleert. "
             "Quellen-Dateien und ADIF-Exporte bleiben unberührt.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
@@ -2441,9 +2446,37 @@ class MainWindow(QMainWindow):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
+        try:
+            backup.backup_database(self.hub.store.db_path)
+        except Exception as exc:
+            QMessageBox.critical(
+                self, "Datenbank leeren",
+                f"Sicherung fehlgeschlagen, es wurde nichts gelöscht:\n{exc}")
+            return
         self.hub.store.clear()
         self._on_clear()
         log.info("Datenbank geleert")
+
+    def _on_rebuild_db(self) -> None:
+        """Request a rebuild and quit; it happens at the next start."""
+        from PyQt6.QtWidgets import QMessageBox
+        folder = Path(self.hub.store.db_path).parent / "backups"
+        reply = QMessageBox.warning(
+            self, "Datenbank neu aufbauen",
+            "Der Hub sichert die Datenbank, leert sie und liest beim nächsten "
+            "Start alle aktiven Quellen vollständig neu ein.\n\n"
+            "Änderungen, die nur im Hub stehen (Lookups, zusammengeführte oder "
+            "gelöschte Zeilen), gehen dabei verloren. LoTW und eQSL liefern nur "
+            "den eingestellten Zeitraum. Nichts wird erneut hochgeladen.\n\n"
+            f"Sicherungen: {folder}\n\n"
+            "ADIF Hub wird jetzt beendet. Bitte danach neu starten.",
+            QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if reply != QMessageBox.StandardButton.Ok:
+            return
+        backup.request_rebuild(self.hub.store.db_path)
+        self.close()
 
     def _on_wavelog_baseline(self) -> None:
         """Import a Wavelog ADIF export to initialise the upload tracking DB."""

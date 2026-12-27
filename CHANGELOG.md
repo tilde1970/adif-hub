@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.8.0 — 2026-12-27
+
+### Neu
+- **Automatische Sicherung** der Datenbank: einmal täglich beim Start und vor „Datenbank leeren“. Die letzten 7 liegen in `~/.local/share/adif_hub/backups/`.
+- **Tools → Datenbank neu aufbauen**: sichert, leert, setzt die Abrufmarken zurück und liest beim nächsten Start alles neu ein.
+
+### Intern
+- Die Tests laufen vor jedem Build auf GitHub.
+
+---
+
 ## v0.7.3 — 2026-12-27
 
 ### Fixes

@@ -15,6 +15,7 @@ from pathlib import Path
 
 import yaml
 
+from adif_hub.core import backup
 from adif_hub.core.hub import AdifHub
 from adif_hub.builder import build_sources, build_outputs
 
@@ -158,6 +159,9 @@ def main() -> None:
     db_path = Path(store_cfg.get("db_path",
                    "~/.local/share/adif_hub/qsos.db")).expanduser()
     time_window_s = store_cfg.get("dedup_window_s", 120)
+    # Both before the database is opened and before any source runs.
+    if not backup.run_requested_rebuild(db_path):
+        backup.daily_backup(db_path)
     hub = AdifHub(db_path=db_path, time_window_s=time_window_s)
     hub.start()
 

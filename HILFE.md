@@ -258,6 +258,14 @@ Der Lookup befüllt **nur leere Felder** — bestehende Werte werden nicht über
 | `Strg+L` | Log-Viewer öffnen |
 | `Strg+Shift+C` | Spalten-Auswahldialog öffnen |
 | `F9` | Seitenleiste (Inputs/Outputs) ein-/ausblenden |
+
+### Sicherung und Neuaufbau
+
+Der Hub sichert die Datenbank einmal täglich beim Start und vor „Datenbank leeren“ nach `~/.local/share/adif_hub/backups/` (die letzten 7).
+
+**Sicherung zurückspielen:** Hub beenden, die Sicherung als `~/.local/share/adif_hub/qsos.db` kopieren und die Dateien `qsos.db-wal` und `qsos.db-shm` löschen.
+
+**Tools → Datenbank neu aufbauen** sichert, leert und liest beim nächsten Start alle aktiven Quellen vollständig neu ein. Nichts wird erneut hochgeladen. Änderungen, die nur im Hub stehen, gehen verloren.
 | `Strg+Shift+S` | Peer-Sync jetzt auslösen |
 | `Strg+A` | Alle Tabellenzeilen auswählen |
 | `Entf` | Ausgewählte QSOs löschen (mit Bestätigung) |
