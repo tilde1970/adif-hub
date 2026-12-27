@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.5.2 — 2026-12-27
+
+### Fixes
+- Linux-AppImage: richtiges Programm-Icon statt eines grünen Vierecks.
+
+---
+
 ## v0.5.1 — 2026-12-27
 
 ### Wichtig

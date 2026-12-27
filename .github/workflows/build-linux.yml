@@ -33,7 +33,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y \
-            libgl1 libglib2.0-0 libdbus-1-3 \
+            libgl1 libegl1 libfontconfig1 libglib2.0-0 libdbus-1-3 \
             libxcb-xinerama0 libxcb-icccm4 libxcb-image0 \
             libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
             libxcb-shape0 libxkbcommon-x11-0 libxkbcommon0 \
@@ -99,22 +99,15 @@ jobs:
           EOF
           chmod +x AppDir/AppRun
 
-          python - << 'PYEOF'
+          # Fails the build on error instead of shipping a placeholder icon.
+          QT_QPA_PLATFORM=offscreen python - << 'PYEOF'
           import sys
           sys.path.insert(0, '.')
-          try:
-              from adif_hub.resources.icon import make_icon
-              icon = make_icon(256)
-              icon.save('AppDir/ADIF-Hub.png')
-              print("Icon generated.")
-          except Exception as e:
-              print(f"Icon generation skipped: {e}")
-              import struct, zlib
-              def png1x1(r,g,b):
-                  def chunk(t, d):
-                      return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t+d)&0xffffffff)
-                  return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB',1,1,8,2,0,0,0)) + chunk(b'IDAT', zlib.compress(b'\x00'+bytes([r,g,b]))) + chunk(b'IEND', b'')
-              open('AppDir/ADIF-Hub.png','wb').write(png1x1(0,120,60))
+          from PyQt6.QtGui import QGuiApplication
+          app = QGuiApplication(sys.argv)
+          from adif_hub.resources.icon import make_icon
+          if not make_icon(256).pixmap(256, 256).save('AppDir/ADIF-Hub.png'):
+              sys.exit("Could not write the icon")
           PYEOF
 
       - name: Build AppImage
