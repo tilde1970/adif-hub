@@ -51,6 +51,7 @@ SECRET_FIELDS: tuple[str, ...] = (
     # Outputs
     "outputs.lotw_upload.passphrase",
     "outputs.wavelog.api_key",
+    "outputs.wavelog.v2_token",
     "outputs.qrz_upload.api_key",
     "outputs.hamqth_upload.password",
     "outputs.hrdlog_upload.upload_code",

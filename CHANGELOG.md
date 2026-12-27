@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.0 — 2026-12-27
+
+### Neu
+- **Vorhandene QSOs in Wavelog ändern** (Name, QTH, Grid) über die API v2, mit eigenem v2-Token: Rechtsklick → *In Wavelog aktualisieren* oder *Tools → Wavelog: falsch kodierte Einträge suchen*. Vorher-Nachher-Liste; die alten Werte werden in `backups/` gespeichert.
+- Warnung, wenn ein v2-Token im Feld für den API-Key steht.
+
+---
+
 ## v0.8.0 — 2026-12-27
 
 ### Neu

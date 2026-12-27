@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
     QStyledItemDelegate, QStyleOptionViewItem, QStyle, QToolButton, QToolTip,
 )
 
-from ..core import backup
+from ..core import backup, wavelog_v2
 from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO
 from .file_dialog import ask_path
@@ -1085,6 +1085,9 @@ class _HubSignalBridge(QObject):
     store_preloaded        = pyqtSignal(list)               # list[QSO] — initial store contents
     update_checked         = pyqtSignal(object, str, bool)  # (version|None, error, manual)
     lotw_uploaded          = pyqtSignal(bool, str)          # (ok, message)
+    wavelog_planned        = pyqtSignal(object, str)        # (changes, error)
+    wavelog_progress       = pyqtSignal(int, int)           # (done, total)
+    wavelog_applied        = pyqtSignal(int, object, str)   # (done, errors, file)
 
 
 # ---------------------------------------------------------------------------
@@ -1540,6 +1543,10 @@ class MainWindow(QMainWindow):
             "Vorher bitte alle QSOs in der Wavelog-Weboberfläche löschen.")
         wl_reset_action.triggered.connect(self._on_wavelog_reset_tracking)
         tools_menu.addAction(wl_reset_action)
+        wl_fix_action = QAction("Wavelog: &falsch kodierte Einträge suchen…", self)
+        wl_fix_action.triggered.connect(lambda: self._plan_wavelog(
+            lambda client: wavelog_v2.plan_encoding_fixes(client.list_qsos())))
+        tools_menu.addAction(wl_fix_action)
         tools_menu.addSeparator()
 
         hrdlog_sync_action = QAction("HRDLog.net — Ausstehende QSOs hochladen…", self)
@@ -1636,6 +1643,10 @@ class MainWindow(QMainWindow):
         self._bridge.store_preloaded.connect(self._on_store_preloaded)
         self._bridge.update_checked.connect(self._on_update_checked)
         self._bridge.lotw_uploaded.connect(self._on_lotw_uploaded)
+        self._wavelog_busy = False
+        self._bridge.wavelog_planned.connect(self._on_wavelog_planned)
+        self._bridge.wavelog_progress.connect(self._on_wavelog_progress)
+        self._bridge.wavelog_applied.connect(self._on_wavelog_applied)
 
     def _register_with_hub(self) -> None:
         # Keep the object: every `.emit` access creates a new, unequal one,
@@ -1873,7 +1884,11 @@ class MainWindow(QMainWindow):
         if lotw is not None:
             lotw_action = menu.addAction("Zu LoTW hochladen" + suffix)
 
-        if udp_action or qlog_action or lotw_action:
+        wl_update_action = None
+        if self._config.get("outputs", {}).get("wavelog", {}).get("v2_token"):
+            wl_update_action = menu.addAction("In Wavelog aktualisieren" + suffix)
+
+        if udp_action or qlog_action or lotw_action or wl_update_action:
             menu.addSeparator()
 
         # Callsign lookup actions
@@ -1921,6 +1936,12 @@ class MainWindow(QMainWindow):
 
         elif chosen == lotw_action and lotw is not None:
             self._upload_to_lotw(lotw, [q for _, q in qsos])
+
+        elif chosen == wl_update_action and wl_update_action is not None:
+            ids = [q._db_id for _, q in qsos if q._db_id is not None]
+            selected = self.hub.store.get_by_ids(ids)
+            self._plan_wavelog(
+                lambda client: wavelog_v2.plan_from_hub(client, selected))
 
         elif chosen == qlog_action:
             self._write_to_qlog([q for _, q in qsos], do_backup=True,
@@ -2477,6 +2498,83 @@ class MainWindow(QMainWindow):
             return
         backup.request_rebuild(self.hub.store.db_path)
         self.close()
+
+    def _wavelog_client(self) -> wavelog_v2.WavelogV2 | None:
+        cfg = self._config.get("outputs", {}).get("wavelog", {})
+        if not (cfg.get("v2_token") and cfg.get("base_url")):
+            return None
+        return wavelog_v2.WavelogV2(
+            cfg["base_url"], cfg["v2_token"], cfg.get("verify_ssl", True))
+
+    def _plan_wavelog(self, plan) -> None:
+        """Run *plan(client)* off the GUI thread; then ask what to change."""
+        from PyQt6.QtWidgets import QMessageBox
+        client = self._wavelog_client()
+        if client is None:
+            QMessageBox.information(
+                self, "Wavelog", "Bitte zuerst URL und v2-Token in der "
+                "Konfiguration unter Wavelog eintragen.")
+            return
+        if self._wavelog_busy:
+            QMessageBox.information(self, "Wavelog", "Es läuft bereits ein Abgleich.")
+            return
+        self._wavelog_busy = True
+        self.statusBar().showMessage("Wavelog: lese QSOs…")
+
+        def _work() -> None:
+            try:
+                self._bridge.wavelog_planned.emit(plan(client), "")
+            except Exception as exc:
+                log.warning("Wavelog-Abgleich fehlgeschlagen: %s", exc)
+                self._bridge.wavelog_planned.emit([], str(exc))
+
+        threading.Thread(target=_work, name="wavelog-plan", daemon=True).start()
+
+    def _on_wavelog_planned(self, changes: list, error: str) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+        self._wavelog_busy = False
+        self.statusBar().clearMessage()
+        if error:
+            QMessageBox.warning(self, "Wavelog", error)
+            return
+        if not changes:
+            QMessageBox.information(self, "Wavelog", "Nichts zu ändern.")
+            return
+        dialog = QlogOverwriteDialog(
+            changes, self, target="Wavelog", hint="alles andere bleibt, wie es ist.")
+        if not dialog.exec() or not dialog.selected():
+            return
+        selected = dialog.selected()
+        try:
+            saved = wavelog_v2.save_old_values(
+                selected, Path(self.hub.store.db_path).parent / "backups")
+        except OSError as exc:
+            QMessageBox.critical(
+                self, "Wavelog", f"Alte Werte nicht gesichert, nichts geändert:\n{exc}")
+            return
+        client = self._wavelog_client()
+        self._wavelog_busy = True
+
+        def _work() -> None:
+            done, errors = wavelog_v2.apply_changes(
+                client, selected, self._bridge.wavelog_progress.emit)
+            self._bridge.wavelog_applied.emit(done, errors, str(saved))
+
+        threading.Thread(target=_work, name="wavelog-apply", daemon=True).start()
+
+    def _on_wavelog_progress(self, done: int, total: int) -> None:
+        self.statusBar().showMessage(f"Wavelog: {done} von {total} QSOs geändert…")
+
+    def _on_wavelog_applied(self, done: int, errors: list, saved: str) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+        self._wavelog_busy = False
+        self.statusBar().clearMessage()
+        text = f"{done} QSO(s) in Wavelog geändert.\nBisherige Werte: {saved}"
+        if errors:
+            text += "\n\nFehler:\n" + "\n".join(errors[:8])
+            QMessageBox.warning(self, "Wavelog", text)
+        else:
+            QMessageBox.information(self, "Wavelog", text)
 
     def _on_wavelog_baseline(self) -> None:
         """Import a Wavelog ADIF export to initialise the upload tracking DB."""

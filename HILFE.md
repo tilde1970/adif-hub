@@ -259,6 +259,15 @@ Der Lookup befüllt **nur leere Felder** — bestehende Werte werden nicht über
 | `Strg+Shift+C` | Spalten-Auswahldialog öffnen |
 | `F9` | Seitenleiste (Inputs/Outputs) ein-/ausblenden |
 
+### Einträge in Wavelog ändern
+
+Dafür braucht es ein **v2-Token** (beginnt mit `wl2_`, Rechte `qso:read` und `qso:write`), einzutragen unter *Konfiguration → Wavelog → v2-Token*. Upload und Abruf nutzen weiter den normalen API-Key.
+
+- Rechtsklick → **In Wavelog aktualisieren**: überträgt Name, QTH und Grid der markierten QSOs.
+- **Tools → Wavelog: falsch kodierte Einträge suchen**: repariert falsch dargestellte Umlaute und Sonderzeichen.
+
+Geändert wird nur, was in der Vorher-Nachher-Liste angehakt ist. Die alten Werte stehen danach in `~/.local/share/adif_hub/backups/wavelog_vorher_….json`. Wavelog markiert geänderte QSOs für ClubLog und HRDLog als geändert, wie bei einer Bearbeitung in der Weboberfläche.
+
 ### Sicherung und Neuaufbau
 
 Der Hub sichert die Datenbank einmal täglich beim Start und vor „Datenbank leeren“ nach `~/.local/share/adif_hub/backups/` (die letzten 7).

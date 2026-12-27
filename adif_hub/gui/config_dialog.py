@@ -528,6 +528,12 @@ class ConfigDialog(QDialog):
         self._out_wl_key.setPlaceholderText("API-Key")
         _add_reveal_toggle(self._out_wl_key)
         wl.addRow("API-Key:", self._out_wl_key)
+        self._out_wl_v2 = QLineEdit()
+        self._out_wl_v2.setPlaceholderText("wl2_…  (optional: vorhandene QSOs ändern)")
+        self._out_wl_v2.setToolTip(
+            "Token für die Wavelog-API v2 mit den Rechten qso:read und qso:write.")
+        _add_reveal_toggle(self._out_wl_v2)
+        wl.addRow("v2-Token:", self._out_wl_v2)
         self._out_wl_station = QSpinBox()
         self._out_wl_station.setRange(1, 9999)
         wl.addRow("Station Profile ID:", self._out_wl_station)
@@ -938,6 +944,7 @@ class ConfigDialog(QDialog):
         self._out_wl_enabled.setChecked(wlcfg.get("enabled", False))
         self._set(self._out_wl_url, wlcfg.get("base_url"))
         self._set(self._out_wl_key, wlcfg.get("api_key"))
+        self._set(self._out_wl_v2, wlcfg.get("v2_token"))
         self._out_wl_station.setValue(wlcfg.get("station_profile_id", 1))
         self._out_wl_verify_ssl.setChecked(wlcfg.get("verify_ssl", True))
         self._out_wl_delay.setValue(wlcfg.get("upload_delay", 1.0))
@@ -975,6 +982,7 @@ class ConfigDialog(QDialog):
             (self._hq_pass,         "outputs.hamqth_upload.password"),
             (self._hrdlog_code,     "outputs.hrdlog_upload.upload_code"),
             (self._out_wl_key,      "outputs.wavelog.api_key"),
+            (self._out_wl_v2,       "outputs.wavelog.v2_token"),
         )
         for edit, path in fields:
             if not secrets.get(path):
@@ -1100,6 +1108,7 @@ class ConfigDialog(QDialog):
                 "enabled":            self._out_wl_enabled.isChecked(),
                 "base_url":           self._out_wl_url.text().strip(),
                 "api_key":            self._out_wl_key.text().strip(),
+                "v2_token":           self._out_wl_v2.text().strip(),
                 "station_profile_id": self._out_wl_station.value(),
                 "verify_ssl":         self._out_wl_verify_ssl.isChecked(),
                 "upload_delay":       self._out_wl_delay.value(),
@@ -1164,6 +1173,12 @@ class ConfigDialog(QDialog):
             QMessageBox.critical(self, "Wavelog Test — Fehler", message)
 
     def _on_accept(self) -> None:
+        if self._out_wl_key.text().strip().startswith("wl2_"):
+            QMessageBox.warning(
+                self, "Wavelog",
+                "Im Feld „API-Key“ steht ein v2-Token. Es gehört in das Feld "
+                "„v2-Token“; für Upload und Abruf braucht es den normalen API-Key.")
+            return
         self._cfg = self._save()
         self.accept()
 
