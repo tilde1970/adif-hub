@@ -12,6 +12,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .mojibake import repair
 from .qso import QSO
 
 log = logging.getLogger(__name__)
@@ -269,8 +270,40 @@ def plan_overwrites(qsos: list[QSO], db_path: Path | str | None = None) -> list[
     return list(changes.values())
 
 
+def plan_encoding_fixes(db_path: Path | str | None = None) -> list[dict]:
+    """Return the changes that repair mis-decoded text in any QLog column.
+
+    Read-only.  A column and its "_intl" twin become one entry when both
+    repair to the same text; "columns" holds the old value of each.
+    """
+    path = Path(db_path) if db_path else _DEFAULT_DB
+    if not path.exists():
+        raise FileNotFoundError(f"QLog-Datenbank nicht gefunden: {path}")
+
+    changes: list[dict] = []
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        conn.row_factory = sqlite3.Row
+        for row in conn.execute("SELECT * FROM contacts ORDER BY start_time DESC"):
+            found: dict[tuple[str, str], dict] = {}
+            for column in row.keys():
+                old = row[column]
+                if not isinstance(old, str) or (new := repair(old)) == old:
+                    continue
+                field = column.removesuffix("_intl")
+                entry = found.setdefault((field, new), {
+                    "id": row["id"], "call": row["callsign"],
+                    "date": (row["start_time"] or "")[:10], "field": field,
+                    "old": old, "new": new, "columns": {}})
+                entry["columns"][column] = old
+            changes += found.values()
+    finally:
+        conn.close()
+    return changes
+
+
 def apply_overwrites(changes: list[dict], db_path: Path | str | None = None) -> int:
-    """Write the confirmed *changes* from plan_overwrites(); return the count."""
+    """Write the confirmed *changes* of a plan_…() function; return the count."""
     path = Path(db_path) if db_path else _DEFAULT_DB
     done = 0
     conn = sqlite3.connect(str(path), timeout=5)
@@ -283,12 +316,14 @@ def apply_overwrites(changes: list[dict], db_path: Path | str | None = None) -> 
         )
         with conn:
             for change in changes:
-                columns = OVERWRITE_FIELDS[change["field"]]
+                # column → value it must still hold (what the user saw)
+                expected = change.get("columns") or {change["field"]: change["old"]}
+                columns = change.get("columns") or OVERWRITE_FIELDS[change["field"]]
                 sets = ", ".join(f'"{c}"=?' for c in columns)
-                # Only if QLog still holds the value the user saw.
+                same = " AND ".join(f'"{c}"=?' for c in expected)
                 done += conn.execute(
-                    f'UPDATE contacts SET {sets} WHERE id=? AND "{change["field"]}"=?',
-                    [change["new"]] * len(columns) + [change["id"], change["old"]],
+                    f"UPDATE contacts SET {sets} WHERE id=? AND {same}",
+                    [change["new"]] * len(columns) + [change["id"], *expected.values()],
                 ).rowcount
     finally:
         conn.close()

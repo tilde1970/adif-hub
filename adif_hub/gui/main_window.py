@@ -1547,6 +1547,9 @@ class MainWindow(QMainWindow):
         wl_fix_action.triggered.connect(lambda: self._plan_wavelog(
             lambda client: wavelog_v2.plan_encoding_fixes(client.list_qsos())))
         tools_menu.addAction(wl_fix_action)
+        qlog_fix_action = QAction("QLog: falsch kodierte Einträge &suchen…", self)
+        qlog_fix_action.triggered.connect(self._on_qlog_fix_encoding)
+        tools_menu.addAction(qlog_fix_action)
         tools_menu.addSeparator()
 
         hrdlog_sync_action = QAction("HRDLog.net — Ausstehende QSOs hochladen…", self)
@@ -2501,6 +2504,31 @@ class MainWindow(QMainWindow):
             return
         backup.request_rebuild(self.hub.store.db_path)
         self.close()
+
+    def _on_qlog_fix_encoding(self) -> None:
+        """Repair mis-decoded text in the QLog database, after confirmation."""
+        from PyQt6.QtWidgets import QMessageBox
+        from ..core import qlog_writer
+
+        cfg = self._config.get("sources", {}).get("qlog", {})
+        path = Path(cfg.get("db_path") or qlog_writer._DEFAULT_DB).expanduser()
+        try:
+            changes = qlog_writer.plan_encoding_fixes(path)
+            if not changes:
+                QMessageBox.information(self, "QLog", "Nichts zu ändern.")
+                return
+            dialog = QlogOverwriteDialog(
+                changes, self, hint="alles andere bleibt, wie es ist. "
+                "Bitte QLog vorher beenden.")
+            if not dialog.exec() or not dialog.selected():
+                return
+            backup_path = qlog_writer.backup_qlog_db(path)
+            done = qlog_writer.apply_overwrites(dialog.selected(), path)
+        except Exception as exc:
+            QMessageBox.critical(self, "QLog – Fehler", str(exc))
+            return
+        QMessageBox.information(
+            self, "QLog", f"{done} Wert(e) korrigiert.\nSicherung: {backup_path}")
 
     def _wavelog_client(self) -> wavelog_v2.WavelogV2 | None:
         cfg = self._config.get("outputs", {}).get("wavelog", {})

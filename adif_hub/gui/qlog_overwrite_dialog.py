@@ -8,7 +8,9 @@ from PyQt6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
-_FIELD_LABELS = {"name": "Name", "qth": "QTH", "gridsquare": "Grid"}
+_FIELD_LABELS = {"name": "Name", "qth": "QTH", "gridsquare": "Grid",
+                 "address": "Adresse", "qsl_via": "QSL via", "notes": "Notiz",
+                 "comment": "Kommentar"}
 
 
 class QlogOverwriteDialog(QDialog):
@@ -32,7 +34,7 @@ class QlogOverwriteDialog(QDialog):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
         for r, ch in enumerate(changes):
-            values = (ch["call"], ch["date"], _FIELD_LABELS[ch["field"]],
+            values = (ch["call"], ch["date"], _FIELD_LABELS.get(ch["field"], ch["field"]),
                       ch["old"], ch["new"])
             for c, value in enumerate(values):
                 item = QTableWidgetItem(value)

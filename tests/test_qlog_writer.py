@@ -68,3 +68,15 @@ def test_mfsk16_matches_qlogs_ft4(db):
     qso = _qso(45)
     qso.mode = "MFSK16"
     assert qw.write_qsos_to_qlog([qso], db)[0] == 0
+
+
+def test_encoding_fix_in_all_columns(db):
+    with sqlite3.connect(db) as c:
+        c.execute("UPDATE contacts SET name='STÃ‰PHANE', name_intl='STÃƒâ€°PHANE', "
+                  "qth='OlÃ©ro', comment='fine'")
+    changes = qw.plan_encoding_fixes(db)
+    assert {(x["field"], x["new"], len(x["columns"])) for x in changes} == {
+        ("name", "STÉPHANE", 2), ("qth", "Oléro", 1)}
+    assert qw.apply_overwrites(changes, db) == 2
+    assert _rows(db)[0][1:4] == ("STÉPHANE", "STÉPHANE", "Oléro")
+    assert qw.plan_encoding_fixes(db) == []

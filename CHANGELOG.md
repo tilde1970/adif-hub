@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.2 — 2026-12-27
+
+### Neu
+- **Tools → QLog: falsch kodierte Einträge suchen**: repariert falsch dargestellte Umlaute und Sonderzeichen direkt in QLog, mit Vorher-Nachher-Liste und Sicherung.
+
+---
+
 ## v0.9.1 — 2026-12-27
 
 ### Fixes

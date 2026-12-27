@@ -259,6 +259,10 @@ Der Lookup befüllt **nur leere Felder** — bestehende Werte werden nicht über
 | `Strg+Shift+C` | Spalten-Auswahldialog öffnen |
 | `F9` | Seitenleiste (Inputs/Outputs) ein-/ausblenden |
 
+### Falsch kodierte Einträge in QLog reparieren
+
+**Tools → QLog: falsch kodierte Einträge suchen** zeigt falsch dargestellte Umlaute und Sonderzeichen mit Vorher und Nachher. Geändert wird nur, was angehakt ist; vorher legt der Hub eine Sicherung neben der `qlog.db` an. Bitte QLog dafür beenden. QLog markiert geänderte QSOs bei manchen Online-Diensten als „geändert“.
+
 ### Einträge in Wavelog ändern
 
 Dafür braucht es ein **v2-Token** (beginnt mit `wl2_`, Rechte `qso:read` und `qso:write`), einzutragen unter *Konfiguration → Wavelog → v2-Token*. Upload und Abruf nutzen weiter den normalen API-Key.
