@@ -237,3 +237,44 @@ def test_lotw_manual_upload_of_history(hub, monkeypatch, rc, ok, flag):
     assert len(runs) == 1 and "DL1AAA" in runs[0] and "DL2BBB" in runs[0]
     assert result[0][0] is ok and result[0][1]
     assert {q.lotw_qsl_sent for q in hub.store.get_all()} == {flag}
+
+
+def test_gui_column_widths_persist(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication
+    import yaml
+    from adif_hub.core import secrets
+    from adif_hub.gui.main_window import MainWindow
+
+    monkeypatch.setattr(secrets, "strip_and_persist", lambda cfg: (cfg, True))
+    app = QApplication.instance() or QApplication([])
+    path = tmp_path / "c.yaml"
+    cfg = {"ui": {"check_updates": False}}
+
+    def window(config):
+        h = AdifHub(db_path=tmp_path / "w.db")
+        h.start()
+        return MainWindow(h, [], outputs=[], config=config, config_path=path)
+
+    w = window(cfg)
+    attr = w._active_cols[1][1]
+    w._table.setColumnWidth(1, 213)
+    w._shutdown()        # before the save timer fires
+    saved = yaml.safe_load(path.read_text())
+    assert saved["column_widths"] == {attr: 213}
+
+    w = window(saved)
+    assert w._table.columnWidth(1) == 213
+    assert not w._sidebar.isHidden()
+    w._sidebar_btn.click()
+    assert w._sidebar.isHidden()
+    assert yaml.safe_load(path.read_text())["ui"]["sidebar_visible"] is False
+    hidden = window(yaml.safe_load(path.read_text()))
+    assert hidden._sidebar.isHidden() and hidden._sidebar_btn.text() == "▶"
+    hidden._shutdown()
+    w._sidebar_btn.click()
+    w._table.setColumnWidth(1, 5)    # narrower than the header label
+    hint = w._table.horizontalHeader().sectionSizeHint(1)
+    assert w._table.columnWidth(1) == hint > 5
+    assert w._config["column_widths"][attr] == hint
+    w._shutdown()

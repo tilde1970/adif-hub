@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
     QDialog, QTreeWidget, QTreeWidgetItem, QDialogButtonBox,
     QListWidget, QListWidgetItem, QLineEdit,
     QButtonGroup, QRadioButton,
-    QStyledItemDelegate, QStyleOptionViewItem, QStyle,
+    QStyledItemDelegate, QStyleOptionViewItem, QStyle, QToolButton,
 )
 
 from ..core.hub import AdifHub, SourceStatus
@@ -1168,7 +1168,7 @@ class MainWindow(QMainWindow):
         root.addWidget(splitter)
 
         # Left: sources + outputs status panels
-        left = QWidget()
+        left = self._sidebar = QWidget()
         self._left_layout = QVBoxLayout(left)
         self._left_layout.setContentsMargins(0, 0, 0, 0)
         self._left_layout.setSpacing(4)
@@ -1213,6 +1213,10 @@ class MainWindow(QMainWindow):
                 QLineEdit.keyPressEvent(self._search_box, event)
 
         self._search_box.keyPressEvent = _on_search_key  # type: ignore[assignment]
+        # Collapses the sidebar; the arrow shows which way it will move.
+        self._sidebar_btn = QToolButton()
+        self._sidebar_btn.setToolTip("Seitenleiste ein-/ausblenden (F9)")
+        search_row.insertWidget(0, self._sidebar_btn)
         search_row.addWidget(self._search_box)
         right_layout.addLayout(search_row)
 
@@ -1232,6 +1236,13 @@ class MainWindow(QMainWindow):
         self._table.horizontalHeader().setStretchLastSection(False)
         self._table.horizontalHeader().setSectionsMovable(True)
         self._table.horizontalHeader().sectionMoved.connect(self._on_column_moved)
+        # Dragging emits many resizes; save once the mouse comes to rest.
+        self._applying_widths = False
+        self._width_timer = QTimer(self)
+        self._width_timer.setSingleShot(True)
+        self._width_timer.setInterval(500)
+        self._width_timer.timeout.connect(self._save_config)
+        self._table.horizontalHeader().sectionResized.connect(self._on_column_resized)
         self._table.horizontalHeader().sortIndicatorChanged.connect(
             lambda _col, _order: self._rebuild_row_by_key())
         self._apply_column_widths()
@@ -1297,8 +1308,30 @@ class MainWindow(QMainWindow):
         self._load_hide_timer.timeout.connect(self._load_progress.hide)
 
     def _apply_column_widths(self) -> None:
+        saved = self._config.get("column_widths") or {}
+        self._applying_widths = True
         for col_idx, (_, attr) in enumerate(self._active_cols):
-            self._table.setColumnWidth(col_idx, _COL_WIDTHS.get(attr, 100))
+            width = saved.get(attr) or _COL_WIDTHS.get(attr, 100)
+            self._table.setColumnWidth(
+                col_idx, max(width, self._min_column_width(col_idx)))
+        self._applying_widths = False
+
+    def _min_column_width(self, col: int) -> int:
+        """Width needed to show the column's header label completely."""
+        return self._table.horizontalHeader().sectionSizeHint(col)
+
+    def _on_column_resized(self, col: int, _old: int, width: int) -> None:
+        """Remember a column width the user has changed."""
+        if self._applying_widths or width <= 0 or col >= len(self._active_cols):
+            return
+        minimum = self._min_column_width(col)
+        if width < minimum:          # emits this signal again with the minimum
+            self._table.setColumnWidth(col, minimum)
+            return
+        widths = self._config.get("column_widths") or {}
+        widths[self._active_cols[col][1]] = width
+        self._config["column_widths"] = widths
+        self._width_timer.start()
 
     def _apply_default_sort(self) -> None:
         """Set sort indicator to the Date column, ascending (date+time order)."""
@@ -1365,6 +1398,15 @@ class MainWindow(QMainWindow):
         else:
             self._count_label.setText(f"{self._qso_count} QSOs")
 
+    def _show_sidebar(self, visible: bool) -> None:
+        self._sidebar.setVisible(visible)
+        self._sidebar_btn.setText("◀" if visible else "▶")
+
+    def _on_toggle_sidebar(self, visible: bool) -> None:
+        self._show_sidebar(visible)
+        self._config.setdefault("ui", {})["sidebar_visible"] = visible
+        self._save_config()
+
     def _build_menu(self) -> None:
         bar = self.menuBar()
 
@@ -1390,6 +1432,15 @@ class MainWindow(QMainWindow):
         search_action.setShortcut("Ctrl+F")
         search_action.triggered.connect(self._focus_search)
         view_menu.addAction(search_action)
+        sidebar_action = QAction("Seiten&leiste anzeigen", self)
+        sidebar_action.setShortcut("F9")
+        sidebar_action.setCheckable(True)
+        sidebar_action.setChecked(
+            self._config.get("ui", {}).get("sidebar_visible", True))
+        sidebar_action.toggled.connect(self._on_toggle_sidebar)
+        view_menu.addAction(sidebar_action)
+        self._sidebar_btn.clicked.connect(sidebar_action.trigger)
+        self._show_sidebar(sidebar_action.isChecked())
 
         # Sources menu
         src_menu = bar.addMenu("&Sources")
@@ -2834,6 +2885,9 @@ class MainWindow(QMainWindow):
         logging.getLogger().removeHandler(self._log_handler)
         self._log_drain_timer.stop()
         self._flush_timer.stop()
+        if self._width_timer.isActive():   # resized just before quitting
+            self._width_timer.stop()
+            self._save_config()
         if self._sync_server:
             self._sync_server.stop()
         self.hub.remove_output(self._qso_callback)

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unveröffentlicht
+
+### Neu
+- Geänderte Spaltenbreiten werden gespeichert und beim Start wiederhergestellt.
+- Spalten lassen sich nicht schmaler ziehen als ihre Überschrift.
+- Seitenleiste ein-/ausblenden: Knopf links neben der Suche, *View → Seitenleiste anzeigen* oder `F9`. Der Zustand wird gespeichert.
+
+---
+
 ## v0.7.1 — 2026-12-27
 
 ### Verbesserungen

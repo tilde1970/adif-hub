@@ -132,7 +132,7 @@ Online-Quellen werden nach dem ersten Abruf **gedrosselt**: nach einem erfolgrei
 
 Welche Spalten angezeigt werden, ist über **Werkzeuge → Spalten…** (`Strg+W`) einstellbar. Standardmäßig sichtbar sind: Datum, Zeit, Rufzeichen, Band, Mode, Name, QTH, Grid, Source.
 
-Spalten sind per Drag & Drop im Tabellenkopf umsortierbar. Breiten werden automatisch gespeichert.
+Spalten sind per Drag & Drop im Tabellenkopf umsortierbar. Breiten werden automatisch gespeichert; schmaler als ihre Überschrift lässt sich eine Spalte nicht ziehen.
 
 ### Sortierung
 
@@ -255,6 +255,7 @@ Der Lookup befüllt **nur leere Felder** — bestehende Werte werden nicht über
 | `Strg+E` | Alle manuellen Outputs jetzt schreiben |
 | `Strg+L` | Log-Viewer öffnen |
 | `Strg+W` | Spalten-Auswahldialog öffnen |
+| `F9` | Seitenleiste (Inputs/Outputs) ein-/ausblenden |
 | `Strg+Shift+S` | Peer-Sync jetzt auslösen |
 | `Strg+A` | Alle Tabellenzeilen auswählen |
 | `Entf` | Ausgewählte QSOs löschen (mit Bestätigung) |
