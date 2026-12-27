@@ -230,6 +230,8 @@ class Log4omSource(BaseSource):
     Polls incrementally by primary-key value (like the QLog source).
     """
 
+    loads_history = True
+
     def __init__(self, hub: AdifHub,
                  db_path: str | Path,
                  poll_interval: float = 5.0,
@@ -259,6 +261,7 @@ class Log4omSource(BaseSource):
         while self._active:
             try:
                 if not self.db_path.exists():
+                    self._end_loading()
                     self._set_status(SourceStatus.CONNECTING,
                                      "Waiting for database…")
                     time.sleep(self.poll_interval)
@@ -275,6 +278,7 @@ class Log4omSource(BaseSource):
                     table = self._table_name or _detect_log_table(conn)
                     if not table:
                         self._set_error("Keine QSO-Tabelle gefunden")
+                        self._end_loading()
                         time.sleep(self.poll_interval * 4)
                         continue
 
@@ -327,6 +331,7 @@ class Log4omSource(BaseSource):
                         time.sleep(self.poll_interval)
 
             except Exception as exc:
+                self._end_loading()
                 log.exception("Log4OM poll error")
                 self._set_error(str(exc))
                 time.sleep(self.poll_interval * 2)

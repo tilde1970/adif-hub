@@ -121,6 +121,7 @@ class HrdlogUploadOutput(BaseOutput):
         self._queue: queue.Queue[QSO] = queue.Queue()
         self._track_lock = threading.Lock()
         self._track_conn = self._open_tracking_db()
+        self._queued: set[str] = set()
         self._sync_scheduled = False
 
         self._set_status(SourceStatus.ACTIVE,
@@ -146,6 +147,13 @@ class HrdlogUploadOutput(BaseOutput):
         conn.commit()
         return conn
 
+    def _enqueue(self, qso: QSO) -> None:
+        """Queue once — catch-up and initial sync may both report a QSO."""
+        key = _qso_key(qso)
+        if key not in self._queued:
+            self._queued.add(key)
+            self._queue.put(qso)
+
     def _is_uploaded(self, qso: QSO) -> bool:
         key = _qso_key(qso)
         with self._track_lock:
@@ -162,12 +170,7 @@ class HrdlogUploadOutput(BaseOutput):
             )
             self._track_conn.commit()
         # Feed upload status back to the store so the table column turns green.
-        from copy import copy as _copy
-        status_qso = _copy(qso)
-        status_qso.hrdlog_qso_upload_status = "Y"
-        status_qso._live = False
-        status_qso._from_update = True
-        self.hub.post(status_qso)
+        self.hub.post_status(qso, {"hrdlog_qso_upload_status": "Y"})
 
     # ------------------------------------------------------------------
     # Enable / disable
@@ -175,6 +178,8 @@ class HrdlogUploadOutput(BaseOutput):
 
     def set_enabled(self, enabled: bool) -> None:
         super().set_enabled(enabled)
+        if not enabled:
+            self._queued.clear()
         if enabled:
             self._set_active(f"{self._uploaded} hochgeladen")
             if not self._sync_scheduled:
@@ -245,7 +250,7 @@ class HrdlogUploadOutput(BaseOutput):
             self._set_status(SourceStatus.CONNECTING,
                              f"Sync: {len(pending)} QSO(s) ausstehend…")
             for qso in pending:
-                self._queue.put(qso)
+                self._enqueue(qso)
         except Exception:
             log.exception("HRDLog.net initial sync error")
 
@@ -257,7 +262,7 @@ class HrdlogUploadOutput(BaseOutput):
         all_qsos = self.hub.store.get_all()
         pending  = [q for q in all_qsos if not self._is_uploaded(q)]
         for qso in pending:
-            self._queue.put(qso)
+            self._enqueue(qso)
         if pending:
             log.info("HRDLog.net: %d QSO(s) zur Warteschlange hinzugefügt",
                      len(pending))
@@ -270,12 +275,12 @@ class HrdlogUploadOutput(BaseOutput):
     # ------------------------------------------------------------------
 
     def handle(self, qso: QSO) -> None:
-        if not qso._live:
+        if not (qso._live or qso._catchup):
             return
         if self._is_uploaded(qso):
             log.debug("HRDLog.net: already uploaded, skipping: %s", qso)
             return
-        self._queue.put(qso)
+        self._enqueue(qso)
 
     # ------------------------------------------------------------------
     # Worker
@@ -285,6 +290,7 @@ class HrdlogUploadOutput(BaseOutput):
         consecutive_errors = 0
         while True:
             qso = self._queue.get()
+            self._queued.discard(_qso_key(qso))
             if not self._enabled:
                 continue
 

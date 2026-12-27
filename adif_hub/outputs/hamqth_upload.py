@@ -18,7 +18,6 @@ in the body (not XML/JSON): 200 = saved, 400 = rejected (e.g. duplicate),
 from __future__ import annotations
 
 import logging
-import queue
 import threading
 import urllib.error
 import urllib.parse
@@ -27,7 +26,7 @@ import urllib.request
 from ..core.adif_parser import AdifWriter
 from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO
-from .base import BaseOutput
+from .base import UploadOutput
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +34,7 @@ _API_URL = "https://www.hamqth.com/qso_realtime.php"
 _PRG_NAME = "ADIF-Hub"
 
 
-class HamqthUploadOutput(BaseOutput):
+class HamqthUploadOutput(UploadOutput):
     """Posts each live QSO to HamQTH.com's real-time logbook endpoint."""
 
     remote: bool = True
@@ -52,7 +51,6 @@ class HamqthUploadOutput(BaseOutput):
         self.callsign = callsign.upper()
         self.timeout = timeout
         self._uploaded = 0
-        self._queue: queue.Queue[QSO] = queue.Queue()
         self._set_status(SourceStatus.ACTIVE, "HamQTH.com")
         self._thread = threading.Thread(
             target=self._worker, name="hamqth-uploader", daemon=True
@@ -64,19 +62,10 @@ class HamqthUploadOutput(BaseOutput):
         cs = f" {self.callsign}" if self.callsign else ""
         return f"HamQTH{cs}"
 
-    def handle(self, qso: QSO) -> None:
-        if not qso._live:
-            return
-        self._queue.put(qso)
-
     def _worker(self) -> None:
-        while True:
-            qso = self._queue.get()
-            if not self._enabled:
-                continue
-            self._post(qso)
+        self._run_single(self._post)
 
-    def _post(self, qso: QSO) -> None:
+    def _post(self, qso: QSO) -> bool:
         self._set_status(SourceStatus.CONNECTING, "Sende…")
         adif_record = AdifWriter.record(qso).strip()
 
@@ -104,7 +93,7 @@ class HamqthUploadOutput(BaseOutput):
         except OSError as exc:
             log.error("HamQTH upload error: %s", exc)
             self._set_error(str(exc))
-            return
+            return False
 
         # HamQTH signals the result via the HTTP status code with a
         # plain-text message in the body — not XML/JSON.
@@ -125,3 +114,5 @@ class HamqthUploadOutput(BaseOutput):
         else:
             log.error("HamQTH upload failed (HTTP %d): %s", http_status, body)
             self._set_error(f"HTTP {http_status}: {body[:100]}")
+        # 200 = saved, 400 = rejected for good; anything else is retried.
+        return http_status in (200, 400)

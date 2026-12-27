@@ -25,6 +25,8 @@ _DEFAULT_LOG = Path.home() / ".fldigi" / "logs" / "fldigi.adif"
 class FldigiSource(BaseSource):
     """Watches the FLdigi ADIF log file and emits newly appended QSOs."""
 
+    loads_history = True
+
     def __init__(self, hub: AdifHub,
                  log_path: str | Path = _DEFAULT_LOG,
                  poll_interval: float = 1.0) -> None:
@@ -94,6 +96,7 @@ class FldigiSource(BaseSource):
     def _load_history(self) -> None:
         """Import existing records, e.g. QSOs logged while the Hub was closed."""
         if not self.log_path.exists():
+            self._end_loading()
             return
         known = self.hub.store.has_source("FLdigi")
         self._set_status(SourceStatus.CONNECTING, "Lade History…")

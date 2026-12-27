@@ -132,6 +132,7 @@ class WavelogOutput(BaseOutput):
         self._uploaded = 0
         self._track_lock = threading.Lock()
         self._track_conn = self._open_tracking_db()
+        self._queued: set[str] = set()
         self._sync_scheduled = False   # becomes True once on_loading_complete is registered
 
         self._set_status(SourceStatus.ACTIVE,
@@ -159,8 +160,22 @@ class WavelogOutput(BaseOutput):
         conn.execute(
             "CREATE TABLE IF NOT EXISTS uploaded (key TEXT PRIMARY KEY)"
         )
+        had_meta = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone()
+        conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY)")
+        # Tracking DBs from older versions with entries count as baselined.
+        if not had_meta and conn.execute(
+                "SELECT 1 FROM uploaded LIMIT 1").fetchone():
+            conn.execute("INSERT OR IGNORE INTO meta VALUES ('baseline')")
         conn.commit()
         return conn
+
+    def _enqueue(self, qso: QSO) -> None:
+        """Queue once — catch-up and initial sync may both report a QSO."""
+        key = _qso_key(qso)
+        if key not in self._queued:
+            self._queued.add(key)
+            self._queue.put(qso)
 
     def _is_uploaded(self, qso: QSO) -> bool:
         key = _qso_key(qso)
@@ -178,19 +193,22 @@ class WavelogOutput(BaseOutput):
             )
             self._track_conn.commit()
         # Feed upload status back into the store so the table column turns green.
-        from copy import copy as _copy
-        status_qso = _copy(qso)
-        status_qso.wavelog_qso_upload_status = "Y"
-        status_qso._live = False
-        status_qso._from_update = True
-        self.hub.post(status_qso)
+        self.hub.post_status(qso, {"wavelog_qso_upload_status": "Y"})
 
-    def _tracking_db_empty(self) -> bool:
+    def _has_baseline(self) -> bool:
+        """True once the user established what Wavelog already contains.
+
+        Entries from single live uploads deliberately do not count.
+        """
         with self._track_lock:
-            row = self._track_conn.execute(
-                "SELECT 1 FROM uploaded LIMIT 1"
-            ).fetchone()
-        return row is None
+            return self._track_conn.execute(
+                "SELECT 1 FROM meta WHERE key='baseline'").fetchone() is not None
+
+    def _set_baseline(self) -> None:
+        with self._track_lock:
+            self._track_conn.execute(
+                "INSERT OR IGNORE INTO meta VALUES ('baseline')")
+            self._track_conn.commit()
 
     # ------------------------------------------------------------------
     # Properties / label
@@ -198,6 +216,8 @@ class WavelogOutput(BaseOutput):
 
     def set_enabled(self, enabled: bool) -> None:
         super().set_enabled(enabled)  # drains queue + sets INACTIVE status
+        if not enabled:
+            self._queued.clear()
         if enabled:
             self._set_active(f"{self._uploaded} hochgeladen")
             if not self._sync_scheduled:
@@ -234,7 +254,7 @@ class WavelogOutput(BaseOutput):
         try:
             if not self._enabled:
                 return
-            if self._tracking_db_empty() and not force:
+            if not self._has_baseline() and not force:
                 store_count = len(self.hub.store.get_all())
                 if store_count > 0:
                     log.warning(
@@ -263,7 +283,7 @@ class WavelogOutput(BaseOutput):
             self._set_status(SourceStatus.CONNECTING,
                              f"Sync: {len(pending)} QSO(s) ausstehend…")
             for qso in pending:
-                self._queue.put(qso)
+                self._enqueue(qso)
         except Exception:
             log.exception("Wavelog initial sync error")
 
@@ -292,19 +312,15 @@ class WavelogOutput(BaseOutput):
                     [(k,) for k in keys],
                 )
                 self._track_conn.commit()
+            self._set_baseline()
         log.info("Wavelog baseline: %d QSOs aus %s markiert", count, file_path)
         # Update wavelog_qso_upload_status = "Y" in the hub store for every
         # QSO whose key is in the baseline so the table column turns green.
         if keys:
             key_set = set(keys)
-            from copy import copy as _copy
             for qso in self.hub.store.get_all():
                 if _qso_key(qso) in key_set:
-                    status_qso = _copy(qso)
-                    status_qso.wavelog_qso_upload_status = "Y"
-                    status_qso._live = False
-                    status_qso._from_update = True
-                    self.hub.post(status_qso)
+                    self.hub.post_status(qso, {"wavelog_qso_upload_status": "Y"})
         # Trigger diff-sync (uploads only QSOs missing from the baseline).
         threading.Thread(
             target=self._schedule_initial_sync,
@@ -323,17 +339,13 @@ class WavelogOutput(BaseOutput):
             self._track_conn.execute("DELETE FROM uploaded")
             self._track_conn.commit()
         self._uploaded = 0
+        self._set_baseline()   # an explicit reset means: upload everything
         log.info("Wavelog: Tracking-DB zurückgesetzt — vollständiger Re-Upload ausgelöst")
         # Reset wavelog_qso_upload_status for all QSOs in the store to blank
         # so the table columns no longer show green for "already uploaded".
-        from copy import copy as _copy
         for qso in self.hub.store.get_all():
-            if getattr(qso, "wavelog_qso_upload_status", "") == "Y":
-                cleared = _copy(qso)
-                cleared.wavelog_qso_upload_status = ""
-                cleared._live = False
-                cleared._from_update = True
-                self.hub.post(cleared)
+            if qso.wavelog_qso_upload_status == "Y":
+                self.hub.post_status(qso, {"wavelog_qso_upload_status": ""})
         if self._enabled:
             threading.Thread(
                 target=self._schedule_initial_sync,
@@ -347,12 +359,12 @@ class WavelogOutput(BaseOutput):
     # ------------------------------------------------------------------
 
     def handle(self, qso: QSO) -> None:
-        if not qso._live:
+        if not (qso._live or qso._catchup):
             return
         if self._is_uploaded(qso):
             log.debug("Wavelog: already uploaded, skipping: %s", qso)
             return
-        self._queue.put(qso)
+        self._enqueue(qso)
 
     # ------------------------------------------------------------------
     # Upload worker
@@ -362,6 +374,7 @@ class WavelogOutput(BaseOutput):
         current_delay = self._upload_delay
         while True:
             qso = self._queue.get()
+            self._queued.discard(_qso_key(qso))
             if not self._enabled:
                 continue   # dropped — queue was drained but race; discard
             retries = 0

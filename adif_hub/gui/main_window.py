@@ -1501,7 +1501,10 @@ class MainWindow(QMainWindow):
         self._bridge.store_preloaded.connect(self._on_store_preloaded)
 
     def _register_with_hub(self) -> None:
-        self.hub.add_output(self._bridge.qso_received.emit)
+        # Keep the object: every `.emit` access creates a new, unequal one,
+        # so remove_output() needs exactly this reference.
+        self._qso_callback = self._bridge.qso_received.emit
+        self.hub.add_output(self._qso_callback)
         self.hub.add_status_listener(self._bridge.status_changed.emit)
         self.hub.add_output_status_listener(
             self._bridge.output_status_changed.emit)
@@ -1581,7 +1584,11 @@ class MainWindow(QMainWindow):
         # A caught-up QSO may be in the snapshot *and* have been signalled;
         # show it once, preferring the stored record (it carries the db id).
         stored_keys = {self._qso_key(q) for q in stored}
-        rows = stored + [q for k, q in self._early.items() if k not in stored_keys]
+        rows = [self._early.get(self._qso_key(q), q) for q in stored]
+        # (a signalled record without db id is older than the stored one)
+        rows = [new if new._db_id is not None else old
+                for new, old in zip(rows, stored)]
+        rows += [q for k, q in self._early.items() if k not in stored_keys]
         self._early.clear()
         self._preloaded = True
         for qso in rows:
@@ -2722,6 +2729,14 @@ class MainWindow(QMainWindow):
             if initially_enabled:
                 src.start()
 
+        # Detach the previous outputs, or every QSO would be handled twice.
+        for old in self.outputs:
+            try:
+                self.hub.remove_output(old.handle)
+            except ValueError:
+                pass
+            old.set_enabled(False)
+
         self.outputs = build_outputs(cfg, self.hub)
         for out in self.outputs:
             initially_enabled = out.output_id in enabled_outputs
@@ -2741,7 +2756,9 @@ class MainWindow(QMainWindow):
                 initially_enabled=initially_enabled)
             status, detail = self.hub.get_output_status(out.output_id)
             self._output_panel.update_source(out.output_id, status, detail)
-            if not initially_enabled:
+            if initially_enabled:
+                out.set_enabled(True)
+            else:
                 try:
                     self.hub.remove_output(out.handle)
                 except ValueError:
@@ -2767,7 +2784,7 @@ class MainWindow(QMainWindow):
         self._flush_timer.stop()
         if self._sync_server:
             self._sync_server.stop()
-        self.hub.remove_output(self._bridge.qso_received.emit)
+        self.hub.remove_output(self._qso_callback)
         for source in self.sources:
             source.stop()
         self.hub.stop()

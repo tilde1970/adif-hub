@@ -33,6 +33,12 @@ _QUERY = """
 """
 
 
+def _text(row: dict[str, Any], column: str) -> str:
+    """Column as text; NULL becomes "" (not "None")."""
+    value = row.get(column)
+    return "" if value is None else str(value)
+
+
 def _row_to_qso(row: dict[str, Any]) -> QSO:
     qso_date = row.get("qsodate")
     if isinstance(qso_date, str):
@@ -64,38 +70,40 @@ def _row_to_qso(row: dict[str, Any]) -> QSO:
         freq = None
 
     return QSO(
-        call=str(row.get("callsign", "")),
+        call=_text(row, "callsign"),
         qso_date=qso_date,
         time_on=time_on,
         time_off=time_off,
-        band=str(row.get("band", "")),
-        mode=str(row.get("mode", "")),
+        band=_text(row, "band"),
+        mode=_text(row, "mode"),
         freq=freq,
-        rst_sent=str(row.get("rst_s", "")),
-        rst_rcvd=str(row.get("rst_r", "")),
-        qth=str(row.get("qth", "")),
-        name=str(row.get("name", "")),
-        qsl_sent=str(row.get("qsl_sent", "")),
-        qsl_rcvd=str(row.get("qsl_rcvd", "")),
-        lotw_qsl_sent=str(row.get("lotw_s", "")),
-        lotw_qsl_rcvd=str(row.get("lotw_r", "")),
-        gridsquare=str(row.get("gridsquare", "")),
-        my_gridsquare=str(row.get("my_gridsquare", "")),
-        dxcc=str(row.get("dxcc", "")),
-        country=str(row.get("country", "")),
-        cont=str(row.get("cont", "")),
-        cqz=str(row.get("cqzone", "")),
-        ituz=str(row.get("ituzone", "")),
-        tx_pwr=str(row.get("power", "")),
-        operator=str(row.get("operator", "")),
-        comment=str(row.get("remarks", "")),
-        prop_mode=str(row.get("propmode", "")),
+        rst_sent=_text(row, "rst_s"),
+        rst_rcvd=_text(row, "rst_r"),
+        qth=_text(row, "qth"),
+        name=_text(row, "name"),
+        qsl_sent=_text(row, "qsl_sent"),
+        qsl_rcvd=_text(row, "qsl_rcvd"),
+        lotw_qsl_sent=_text(row, "lotw_s"),
+        lotw_qsl_rcvd=_text(row, "lotw_r"),
+        gridsquare=_text(row, "gridsquare"),
+        my_gridsquare=_text(row, "my_gridsquare"),
+        dxcc=_text(row, "dxcc"),
+        country=_text(row, "country"),
+        cont=_text(row, "cont"),
+        cqz=_text(row, "cqzone"),
+        ituz=_text(row, "ituzone"),
+        tx_pwr=_text(row, "power"),
+        operator=_text(row, "operator"),
+        comment=_text(row, "remarks"),
+        prop_mode=_text(row, "propmode"),
         _source="CQRLOG",
     )
 
 
 class CqrlogSource(BaseSource):
     """Polls a CQRLOG MySQL database for new QSO records."""
+
+    loads_history = True
 
     def __init__(self, hub: AdifHub,
                  host: str = "127.0.0.1",
@@ -133,6 +141,7 @@ class CqrlogSource(BaseSource):
             import pymysql  # type: ignore
         except ImportError:
             self._set_error("pymysql not installed (pip install pymysql)")
+            self._end_loading()
             return
 
         conn = None
@@ -144,6 +153,8 @@ class CqrlogSource(BaseSource):
                         user=self.user, password=self.password,
                         database=self.database,
                         connect_timeout=5,
+                        # otherwise REPEATABLE READ hides new QSOs
+                        autocommit=True,
                         cursorclass=pymysql.cursors.DictCursor,
                     )
                     self._set_active()
@@ -185,6 +196,7 @@ class CqrlogSource(BaseSource):
 
             except Exception as exc:
                 log.exception("CQRLOG poll error")
+                self._end_loading()
                 self._set_error(str(exc))
                 if conn:
                     try:

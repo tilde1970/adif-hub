@@ -195,7 +195,19 @@ def _stream_bytes(
 
         # Extract exactly field_len bytes — handles embedded newlines, etc.
         value_bytes = data[pos : pos + field_len]
-        pos += field_len
+        end = pos + field_len
+
+        # Some writers (including ADIF Hub) count characters, not bytes. That
+        # shows as left-over text before the next tag after a non-ASCII value.
+        if encoding.startswith("utf") and not value_bytes.isascii():
+            nxt = data.find(b"<", end)
+            nxt = total if nxt == -1 else nxt
+            if data[end:nxt].strip():
+                text = data[pos:nxt].decode("utf-8", errors="replace")
+                if not text[field_len:].strip():
+                    value_bytes = text[:field_len].encode("utf-8")
+                    end = pos + len(value_bytes)
+        pos = end
 
         value = _decode_field(value_bytes, encoding)
         raw[tag_name] = value

@@ -7,6 +7,7 @@ on that same worker thread.
 
 from __future__ import annotations
 
+import functools
 import logging
 import queue
 import threading
@@ -173,6 +174,8 @@ class AdifHub:
         tier = _source_tier(source_id)
         progress_cbs: list[Callable[[int, int], None]] = []
         with self._lock:
+            if source_id in self._loading_sources:
+                return   # already registered (e.g. synchronously by start())
             self._loading_sources.add(source_id)
             self._tier_loading.setdefault(tier, set()).add(source_id)
             self._loading_total += 1
@@ -188,13 +191,25 @@ class AdifHub:
                 log.exception("Loading progress callback error")
 
     def end_loading(self, source_id: str) -> None:
-        """Called by a source once its initial bulk-import is complete."""
+        """Called by a source once its initial bulk-import is complete.
+
+        The source has only *queued* its QSOs at this point, so the barrier is
+        released by the worker after it has stored everything queued before.
+        """
+        if self._running:
+            self._queue.put(functools.partial(self._finish_loading, source_id))
+        else:
+            self._finish_loading(source_id)
+
+    def _finish_loading(self, source_id: str) -> None:
         from .store import _source_tier
         tier = _source_tier(source_id)
         fire: list[Callable[[], None]] = []
         tier_fire: list[Callable[[], None]] = []
         progress_cbs: list[Callable[[int, int], None]] = []
         with self._lock:
+            if source_id not in self._loading_sources:
+                return
             self._loading_sources.discard(source_id)
             self._tier_loading.get(tier, set()).discard(source_id)
             self._loading_done_count += 1
@@ -265,7 +280,32 @@ class AdifHub:
             item = self._queue.get()
             if item is None:
                 break
-            self._dispatch(item)
+            try:
+                if callable(item):
+                    item()
+                else:
+                    self._dispatch(item)
+            except Exception:
+                log.exception("Hub worker: error processing %r", item)
+
+    def post_status(self, qso: QSO, fields: dict[str, str]) -> None:
+        """Thread-safe: set only *fields* on the stored record matching *qso*.
+
+        Used for upload feedback: unlike post() it never re-applies the rest of
+        a (possibly outdated) snapshot, can clear values and never inserts.
+        """
+        self._queue.put(functools.partial(self._apply_status, qso, fields))
+
+    def _apply_status(self, qso: QSO, fields: dict[str, str]) -> None:
+        updated = self.store.set_fields(qso, fields)
+        if updated is None:
+            return
+        updated._live = False
+        for output in list(self._outputs):
+            try:
+                output(updated)
+            except Exception:
+                log.exception("Output error for %s", updated)
 
     def _dispatch(self, qso: QSO) -> None:
         _normalize_mode(qso)

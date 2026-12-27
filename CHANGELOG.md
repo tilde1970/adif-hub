@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.5.1 — 2026-12-27
+
+### Wichtig
+- **LoTW-Upload hat bisher nichts hochgeladen**: `tqsl` wurde ohne `-u` aufgerufen und hat nur signiert, ADIF Hub meldete trotzdem Erfolg. Bereits als „hochgeladen“ gemeldete QSOs bitte einmal von Hand mit TQSL aus dem ADIF-Log hochladen.
+
+### Fixes
+- Beenden (X, Strg+Q, Tray) stürzte in v0.5.0 ab.
+- Nach dem Speichern der Einstellungen wurden QSOs doppelt ausgegeben und hochgeladen.
+- Wavelog-/HRDLog-Abgleich und Online-Quellen starten erst, wenn die lokalen Logs gespeichert sind.
+- Quellen-Prioritäten greifen (WSJT-X/MSHV/FLdigi vor Logbuch-Programmen vor Online-Diensten); bei gleichem Rang bleibt der vorhandene Name/QTH.
+- Upload-Rückmeldungen setzen nur noch das Statusfeld und überschreiben keine neueren Daten.
+- Umlaute in ADIF-Feldern werden nicht mehr abgeschnitten.
+- Wavelog: ein einzelner Live-Upload ersetzt nicht mehr die Baseline (verhindert Komplett-Upload des Logs).
+- CQRLOG: leere Spalten nicht mehr als „None“; neue QSOs werden zuverlässig gesehen.
+- Peer-Sync: ein hängender Client blockiert den Server nicht mehr; Größenlimit für Anfragen.
+
+### Geändert
+- **QSOs, die bei geschlossenem Hub geloggt wurden**, werden jetzt auch an LoTW, QRZ.com, HamQTH, Wavelog, HRDLog und in die ADIF-Datei ausgegeben (nicht an den UDP-Feed).
+- Fehlgeschlagene LoTW-, QRZ.com- und HamQTH-Uploads bleiben gespeichert und werden wiederholt (beim Start und alle 15 Minuten ohne neue QSOs).
+- Beim Start werden aus den lokalen Logs auch leere Felder ergänzt und neue QSL-Bestätigungen übernommen. Vorhandene Werte bleiben.
+
+---
+
 ## v0.5.0 — 2026-12-27
 
 ### Neu

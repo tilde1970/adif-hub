@@ -26,12 +26,13 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from ..core.adif_parser import AdifWriter
 from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO
-from .base import BaseOutput
+from .base import RETRY_INTERVAL_S, UploadOutput
 
 log = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ def _default_tqsl_path() -> str:
 _TQSL_TIMEOUT = 120
 
 
-class LotwUploadOutput(BaseOutput):
+class LotwUploadOutput(UploadOutput):
     """Batches QSOs and uploads them to LoTW using tqsl."""
 
     remote: bool = True   # internet upload
@@ -74,7 +75,6 @@ class LotwUploadOutput(BaseOutput):
         self.batch_size = batch_size
         self.batch_timeout = batch_timeout_s
         self._passphrase = passphrase
-        self._queue: queue.Queue[QSO] = queue.Queue()
         self._uploaded = 0
         # Sticky flag set when tqsl reports an unrecoverable config error
         # (e.g. station_location not defined).  Further QSOs are rejected
@@ -91,15 +91,12 @@ class LotwUploadOutput(BaseOutput):
     def label(self) -> str:
         return f"LoTW Upload ({self.station_location})"
 
-    def handle(self, qso: QSO) -> None:
-        # Only upload genuinely new QSOs, not merged updates or history loads.
-        if not qso._live:
-            return
+    def _enqueue(self, qso: QSO) -> None:
         if self._config_error:
-            log.warning("LoTW upload: QSO %s verworfen — %s",
+            log.warning("LoTW upload: %s bleibt ausstehend — %s",
                         qso.call, self._config_error)
             return
-        self._queue.put(qso)
+        super()._enqueue(qso)
 
     def set_enabled(self, enabled: bool) -> None:
         # Re-enabling clears the sticky config-error block so the user can
@@ -113,21 +110,31 @@ class LotwUploadOutput(BaseOutput):
 
     def _worker(self) -> None:
         batch: list[QSO] = []
+        idle_since = time.monotonic()
         while True:
             try:
                 qso = self._queue.get(timeout=self.batch_timeout)
+                idle_since = time.monotonic()
                 if not self._enabled:
                     continue
                 batch.append(qso)
-                if len(batch) >= self.batch_size:
-                    self._upload(batch)
-                    batch = []
+                if len(batch) < self.batch_size:
+                    continue
             except queue.Empty:
-                if batch and self._enabled:
-                    self._upload(batch)
-                    batch = []
+                if not batch:
+                    if (self._enabled and
+                            time.monotonic() - idle_since > RETRY_INTERVAL_S):
+                        idle_since = time.monotonic()
+                        self._requeue_pending()
+                    continue
+            if self._enabled:
+                done = self._upload(batch)
+                for item in batch:
+                    self._done(item) if done else self._failed(item)
+            batch = []
 
-    def _upload(self, qsos: list[QSO]) -> None:
+    def _upload(self, qsos: list[QSO]) -> bool:
+        """Sign and upload *qsos*; True once LoTW has dealt with them."""
         log.info("LoTW upload: %d QSO(s)", len(qsos))
         self._set_status(SourceStatus.CONNECTING,
                          f"Lade {len(qsos)} QSO(s) hoch…")
@@ -143,6 +150,8 @@ class LotwUploadOutput(BaseOutput):
             cmd = [
                 self.tqsl_path,
                 "-x",           # batch / no GUI dialogs
+                "-u",           # upload (without it tqsl only signs)
+                "-a", "compliant",   # skip duplicates / out-of-range QSOs
                 "-l", self.station_location,
                 "-d",
                 tmp_path,
@@ -166,20 +175,21 @@ class LotwUploadOutput(BaseOutput):
                                  f"Timeout nach {_TQSL_TIMEOUT}s — "
                                  "Zertifikat-Passphrase erforderlich?")
                 log.error("LoTW upload timed out after %ds", _TQSL_TIMEOUT)
-                return
+                return False
 
-            # tqsl exits 0 on success, non-zero on error.
-            # Some versions also exit 1 with a "duplicate" warning — treat
-            # that as a soft warning, not a hard failure.
-            if proc.returncode == 0:
-                self._uploaded += len(qsos)
+            # 0 = uploaded, 8 = nothing to upload (duplicates / date range),
+            # 9 = uploaded partly, the rest were duplicates / out of range.
+            if proc.returncode in (0, 8, 9):
+                if proc.returncode != 8:
+                    self._uploaded += len(qsos)
                 self._set_status(SourceStatus.ACTIVE,
                                  f"{self._uploaded} hochgeladen")
-                log.info("LoTW upload OK: %s", stdout.strip() or "(no output)")
-            else:
-                msg = stderr.strip() or stdout.strip() or f"rc={proc.returncode}"
-                self._set_status(SourceStatus.ERROR, msg)
-                log.error("LoTW upload failed: %s", msg)
+                log.info("LoTW upload rc=%d: %s", proc.returncode,
+                         stderr.strip() or stdout.strip() or "(no output)")
+                return True
+            msg = stderr.strip() or stdout.strip() or f"rc={proc.returncode}"
+            self._set_status(SourceStatus.ERROR, msg)
+            log.error("LoTW upload failed: %s", msg)
 
         except FileNotFoundError:
             self._set_status(SourceStatus.ERROR,
@@ -192,3 +202,4 @@ class LotwUploadOutput(BaseOutput):
             if proc is not None and proc.poll() is None:
                 proc.kill()             # last-resort cleanup
             Path(tmp_path).unlink(missing_ok=True)
+        return False

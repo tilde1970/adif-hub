@@ -52,8 +52,8 @@ class AdifFileOutput(BaseOutput):
             self._set_error(str(exc))
 
     def handle(self, qso: QSO) -> None:
-        """Called for every QSO.  Only live QSOs are appended in auto mode."""
-        if not qso._live:
+        """Append live and caught-up QSOs in auto mode."""
+        if not (qso._live or qso._catchup):
             return
         if self._manual:
             # Manual mode — do nothing automatically; write_now() handles it.

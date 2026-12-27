@@ -23,6 +23,8 @@ log = logging.getLogger(__name__)
 class AdifFileSource(BaseSource):
     """Reads QSOs from an ADIF file."""
 
+    loads_history = True
+
     def __init__(self, hub: AdifHub,
                  file_path: str | Path,
                  one_shot: bool = True,
@@ -104,6 +106,8 @@ class AdifFileSource(BaseSource):
                 log.exception("ADIF watch: History-Import fehlgeschlagen")
             finally:
                 self._end_loading()
+        else:
+            self._end_loading()
 
         self._set_active()
         while self._active:

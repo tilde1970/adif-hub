@@ -23,6 +23,11 @@ class BaseSource(ABC):
     #: False for local logging software (WSJT-X, FLdigi, …)
     remote: bool = False
 
+    #: True for sources that bulk-import a local log on start.  They take part
+    #: in the loading barrier from start() on and must call _end_loading() on
+    #: every path, also when there is nothing to read.
+    loads_history: bool = False
+
     def __init__(self, hub: AdifHub, source_id: str) -> None:
         self.hub = hub
         self.source_id = source_id
@@ -44,9 +49,15 @@ class BaseSource(ABC):
         self._stop_event.clear()
         self._active = True
         self._set_status(SourceStatus.CONNECTING)
+        if self.loads_history:
+            # Synchronously, so the barrier cannot be released before the
+            # source thread got going.
+            self.hub.begin_loading(self.source_id)
         try:
             self._start()
         except Exception as exc:
+            if self.loads_history:
+                self._end_loading()
             self._set_status(SourceStatus.ERROR, str(exc))
             log.exception("Failed to start source %s", self.source_id)
 
@@ -59,6 +70,8 @@ class BaseSource(ABC):
             self._stop()
         except Exception:
             log.exception("Error stopping source %s", self.source_id)
+        if self.loads_history:
+            self._end_loading()
         self._set_status(SourceStatus.INACTIVE)
 
     def fetch_now(self) -> None:

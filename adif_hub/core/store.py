@@ -61,31 +61,34 @@ _MODE_ALIASES: dict[str, str] = {
 #         remote station submitted; least authoritative for signal data.
 # ---------------------------------------------------------------------------
 _SOURCE_TIER: dict[str, int] = {
+    # Keys are lower-case source IDs *and* the labels used in QSO._source.
     # Tier 1 — radio / modem software
-    "wsjtx":   1,
-    "mshv":    1,
-    "fldigi":  1,
+    "wsjtx": 1, "wsjtx_adif": 1, "wsjt-x": 1, "wsjt-x adif": 1,
+    "mshv": 1, "mshv_adif": 1, "mshv adif": 1,
+    "fldigi": 1,
     # Tier 2 — desktop logging programs
-    "qlog":    2,
-    "log4om":  2,
-    "cqrlog":  2,
+    "qlog": 2, "log4om": 2, "cqrlog": 2,
     # Tier 3 — online services
-    "lotw":          3,
-    "eqsl":          3,
-    "clublog_source": 3,
-    "qrz_logbook":   3,
-    "wavelog":       3,
-    # Display-label aliases (match QSO._source strings set by the parser)
-    "Wavelog":       3,
+    "lotw": 3, "eqsl": 3, "clublog_source": 3,
+    "qrz_logbook": 3, "qrz.com": 3, "wavelog": 3,
 }
 _DEFAULT_TIER = 2   # fallback for unknown source IDs
 
 
 def _source_tier(source_id: str) -> int:
-    """Return the priority tier for *source_id* (1 = highest authority)."""
-    if source_id.startswith("adif:"):
-        return 1          # ADIF file imports — typically from radio software
-    return _SOURCE_TIER.get(source_id, _DEFAULT_TIER)
+    """Return the priority tier for *source_id* (1 = highest authority).
+
+    Compound values ("WSJT-X+QLog") rank as their most authoritative part.
+    """
+    if not source_id:
+        return _DEFAULT_TIER
+    tiers = []
+    for part in source_id.lower().split("+"):
+        if part.startswith("adif:") or part.endswith((".adi", ".adif")):
+            tiers.append(1)   # ADIF file imports — typically from radio software
+        else:
+            tiers.append(_SOURCE_TIER.get(part, _DEFAULT_TIER))
+    return min(tiers)
 
 
 # Fields where a higher-priority (lower tier) source may overwrite the
@@ -213,6 +216,42 @@ def _row_to_qso(row: sqlite3.Row) -> QSO:
     return qso
 
 
+# Status values only ever move "up" during a startup catch-up.
+_STATUS_RANK = {"I": 0, "N": 1, "M": 2, "R": 2, "Q": 2, "Y": 3, "V": 4}
+
+
+def _is_status_field(name: str) -> bool:
+    return name.endswith(("_sent", "_rcvd", "_upload_status", "_download_status"))
+
+
+def _fill_from_catchup(existing: dict, incoming: QSO) -> bool:
+    """Take over what a re-read source log adds to a known record.
+
+    Fills empty fields and upgrades QSL/upload status (N → Y → V).  Existing
+    values are otherwise never replaced, because the log may be outdated.
+    Returns True if *existing* was changed.
+    """
+    changed = False
+    for name, value in _qso_to_row(incoming).items():
+        if name.startswith("_") or name in (
+                "call", "band", "mode", "submode", "qso_date", "time_on",
+                "qso_date_off", "time_off"):
+            continue
+        if value is None or value == "" or value == 0:
+            continue
+        current = existing.get(name)
+        if current is None or current == "":
+            existing[name] = value
+            changed = True
+        elif _is_status_field(name):
+            old = _STATUS_RANK.get(str(current).upper())
+            new = _STATUS_RANK.get(str(value).upper())
+            if old is not None and new is not None and new > old:
+                existing[name] = value
+                changed = True
+    return changed
+
+
 def _merge_into(existing: dict, incoming: QSO,
                 incoming_tier: int = _DEFAULT_TIER,
                 existing_tier: int = _DEFAULT_TIER) -> tuple[dict, bool]:
@@ -268,8 +307,9 @@ def _merge_into(existing: dict, incoming: QSO,
         elif name in _CONTACT_FIELDS:
             # Lookup sources (tier 2: logbook programs, tier 3: online services)
             # are more authoritative for contact data than raw radio logs (tier 1).
-            # Allow any lookup source to overwrite a previously stored value.
-            if incoming_tier > 1 and current != str_val:
+            # Between equals the first value stays, unless it is a user edit.
+            if ((is_update or (incoming_tier > 1 and existing_tier == 1))
+                    and current != str_val):
                 existing[name] = str_val
                 changed = True
             elif not current:
@@ -467,6 +507,7 @@ class QsoStore:
                 )
             self._conn.commit()
         self._migrate_source_names()
+        self._migrate_priorities()
 
     # ------------------------------------------------------------------
     # Public API
@@ -494,7 +535,11 @@ class QsoStore:
 
             row_id, row_dict = duplicate
             if qso._catchup:
-                return _row_to_qso(row_dict), "duplicate"
+                if not _fill_from_catchup(row_dict, qso):
+                    return _row_to_qso(row_dict), "duplicate"
+                columns = {k: v for k, v in row_dict.items() if k != "id"}
+                self._write_columns(row_id, columns)
+                return _row_to_qso(row_dict), "merged"
             existing_tier = int(row_dict.get("_priority") or _DEFAULT_TIER)
             updated, changed = _merge_into(row_dict, qso, incoming_tier, existing_tier)
             # Promote stored priority if incoming source is more authoritative.
@@ -514,6 +559,41 @@ class QsoStore:
                     "SELECT * FROM qsos WHERE id=?", (row_id,)
                 ).fetchone()
             ), "duplicate"
+
+    def _write_columns(self, row_id: int, columns: dict) -> None:
+        """Update columns without counting it as a merge (caller holds _lock)."""
+        sets = ", ".join(f'"{k}"=?' for k in columns)
+        self._conn.execute(f"UPDATE qsos SET {sets} WHERE id=?",
+                           list(columns.values()) + [row_id])
+        self._conn.commit()
+        self._invalidate_read_cache()
+
+    def set_fields(self, qso: QSO, fields: dict[str, str]) -> QSO | None:
+        """Set (or clear, with "") *fields* on the stored record matching *qso*.
+
+        Returns the updated record, or None if nothing matched or changed.
+        """
+        unknown = [k for k in fields if k not in _QSO_FIELDS]
+        if unknown:
+            raise ValueError(f"unknown QSO fields: {unknown}")
+        with self._lock:
+            row = None
+            if qso._db_id is not None:
+                row = self._conn.execute(
+                    "SELECT * FROM qsos WHERE id=?", (qso._db_id,)).fetchone()
+            if row is None:
+                found = self._find_duplicate(qso)
+                if found is None:
+                    return None
+                row = found[1]
+            row = dict(row)
+            changes = {k: v or None for k, v in fields.items()
+                       if row.get(k) != (v or None)}
+            if not changes:
+                return None
+            self._write_columns(row["id"], changes)
+            row.update(changes)
+            return _row_to_qso(row)
 
     def _invalidate_read_cache(self) -> None:
         with self._read_cache_lock:
@@ -818,6 +898,18 @@ class QsoStore:
             return diff <= self.time_window_s
         except (ValueError, IndexError):
             return False
+
+    def _migrate_priorities(self) -> None:
+        """One-time: recompute _priority (labels used to rank as tier 2)."""
+        with self._lock:
+            if self._conn.execute("PRAGMA user_version").fetchone()[0] >= 1:
+                return
+            rows = self._conn.execute("SELECT id, _source FROM qsos").fetchall()
+            self._conn.executemany(
+                "UPDATE qsos SET _priority=? WHERE id=?",
+                [(_source_tier(r["_source"] or ""), r["id"]) for r in rows])
+            self._conn.execute("PRAGMA user_version = 1")
+            self._conn.commit()
 
     def _migrate_source_names(self) -> None:
         """Normalise legacy filename-based _source values to proper labels.

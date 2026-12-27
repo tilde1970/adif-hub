@@ -9,7 +9,6 @@ Requires a QRZ.com logbook API key (QRZ.com account → Logbook → API Key).
 from __future__ import annotations
 
 import logging
-import queue
 import threading
 import urllib.error
 import urllib.parse
@@ -18,7 +17,7 @@ import urllib.request
 from ..core.adif_parser import AdifWriter
 from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO
-from .base import BaseOutput
+from .base import UploadOutput
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +36,7 @@ def _parse_response(body: str) -> dict[str, str]:
     return result
 
 
-class QrzUploadOutput(BaseOutput):
+class QrzUploadOutput(UploadOutput):
     """Posts each live QSO to the QRZ.com Logbook API."""
 
     remote: bool = True
@@ -50,7 +49,6 @@ class QrzUploadOutput(BaseOutput):
         self.api_key = api_key
         self.timeout = timeout
         self._uploaded = 0
-        self._queue: queue.Queue[QSO] = queue.Queue()
         self._set_status(SourceStatus.ACTIVE, "QRZ.com Logbook")
         self._thread = threading.Thread(
             target=self._worker, name="qrz-uploader", daemon=True
@@ -61,19 +59,10 @@ class QrzUploadOutput(BaseOutput):
     def label(self) -> str:
         return "QRZ.com Upload"
 
-    def handle(self, qso: QSO) -> None:
-        if not qso._live:
-            return
-        self._queue.put(qso)
-
     def _worker(self) -> None:
-        while True:
-            qso = self._queue.get()
-            if not self._enabled:
-                continue
-            self._post(qso)
+        self._run_single(self._post)
 
-    def _post(self, qso: QSO) -> None:
+    def _post(self, qso: QSO) -> bool:
         self._set_status(SourceStatus.CONNECTING, "Sende…")
         adif_record = AdifWriter.record(qso).strip()
 
@@ -97,7 +86,7 @@ class QrzUploadOutput(BaseOutput):
         except OSError as exc:
             log.error("QRZ.com upload error: %s", exc)
             self._set_error(str(exc))
-            return
+            return False
 
         result = _parse_response(body)
         status = result.get("RESULT", "").upper()
@@ -106,6 +95,7 @@ class QrzUploadOutput(BaseOutput):
             self._uploaded += 1
             log.info("QRZ.com: logged %s (LOGID=%s)", qso, result.get("LOGID", "?"))
             self._set_active(f"{self._uploaded} hochgeladen")
+            return True
         elif status == "AUTH":
             log.error("QRZ.com: Ungültiger API-Key")
             self._set_error("Ungültiger API-Key")
@@ -117,6 +107,8 @@ class QrzUploadOutput(BaseOutput):
             else:
                 log.error("QRZ.com upload failed: %s", reason)
                 self._set_error(reason[:100])
+            return True   # rejected for good — retrying would not help
         else:
             log.warning("QRZ.com: unexpected response: %s", body[:200])
             self._set_error(body[:100])
+        return False

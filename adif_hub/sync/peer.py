@@ -24,7 +24,7 @@ import json
 import logging
 import secrets
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING
 import urllib.error
@@ -39,6 +39,8 @@ log = logging.getLogger(__name__)
 
 _KEY_FILE = Path.home() / ".config" / "adif_hub" / "sync_key.txt"
 _SYNC_PATH = "/api/sync"
+_MAX_BODY = 64 * 1024 * 1024   # bytes; read before the HMAC can be checked
+_SOCKET_TIMEOUT = 30           # seconds
 
 
 # ---------------------------------------------------------------------------
@@ -92,13 +94,17 @@ class PeerSyncServer:
         self.hub = hub
         self.key = key
         self.port = port
-        self._server: HTTPServer | None = None
+        self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
         handler_class = self._make_handler()
         try:
-            self._server = HTTPServer(("0.0.0.0", self.port), handler_class)
+            self._server = ThreadingHTTPServer(("0.0.0.0", self.port),
+                                               handler_class)
+            # A stalled client must not block stop().
+            self._server.daemon_threads = True
+            self._server.block_on_close = False
         except OSError as exc:
             log.error("Peer sync: Server konnte nicht gestartet werden (Port %d): %s",
                       self.port, exc)
@@ -122,12 +128,20 @@ class PeerSyncServer:
         key = self.key
 
         class _Handler(BaseHTTPRequestHandler):
+            timeout = _SOCKET_TIMEOUT
+
             def do_POST(self):
                 if self.path != _SYNC_PATH:
                     self.send_error(404)
                     return
 
-                length = int(self.headers.get("Content-Length", 0))
+                try:
+                    length = int(self.headers.get("Content-Length", 0))
+                except ValueError:
+                    length = -1
+                if not 0 <= length <= _MAX_BODY:
+                    self.send_error(413)
+                    return
                 body = self.rfile.read(length)
                 sig = self.headers.get("X-ADIF-Hub-HMAC", "")
 

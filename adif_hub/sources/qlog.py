@@ -137,6 +137,8 @@ class QlogSource(BaseSource):
     On startup all contacts are read once; missing ones are added to the hub.
     """
 
+    loads_history = True
+
     def __init__(self, hub: AdifHub,
                  db_path: str | Path = _DEFAULT_DB,
                  poll_interval: float = 5.0,
@@ -224,6 +226,7 @@ class QlogSource(BaseSource):
         while self._active:
             try:
                 if not self.db_path.exists():
+                    self._end_loading()
                     self._set_status(SourceStatus.CONNECTING,
                                      "Waiting for database…")
                     time.sleep(self.poll_interval)
@@ -304,6 +307,7 @@ class QlogSource(BaseSource):
                         time.sleep(self.poll_interval)
 
             except sqlite3.DatabaseError as exc:
+                self._end_loading()
                 # "database disk image is malformed" and similar SQLite errors
                 # are often transient (write contention, incomplete checkpoint).
                 # Log a warning instead of an exception and reconnect quickly.
@@ -311,6 +315,7 @@ class QlogSource(BaseSource):
                 self._set_status(SourceStatus.CONNECTING, str(exc))
                 time.sleep(self.poll_interval)
             except Exception as exc:
+                self._end_loading()
                 log.exception("QLog poll error")
                 self._set_error(str(exc))
                 time.sleep(self.poll_interval * 2)
