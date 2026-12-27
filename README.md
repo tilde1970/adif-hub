@@ -65,9 +65,9 @@ Online-Quellen (Tier 3) werden nach dem ersten Abruf gedrosselt: nach einem erfo
 - **QSO löschen**
 
 ### Quellen-Panel
-- Farbige Status-Punkte (grün=aktiv, amber=verbindet, grau=inaktiv, rot=Fehler)
+- Farbige Status-Punkte (grün=aktiv, amber=verbindet, grau=inaktiv, blau=gedrosselt, rot=Fehler)
 - Klick auf Schaltfläche: Quelle ein-/ausschalten (Zustand wird gespeichert)
-- Relativer Zeitstempel des letzten Empfangs
+- Relativer Zeitstempel des letzten Empfangs, bei gedrosselten Online-Quellen stattdessen Countdown bis zum nächsten Abruf (⏳Nm)
 - ↓-Schaltfläche bei Datei-Ausgaben: sofort schreiben
 
 ### Log-Viewer
@@ -188,7 +188,6 @@ adif_hub/
 │   ├── adif_file.py        # ADIF-Datei Import/Watch
 │   ├── lotw_eqsl.py        # LoTW + eQSL API Poller (mit Throttling)
 │   ├── qrz_logbook.py      # QRZ.com Logbuch Poller (mit Throttling)
-│   ├── clublog.py          # Club Log Sync-Poller (mit Throttling)
 │   └── log4om.py           # Log4OM 2 SQLite Poller
 ├── outputs/
 │   ├── adif_writer.py      # ADIF-Datei Ausgabe (auto/manuell)
@@ -197,7 +196,6 @@ adif_hub/
 │   ├── lotw_upload.py      # LoTW Upload via tqsl
 │   ├── wavelog.py          # Wavelog REST API Upload
 │   ├── qrz_upload.py       # QRZ.com Logbuch Upload
-│   ├── clublog_upload.py   # Club Log Echtzeit-Upload
 │   ├── hamqth_upload.py    # HamQTH Echtzeit-Upload
 │   └── hamlogeu_upload.py  # HamLog.eu Upload
 ├── sync/

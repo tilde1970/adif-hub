@@ -33,13 +33,27 @@ class UaacOutput(BaseOutput):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # Keyed by _db_id so that merge-updates overwrite instead of duplicate.
         # QSOs without a db_id (shouldn't happen in practice) are keyed by object id.
-        initial = hub.store.get_all(min_sources=min_sources)
-        self._qsos: dict[int, QSO] = {
+        self._qsos: dict[int, QSO] = {}
+        self._set_status(SourceStatus.CONNECTING, "Lade initialen Bestand…")
+        # Seeding from the store (full table read + ADIF write) can take
+        # a second or more on large logs — done off the constructor so it
+        # never blocks app startup (builder.py constructs outputs on the
+        # main thread before the window exists).
+        threading.Thread(target=self._seed_initial, daemon=True,
+                         name="uaac-seed").start()
+
+    def _seed_initial(self) -> None:
+        initial = self.hub.store.get_all(min_sources=self.min_sources)
+        initial_map = {
             (q._db_id if q._db_id is not None else id(q)): q
             for q in initial
         }
-        if self._qsos:
-            self._write()
+        with self._lock:
+            # A live QSO may have arrived via handle() while this was still
+            # reading the store — it takes precedence over the older snapshot.
+            self._qsos = {**initial_map, **self._qsos}
+            if self._qsos:
+                self._write()
         self._set_status(SourceStatus.ACTIVE,
                          str(self.path).replace(str(Path.home()), "~"))
 

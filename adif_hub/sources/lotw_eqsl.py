@@ -72,6 +72,19 @@ def _extract_adi_link(html: str, base_url: str = _EQSL_URL) -> str | None:
     return None
 
 
+def _extract_eqsl_message(html: str) -> str | None:
+    """Extract the human-readable status text eQSL puts in an <H3> tag.
+
+    Used when no .ADI link is found, so the real reason (e.g. wrong
+    credentials, no new QSLs) ends up in the log instead of a guess.
+    """
+    m = re.search(r"<H3>(.*?)</H3>", html, re.IGNORECASE | re.DOTALL)
+    if not m:
+        return None
+    text = re.sub(r"<[^>]+>", " ", m.group(1))
+    return re.sub(r"\s+", " ", text).strip() or None
+
+
 def _load_since(state_file: Path, fallback_days: int) -> str:
     """Return the saved since-date, or today minus fallback_days on first run."""
     try:
@@ -136,13 +149,13 @@ class LotwSource(BaseSource):
         if wait_s > 0:
             mins = int(wait_s / 60)
             log.info("LoTW: nächster Abruf in %d Min. (Drosselung)", mins)
-            self._set_status(SourceStatus.INACTIVE,
+            self._set_status(SourceStatus.THROTTLED,
                              f"Nächster Abruf in {mins} Min.")
-            if self._stop_event.wait(wait_s):
+            if self._interruptible_wait(wait_s):
                 return
         while self._active:
             self._fetch()
-            self._stop_event.wait(self.poll_hours * 3600)
+            self._interruptible_wait(self.poll_hours * 3600)
 
     def _fetch(self) -> None:
         self._set_status(SourceStatus.CONNECTING, "Fetching…")
@@ -222,13 +235,13 @@ class EqslSource(BaseSource):
         if wait_s > 0:
             mins = int(wait_s / 60)
             log.info("eQSL: nächster Abruf in %d Min. (Drosselung)", mins)
-            self._set_status(SourceStatus.INACTIVE,
+            self._set_status(SourceStatus.THROTTLED,
                              f"Nächster Abruf in {mins} Min.")
-            if self._stop_event.wait(wait_s):
+            if self._interruptible_wait(wait_s):
                 return
         while self._active:
             self._fetch()
-            self._stop_event.wait(self.poll_hours * 3600)
+            self._interruptible_wait(self.poll_hours * 3600)
 
     def _fetch(self) -> None:
         self._set_status(SourceStatus.CONNECTING, "Fetching…")
@@ -236,7 +249,9 @@ class EqslSource(BaseSource):
         params = {
             "UserName": self.username,
             "Password": self.password,
-            "RcvdSince": since,
+            # eQSL's RcvdSince expects YYYYMMDD[HHMM] (no separators) — our
+            # since-state is stored as ISO YYYY-MM-DD for readability/LoTW-compat.
+            "RcvdSince": since.replace("-", ""),
         }
         url = _EQSL_URL + "?" + urllib.parse.urlencode(params)
         safe_url = _EQSL_URL + "?" + urllib.parse.urlencode({
@@ -261,8 +276,15 @@ class EqslSource(BaseSource):
                         data = resp2.read().decode("utf-8", errors="replace")
                     stripped = data.strip()
                 else:
-                    log.warning("eQSL: HTML response but no .ADI link found — credentials prüfen")
-                    self._set_error("Server returned HTML, no ADI link found — check username/password")
+                    reason = _extract_eqsl_message(stripped)
+                    if reason:
+                        log.warning("eQSL: kein .ADI-Link gefunden — Server sagt: %s", reason)
+                        self._set_error(reason)
+                    else:
+                        log.warning(
+                            "eQSL: HTML response but no .ADI link found — credentials prüfen. "
+                            "Response snippet: %s", stripped[:300].replace("\n", " "))
+                        self._set_error("Server returned HTML, no ADI link found — check username/password")
                     return
 
             # eQSL returns a plain-text error line when credentials are wrong

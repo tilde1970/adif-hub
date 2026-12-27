@@ -66,7 +66,6 @@ _SOURCE_BADGE_MAP: dict[str, tuple[str, str]] = {
     "CQRLOG":      ("CQ", "#1a4a8a"),
     "LoTW":        ("LT", "#8a5a1a"),  # tier-3 online services
     "eQSL":        ("EQ", "#7a6a1a"),
-    "ClubLog":     ("CL", "#5a1a8a"),
     "QRZ.com":     ("QR", "#7a1a4a"),
     "Wavelog":     ("WL", "#1a6a7a"),
 }
@@ -1039,6 +1038,7 @@ class _HubSignalBridge(QObject):
     lookup_results_ready   = pyqtSignal(object)            # list[tuple[key, QSO]]
     sync_result            = pyqtSignal(str)               # result message string
     loading_progress       = pyqtSignal(int, int)          # (done, total)
+    store_preloaded        = pyqtSignal(list)               # list[QSO] — initial store contents
 
 
 # ---------------------------------------------------------------------------
@@ -1097,12 +1097,26 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(960, 620)
         self._sync_server = None      # PeerSyncServer instance (if enabled)
 
+        import time as _time
+        _t = _time.monotonic()
         self._build_ui()
+        log.debug("_build_ui(): %.2fs", _time.monotonic() - _t)
+        _t = _time.monotonic()
         self._build_menu()
-        self._build_tray()
+        log.debug("_build_menu(): %.2fs", _time.monotonic() - _t)
+        self._tray = None
+        # QSOs reported before the store preload arrived (startup catch-up)
+        self._preloaded = False
+        self._early: dict[tuple, QSO] = {}
         self._connect_signals()
+        _t = _time.monotonic()
         self._register_with_hub()
+        log.debug("_register_with_hub(): %.2fs", _time.monotonic() - _t)
         self._start_sync_server()
+        # QSystemTrayIcon.isSystemTrayAvailable() does a synchronous D-Bus
+        # probe that can block for several seconds on some Linux desktops —
+        # deferred so it never delays the window's first paint.
+        QTimer.singleShot(0, self._build_tray)
         QTimer.singleShot(200, self._show_first_run_warning)
 
     # ------------------------------------------------------------------
@@ -1358,7 +1372,7 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         quit_action = QAction("&Quit", self)
         quit_action.setShortcut("Ctrl+Q")
-        quit_action.triggered.connect(QApplication.quit)
+        quit_action.triggered.connect(self.close)
         file_menu.addAction(quit_action)
 
         # View menu
@@ -1452,6 +1466,8 @@ class MainWindow(QMainWindow):
             self._tray = None
             return
 
+        QApplication.instance().setQuitOnLastWindowClosed(False)  # tray click may hide the window
+
         self._tray = QSystemTrayIcon(self)
         self._tray.setIcon(self._app_icon)
         self._tray.setToolTip("ADIF Hub")
@@ -1462,7 +1478,7 @@ class MainWindow(QMainWindow):
         tray_menu.addAction(show_action)
         tray_menu.addSeparator()
         quit_tray = QAction("Quit", self)
-        quit_tray.triggered.connect(QApplication.quit)
+        quit_tray.triggered.connect(self.close)
         tray_menu.addAction(quit_tray)
 
         self._tray.setContextMenu(tray_menu)
@@ -1482,6 +1498,7 @@ class MainWindow(QMainWindow):
             lambda msg: self.statusBar().showMessage(msg, 8000)
         )
         self._bridge.loading_progress.connect(self._on_loading_progress)
+        self._bridge.store_preloaded.connect(self._on_store_preloaded)
 
     def _register_with_hub(self) -> None:
         self.hub.add_output(self._bridge.qso_received.emit)
@@ -1503,13 +1520,19 @@ class MainWindow(QMainWindow):
 
             self._status_panel.add_source(
                 source.source_id, source.label, remote=source.remote,
-                on_toggle=_src_toggle, initially_enabled=initially_enabled)
+                on_toggle=_src_toggle,
+                on_export=getattr(source, "fetch_now", None) if source.remote else None,
+                export_icon="↻",
+                export_tooltip="Jetzt abrufen (Drosselung überspringen)",
+                initially_enabled=initially_enabled)
             status, detail = self.hub.get_source_status(source.source_id)
             self._status_panel.update_source(source.source_id, status, detail)
 
             if initially_enabled:
                 source.start()
 
+        import time as _time
+        _t = _time.monotonic()
         for output in self.outputs:
             initially_enabled = output.output_id in enabled_outputs
 
@@ -1538,10 +1561,35 @@ class MainWindow(QMainWindow):
                     pass
                 output.set_enabled(False)
 
+        log.debug("outputs loop: %.2fs", _time.monotonic() - _t)
+        # Reading + converting the full store (CPU-bound, pure Python) can take
+        # a second or more on large logs, and under the GIL it competes with
+        # whatever other startup work (source polling, other get_all() callers)
+        # is running concurrently. Done off-thread so it never delays the
+        # window's first paint; the table fills in a moment after showing.
+        threading.Thread(target=self._preload_store, daemon=True,
+                         name="store-preload").start()
+
+    def _preload_store(self) -> None:
+        import time as _time
+        _t = _time.monotonic()
         stored = self.hub.store.get_all()
-        for qso in stored:
-            qso._live = False
-            self._pending.append(qso)
+        log.debug("store.get_all() (background): %.2fs", _time.monotonic() - _t)
+        self._bridge.store_preloaded.emit(stored)
+
+    def _on_store_preloaded(self, stored: list) -> None:
+        # A caught-up QSO may be in the snapshot *and* have been signalled;
+        # show it once, preferring the stored record (it carries the db id).
+        stored_keys = {self._qso_key(q) for q in stored}
+        rows = stored + [q for k, q in self._early.items() if k not in stored_keys]
+        self._early.clear()
+        self._preloaded = True
+        for qso in rows:
+            if self._qso_key(qso) not in self._row_by_key:
+                qso._live = False
+                self._pending.append(qso)
+        # Flush now so later updates find their rows.
+        self._flush_pending()
         log.info("Store: %d QSOs vorgeladen", len(stored))
 
     # ------------------------------------------------------------------
@@ -1559,6 +1607,8 @@ class MainWindow(QMainWindow):
             if key in self._row_by_key:
                 # Merged update — refresh the existing row in-place
                 self._update_row(key, qso)
+            elif not self._preloaded:
+                self._early[key] = qso
             else:
                 # Historical load — buffer for batch insert
                 self._pending.append(qso)
@@ -2582,9 +2632,10 @@ class MainWindow(QMainWindow):
 
     def _on_about(self) -> None:
         from PyQt6.QtWidgets import QMessageBox
+        from .. import __version__
         QMessageBox.about(
             self, "ADIF Hub",
-            "<b>ADIF Hub</b> v0.1.0<br>"
+            f"<b>ADIF Hub</b> v{__version__}<br>"
             "Central aggregator for amateur radio logging sources.<br><br>"
             "Sources: WSJT-X · FLdigi · CQRLOG · QLog · ADIF files · LoTW · eQSL<br>"
             "Outputs: ADIF file · UDP feed · UAAC export · LoTW upload",
@@ -2661,7 +2712,11 @@ class MainWindow(QMainWindow):
 
             self._status_panel.add_source(
                 src.source_id, src.label, remote=src.remote,
-                on_toggle=_src_toggle, initially_enabled=initially_enabled)
+                on_toggle=_src_toggle,
+                on_export=getattr(src, "fetch_now", None) if src.remote else None,
+                export_icon="↻",
+                export_tooltip="Jetzt abrufen (Drosselung überspringen)",
+                initially_enabled=initially_enabled)
             status, detail = self.hub.get_source_status(src.source_id)
             self._status_panel.update_source(src.source_id, status, detail)
             if initially_enabled:
@@ -2702,13 +2757,9 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def closeEvent(self, event) -> None:
-        """Minimise to tray instead of quitting, if tray is available."""
-        if self._tray and self._tray.isVisible():
-            self.hide()
-            event.ignore()
-        else:
-            self._shutdown()
-            event.accept()
+        """Closing the window quits the application."""
+        self._shutdown()
+        event.accept()
 
     def _shutdown(self) -> None:
         logging.getLogger().removeHandler(self._log_handler)

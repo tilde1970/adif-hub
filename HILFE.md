@@ -98,6 +98,7 @@ Das linke Panel zeigt alle konfigurierten Quellen und Ausgaben als kompakte Zeil
 | 🟢 Grün | Aktiv — empfängt Daten |
 | 🟡 Gelb/Amber | Verbindet — Datei wird geladen, API-Anmeldung läuft |
 | ⚫ Grau (hell) | Inaktiv — gestartet, wartet auf Daten |
+| 🔵 Blau | Gedrosselt — wartet auf `poll_hours` bis zum nächsten Online-Abruf (kein Fehler) |
 | 🔴 Rot | Fehler — Details im Tooltip (Maus über Schaltfläche) |
 | ⚫ Grau (dunkel) | Manuell deaktiviert |
 
@@ -112,6 +113,8 @@ Neben jeder aktiven Quelle steht die Relativzeit seit dem letzten empfangenen QS
 - `5 Min.` = vor ca. 5 Minuten
 - `2 Std.` = vor ca. 2 Stunden
 - `1d` = vor ca. 1 Tag
+
+Bei gedrosselten Online-Quellen (blauer Punkt) steht dort stattdessen ein Countdown bis zum nächsten Abruf, z. B. `⏳12m`.
 
 ### Abschnitte
 
@@ -155,7 +158,6 @@ Die **Source**-Spalte zeigt für jedes QSO farbige Mini-Badges, die alle Quellen
 | `CQ` 🔵 | CQRLOG | MySQL-Datenbankpoll |
 | `LT` 🟠 | LoTW | ARRL Logbook of the World |
 | `EQ` 🟡 | eQSL | eQSL.cc |
-| `CL` 🟣 | ClubLog | Club Log |
 | `QR` 🔴 | QRZ.com | QRZ.com Logbuch |
 
 Grüne Badges = Tier-1 (Radio-Software), Blaue = Tier-2 (Logbuch-Programme), Warme Farben = Tier-3 (Online-Dienste).
@@ -318,7 +320,9 @@ Der Log-Viewer zeigt:
 | Gelb | WARNING |
 | Rot | ERROR / CRITICAL |
 
-Das Fenster kann minimiert werden (Titelleisten-Schaltfläche) und bleibt im Hintergrund aktiv.
+Das Fenster kann minimiert werden (Titelleisten-Schaltfläche) und bleibt im Hintergrund aktiv. Das Schließen über das **X** beendet ADIF Hub.
+
+Beim Start liest ADIF Hub die lokalen Logs vollständig ein und ergänzt fehlende QSOs, auch solche, die bei geschlossenem Programm geloggt wurden. Bereits vorhandene Einträge werden dabei nicht verändert.
 
 ---
 
@@ -365,8 +369,8 @@ rm ~/.config/adif_hub/config.yaml
 
 - Credentials in *Konfigurieren → LoTW / eQSL* prüfen
 - Internetzugang sicherstellen
-- Log-Viewer zeigt den genauen Fehlertext
-- **Throttling**: Nach einem Neustart innerhalb des Poll-Fensters wartet die Quelle automatisch. Status zeigt „Nächster Abruf in N Min." — das ist kein Fehler
+- Log-Viewer zeigt den genauen Fehlertext — bei eQSL wird, falls kein `.ADI`-Link gefunden wird, die vom Server zurückgegebene Meldung angezeigt (z. B. falsches Passwort, keine neuen QSLs)
+- **Throttling**: Nach einem Neustart innerhalb des Poll-Fensters wartet die Quelle automatisch. Status zeigt einen blauen Punkt mit Countdown (`⏳N m`) im Quellen-Panel bzw. „Nächster Abruf in N Min." im Log — das ist kein Fehler
 
 ### QSL-Status fehlt nach LoTW-Import
 

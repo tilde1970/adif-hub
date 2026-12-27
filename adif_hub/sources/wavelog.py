@@ -213,9 +213,9 @@ class WavelogSource(BaseSource):
             mins = int(wait_s / 60)
             log.info("Wavelog source: nächster Abruf in %d Min. (Drosselung)",
                      mins)
-            self._set_status(SourceStatus.INACTIVE,
+            self._set_status(SourceStatus.THROTTLED,
                              f"Nächster Abruf in {mins} Min.")
-            if self._stop_event.wait(wait_s):
+            if self._interruptible_wait(wait_s):
                 return
         self._set_status(SourceStatus.CONNECTING, "Verbinde mit Wavelog…")
         first_run = True
@@ -244,5 +244,5 @@ class WavelogSource(BaseSource):
                 log.exception("Wavelog source fetch error")
                 self._set_error(str(exc))
 
-            # Sleep until next poll (wakes immediately when stop() is called)
-            self._stop_event.wait(self.poll_hours * 3600)
+            # Sleep until next poll (wakes immediately on stop() or fetch_now())
+            self._interruptible_wait(self.poll_hours * 3600)

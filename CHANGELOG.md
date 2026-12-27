@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.5.0 — 2026-12-27
+
+### Neu
+- **Status „gedrosselt“**: Online-Quellen zeigen einen blauen Punkt mit Countdown bis zum nächsten Abruf; die ↻-Schaltfläche ruft sofort ab.
+- **Einstellungen**: Unter Passwort- und API-Key-Feldern steht ein Hinweis, wenn ein Wert im Schlüsselbund gespeichert ist.
+
+### Geändert
+- **Fenster schließen (X)** beendet ADIF Hub, statt ihn in den Tray zu minimieren.
+- **Schnellerer Start**: Tray, Tabelle, UAAC-Ausgabe und Schlüsselbund werden parallel bzw. verzögert geladen.
+
+### Fixes
+- **Fehlende QSOs nach Neustart**: WSJT-X-, MSHV- und FLdigi-Logs sowie QLog, Log4OM und CQRLOG werden beim Start vollständig gelesen und fehlende QSOs ergänzt. Vorhandene Einträge bleiben unverändert. Im Hub gelöschte QSOs, die noch in einem Quell-Log stehen, erscheinen dadurch wieder.
+- **HamQTH-Upload**: korrektes Kommando und Auswertung über den HTTP-Status.
+- **eQSL**: Datumsformat der Abfrage korrigiert, Fehlermeldung des Servers wird angezeigt.
+- Versionsnummer in „About“ und im ADIF-Header stammt aus dem Paket.
+
+### Entfernt
+- Club Log (Quelle und Upload).
+
+---
+
 ## v0.4.0 — 2026-08-04
 
 ### Neu

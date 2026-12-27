@@ -215,7 +215,6 @@ class ConfigDialog(QDialog):
         tabs.addTab(self._tab_log4om(),       "Log4OM")
         tabs.addTab(self._tab_lotw(),         "LoTW")
         tabs.addTab(self._tab_eqsl(),         "eQSL")
-        tabs.addTab(self._tab_clublog(),      "Club Log")
         tabs.addTab(self._tab_qrz_logbook(),  "QRZ.com")
         tabs.addTab(self._tab_hamqth(),       "HamQTH")
         tabs.addTab(self._tab_hrdlog(),       "HRDLog.net")
@@ -642,51 +641,6 @@ class ConfigDialog(QDialog):
         layout.addStretch()
         return w
 
-    def _tab_clublog(self) -> QWidget:
-        w = QWidget()
-        layout = QVBoxLayout(w)
-
-        dl_box = QGroupBox("Club Log — Abruf (Upload-Status synchronisieren)")
-        cf = QFormLayout(dl_box)
-        self._cl_src_enabled = QCheckBox("Club Log Abruf aktivieren")
-        cf.addRow(self._cl_src_enabled)
-        cf.addRow(QLabel(
-            "<small>Holt hochgeladene QSOs von Club Log und setzt "
-            "clublog_qso_upload_status = Y für passende Einträge.</small>"
-        ))
-        self._cl_src_days = QSpinBox()
-        self._cl_src_days.setRange(1, 3650)
-        self._cl_src_days.setSuffix(" Tage")
-        cf.addRow("Abrufen seit:", self._cl_src_days)
-        self._cl_src_hours = QDoubleSpinBox()
-        self._cl_src_hours.setRange(0.5, 168.0)
-        self._cl_src_hours.setSuffix(" h")
-        cf.addRow("Alle:", self._cl_src_hours)
-        layout.addWidget(dl_box)
-
-        ul_box = QGroupBox("Club Log — Upload (Echtzeit)")
-        uf = QFormLayout(ul_box)
-        self._cl_enabled = QCheckBox("Club Log Upload aktivieren")
-        uf.addRow(self._cl_enabled)
-        self._cl_key = QLineEdit()
-        self._cl_key.setPlaceholderText("Club Log API-Key")
-        _add_reveal_toggle(self._cl_key)
-        uf.addRow("API-Key:", self._cl_key)
-        self._cl_email = QLineEdit()
-        self._cl_email.setPlaceholderText("E-Mail-Adresse")
-        uf.addRow("E-Mail:", self._cl_email)
-        self._cl_pass = QLineEdit()
-        self._cl_pass.setPlaceholderText("Club Log Passwort")
-        _add_reveal_toggle(self._cl_pass)
-        uf.addRow("Passwort:", self._cl_pass)
-        self._cl_call = QLineEdit()
-        self._cl_call.setPlaceholderText("Dein Rufzeichen")
-        uf.addRow("Rufzeichen:", self._cl_call)
-        layout.addWidget(ul_box)
-
-        layout.addStretch()
-        return w
-
     def _tab_outputs(self) -> QWidget:
         w = QWidget()
         layout = QVBoxLayout(w)
@@ -928,12 +882,6 @@ class ConfigDialog(QDialog):
         self._eqsl_days.setValue(eq.get("since_days", 30))
         self._eqsl_hours.setValue(eq.get("poll_hours", 6.0))
 
-        # Club Log source
-        cl_src = src.get("clublog", {})
-        self._cl_src_enabled.setChecked(cl_src.get("enabled", False))
-        self._cl_src_days.setValue(cl_src.get("since_days", 30))
-        self._cl_src_hours.setValue(cl_src.get("poll_hours", 6.0))
-
         # Log4OM
         l4 = src.get("log4om", {})
         self._log4om_enabled.setChecked(l4.get("enabled", False))
@@ -953,14 +901,6 @@ class ConfigDialog(QDialog):
         # QRZ.com Upload (output)
         qrz_up = out.get("qrz_upload", {})
         self._qrz_up_enabled.setChecked(qrz_up.get("enabled", False))
-
-        # Club Log upload credentials (shared with source; prefer upload config)
-        cl = out.get("clublog_upload", {})
-        self._cl_enabled.setChecked(cl.get("enabled", False))
-        self._set(self._cl_key,   cl.get("api_key")   or cl_src.get("api_key"))
-        self._set(self._cl_email, cl.get("email")     or cl_src.get("email"))
-        self._set(self._cl_pass,  cl.get("password")  or cl_src.get("password"))
-        self._set(self._cl_call,  cl.get("callsign")  or cl_src.get("callsign"))
 
         # HamQTH Upload (output)
         hq = out.get("hamqth_upload", {})
@@ -1025,6 +965,34 @@ class ConfigDialog(QDialog):
         if idx >= 0:
             self._log_level.setCurrentIndex(idx)
         self._set(self._log_file, log_cfg.get("file"))
+
+        self._mark_stored_secrets()
+
+    def _mark_stored_secrets(self) -> None:
+        """Show a hint below every secret field that has a keyring entry."""
+        from ..core import secrets
+
+        fields = (
+            (self._cqrlog_pass,     "sources.cqrlog.password"),
+            (self._lotw_pass,       "sources.lotw.password"),
+            (self._eqsl_pass,       "sources.eqsl.password"),
+            (self._qrz_lb_key,      "sources.qrz_logbook.api_key"),
+            (self._qrz_lb_pass_xml, "sources.qrz_logbook.password"),
+            (self._hq_pass,         "outputs.hamqth_upload.password"),
+            (self._hrdlog_code,     "outputs.hrdlog_upload.upload_code"),
+            (self._out_wl_key,      "outputs.wavelog.api_key"),
+        )
+        for edit, path in fields:
+            if not secrets.get(path):
+                continue
+            form = edit.parentWidget().layout()
+            if not isinstance(form, QFormLayout):
+                continue
+            row, _ = form.getWidgetPosition(edit)
+            hint = QLabel("✓ Im Schlüsselbund gespeichert — "
+                          "nur zum Ändern neu eingeben")
+            hint.setStyleSheet("color: #2e9d4a; font-size: 11px;")
+            form.insertRow(row + 1, "", hint)
 
     def _text(self, widget, placeholder_fallback: str) -> str:
         """Return widget text, falling back to placeholder if empty."""
@@ -1091,15 +1059,6 @@ class ConfigDialog(QDialog):
                 "since_days": self._eqsl_days.value(),
                 "poll_hours": self._eqsl_hours.value(),
             },
-            "clublog": {
-                "enabled":    self._cl_src_enabled.isChecked(),
-                "api_key":    self._cl_key.text().strip(),
-                "email":      self._cl_email.text().strip(),
-                "password":   self._cl_pass.text(),
-                "callsign":   self._cl_call.text().strip().upper(),
-                "since_days": self._cl_src_days.value(),
-                "poll_hours": self._cl_src_hours.value(),
-            },
             "log4om": {
                 "enabled":       self._log4om_enabled.isChecked(),
                 "db_path":       self._log4om_path.text().strip(),
@@ -1154,13 +1113,6 @@ class ConfigDialog(QDialog):
             "qrz_upload": {
                 "enabled": self._qrz_up_enabled.isChecked(),
                 "api_key": self._qrz_lb_key.text().strip(),
-            },
-            "clublog_upload": {
-                "enabled":  self._cl_enabled.isChecked(),
-                "api_key":  self._cl_key.text().strip(),
-                "email":    self._cl_email.text().strip(),
-                "password": self._cl_pass.text(),
-                "callsign": self._cl_call.text().strip().upper(),
             },
             "hamqth_upload": {
                 "enabled":  self._hq_enabled.isChecked(),

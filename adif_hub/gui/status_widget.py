@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import re
+
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from PyQt6.QtCore import Qt, QTimer
@@ -19,9 +21,13 @@ _STATUS_DOT: dict[SourceStatus, str] = {
     SourceStatus.CONNECTING: "#cc9900",
     SourceStatus.ACTIVE:     "#22aa44",
     SourceStatus.ERROR:      "#cc3333",
+    SourceStatus.THROTTLED:  "#3a7abf",
 }
 
 _DISABLED_DOT_COLOR = "#444444"
+
+# Extracts the minute count from detail strings like "Nächster Abruf in 12 Min."
+_THROTTLE_MINS_RE = re.compile(r"(\d+)\s*Min")
 
 
 def _dot_style(color: str) -> str:
@@ -128,10 +134,13 @@ class _SourceRow(QWidget):
     def __init__(self, source_id: str, label: str, remote: bool = False,
                  on_toggle: Callable[[bool], None] | None = None,
                  on_export: Callable[[], None] | None = None,
+                 export_icon: str = "↓",
+                 export_tooltip: str = "Jetzt in Datei schreiben",
                  initially_enabled: bool = True,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._last_active: datetime | None = None
+        self._throttle_until: datetime | None = None
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -154,9 +163,9 @@ class _SourceRow(QWidget):
         layout.addWidget(self.button, stretch=1)
 
         if on_export is not None:
-            export_btn = QPushButton("↓")
+            export_btn = QPushButton(export_icon)
             export_btn.setFixedSize(22, 22)
-            export_btn.setToolTip("Jetzt in Datei schreiben")
+            export_btn.setToolTip(export_tooltip)
             export_btn.setStyleSheet(
                 "QPushButton { background:#2a5a8a; color:white; border:1px solid #1a3a6a;"
                 " border-radius:3px; font-weight:bold; }"
@@ -204,13 +213,31 @@ class _SourceRow(QWidget):
         self._dot.setStyleSheet(_dot_style(color))
         if status == SourceStatus.ACTIVE:
             self._last_active = datetime.now(timezone.utc)
-            self._refresh_label()
+        if status == SourceStatus.THROTTLED:
+            m = _THROTTLE_MINS_RE.search(detail)
+            self._throttle_until = (
+                datetime.now(timezone.utc) + timedelta(minutes=int(m.group(1)))
+                if m else None
+            )
+        else:
+            self._throttle_until = None
+        self._refresh_label()
 
     def refresh_timestamp(self) -> None:
-        """Called periodically by the panel timer to update relative time."""
+        """Called periodically by the panel timer to update relative time/countdown."""
         self._refresh_label()
 
     def _refresh_label(self) -> None:
+        if self._throttle_until is not None:
+            remaining = int((self._throttle_until - datetime.now(timezone.utc))
+                            .total_seconds() / 60)
+            if remaining > 0:
+                self._sync_label.setText(f"⏳{remaining}m")
+                self._sync_label.setToolTip(
+                    f"Gedrosselt — nächster Abruf in {remaining} Min."
+                )
+                return
+            self._throttle_until = None
         if self._last_active is None:
             self._sync_label.setText("")
             return
@@ -242,6 +269,8 @@ class SourceStatusPanel(QWidget):
     def add_source(self, source_id: str, label: str, remote: bool = False,
                    on_toggle: Callable[[bool], None] | None = None,
                    on_export: Callable[[], None] | None = None,
+                   export_icon: str = "↓",
+                   export_tooltip: str = "Jetzt in Datei schreiben",
                    initially_enabled: bool = True) -> None:
         if remote and not self._has_remote:
             self._has_remote = True
@@ -251,7 +280,9 @@ class SourceStatusPanel(QWidget):
             self._layout.addWidget(_SectionHeader("Lokal"))
 
         row = _SourceRow(source_id, label, remote=remote, on_toggle=on_toggle,
-                         on_export=on_export, initially_enabled=initially_enabled)
+                         on_export=on_export, export_icon=export_icon,
+                         export_tooltip=export_tooltip,
+                         initially_enabled=initially_enabled)
         self._rows[source_id] = row
         self._layout.addWidget(row)
 

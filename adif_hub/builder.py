@@ -147,7 +147,6 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
     from .outputs.lotw_upload import LotwUploadOutput
     from .outputs.wavelog import WavelogOutput
     from .outputs.qrz_upload import QrzUploadOutput
-    from .outputs.clublog_upload import ClublogUploadOutput
     from .outputs.hamqth_upload import HamqthUploadOutput
     from .outputs.hrdlog_upload import HrdlogUploadOutput
 
@@ -205,18 +204,6 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
     qrzu = out.get("qrz_upload", {})
     if qrzu.get("enabled", False) and qrzu.get("api_key"):
         o = QrzUploadOutput(hub, api_key=qrzu["api_key"])
-        hub.add_output(o.handle)
-        outputs.append(o)
-
-    clu = out.get("clublog_upload", {})
-    if clu.get("enabled", False) and clu.get("api_key"):
-        o = ClublogUploadOutput(
-            hub,
-            api_key=clu["api_key"],
-            email=clu.get("email", ""),
-            password=clu.get("password", ""),
-            callsign=clu.get("callsign", ""),
-        )
         hub.add_output(o.handle)
         outputs.append(o)
 

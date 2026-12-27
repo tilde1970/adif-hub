@@ -150,30 +150,27 @@ class CqrlogSource(BaseSource):
                     log.info("CQRLOG: connected to %s:%d/%s",
                              self.host, self.port, self.database)
 
-                # On first connect: load full history only on first-ever run
+                # On first connect: always read the history to catch up on
+                # QSOs logged while the Hub was closed.
                 if self._last_id == 0:
-                    if self.hub.store.has_source("CQRLOG"):
+                    known = self.hub.store.has_source("CQRLOG")
+                    self._set_status(SourceStatus.CONNECTING, "Lade History...")
+                    self._begin_loading()
+                    try:
                         with conn.cursor() as cur:
-                            cur.execute("SELECT COALESCE(MAX(id),0) AS m FROM cqrlog_main")
-                            self._last_id = cur.fetchone()["m"]
-                        log.info("CQRLOG: Store bereits befüllt, überspringe History")
-                    else:
-                        self._set_status(SourceStatus.CONNECTING, "Lade History...")
-                        self._begin_loading()
-                        try:
-                            with conn.cursor() as cur:
-                                cur.execute(_QUERY, (0,))
-                                rows = cur.fetchall()
-                            count = 0
-                            for row in rows:
-                                qso = _row_to_qso(row)
-                                qso._live = False
-                                self._last_id = max(self._last_id, int(row.get("id", 0)))
-                                self.hub.post(qso)
-                                count += 1
-                            log.info("CQRLOG: %d historische QSOs geladen", count)
-                        finally:
-                            self._end_loading()
+                            cur.execute(_QUERY, (0,))
+                            rows = cur.fetchall()
+                        count = 0
+                        for row in rows:
+                            qso = _row_to_qso(row)
+                            qso._live = False
+                            qso._catchup = known
+                            self._last_id = max(self._last_id, int(row.get("id", 0)))
+                            self.hub.post(qso)
+                            count += 1
+                        log.info("CQRLOG: %d historische QSOs gelesen", count)
+                    finally:
+                        self._end_loading()
                     self._set_active()
 
                 with conn.cursor() as cur:

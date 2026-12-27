@@ -210,9 +210,9 @@ class QrzLogbookSource(BaseSource):
         if wait_s > 0:
             mins = int(wait_s / 60)
             log.info("QRZ.com: nächster Abruf in %d Min. (Drosselung)", mins)
-            self._set_status(SourceStatus.INACTIVE,
+            self._set_status(SourceStatus.THROTTLED,
                              f"Nächster Abruf in {mins} Min.")
-            if self._stop_event.wait(wait_s):
+            if self._interruptible_wait(wait_s):
                 return
         self._set_status(SourceStatus.CONNECTING, "Verbinde mit QRZ.com…")
         first_run = True
@@ -240,5 +240,5 @@ class QrzLogbookSource(BaseSource):
                 log.exception("QRZ.com fetch error")
                 self._set_error(str(exc))
 
-            # Sleep until next poll (wakes immediately when stop() is called)
-            self._stop_event.wait(self.poll_hours * 3600)
+            # Sleep until next poll (wakes immediately on stop() or fetch_now())
+            self._interruptible_wait(self.poll_hours * 3600)

@@ -11,6 +11,7 @@ Exception: QSL/upload status fields always take the latest non-empty value.
 
 from __future__ import annotations
 
+import copy
 import logging
 import sqlite3
 import threading
@@ -364,6 +365,24 @@ class QsoStore:
         self._rlock = threading.Lock()      # serialises the read connection
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
 
+        # get_all() cache, keyed by (order, min_sources). Converting SQL rows
+        # to QSO objects is pure-Python and CPU-bound (~0.1ms/row); at
+        # startup several components (GUI table, UAAC/Wavelog outputs) each
+        # call get_all() for the full table within the same second, and
+        # under the GIL that work doesn't parallelise — it just queues up
+        # and multiplies wall-clock time. Caching avoids repeating it.
+        # Invalidated on every write (see _invalidate_read_cache()).
+        self._read_cache_lock = threading.Lock()
+        self._read_cache: dict[tuple[str, int], list[QSO]] = {}
+        # "Singleflight" guard: if several threads miss the cache for the same
+        # key at once (e.g. at startup, GUI + UAAC + Wavelog all call
+        # get_all() within milliseconds of each other), only the first
+        # ("leader") actually queries+converts; the rest wait on its Event
+        # and reuse the result instead of redoing the same CPU-bound work
+        # concurrently (which the GIL would serialise anyway, just slower).
+        self._read_cache_inflight: dict[tuple[str, int], threading.Event] = {}
+        self._read_cache_generation = 0
+
         # Write connection — held by _lock during every mutation
         self._conn = sqlite3.connect(
             str(self.db_path),
@@ -474,6 +493,8 @@ class QsoStore:
                 return qso, "inserted"
 
             row_id, row_dict = duplicate
+            if qso._catchup:
+                return _row_to_qso(row_dict), "duplicate"
             existing_tier = int(row_dict.get("_priority") or _DEFAULT_TIER)
             updated, changed = _merge_into(row_dict, qso, incoming_tier, existing_tier)
             # Promote stored priority if incoming source is more authoritative.
@@ -494,20 +515,59 @@ class QsoStore:
                 ).fetchone()
             ), "duplicate"
 
+    def _invalidate_read_cache(self) -> None:
+        with self._read_cache_lock:
+            self._read_cache.clear()
+            self._read_cache_generation += 1
+
     def get_all(self, order: str = "qso_date ASC, time_on ASC",
                 min_sources: int = 0) -> list[QSO]:
-        # Use the dedicated read connection so this never blocks writers.
-        with self._rlock:
-            if min_sources > 1:
-                rows = self._rconn.execute(
-                    f"SELECT * FROM qsos WHERE _merged >= ? ORDER BY {order}",
-                    (min_sources - 1,)
-                ).fetchall()
-            else:
-                rows = self._rconn.execute(
-                    f"SELECT * FROM qsos ORDER BY {order}"
-                ).fetchall()
-        return [_row_to_qso(r) for r in rows]
+        cache_key = (order, min_sources)
+        with self._read_cache_lock:
+            cached = self._read_cache.get(cache_key)
+            if cached is not None:
+                # Shallow copies so callers can freely set e.g. qso._live
+                # without mutating the cached (or other callers') objects.
+                # ``extra`` is shared by reference — no caller mutates it.
+                return [copy.copy(q) for q in cached]
+            event = self._read_cache_inflight.get(cache_key)
+            am_leader = event is None
+            if am_leader:
+                event = threading.Event()
+                self._read_cache_inflight[cache_key] = event
+            generation = self._read_cache_generation
+
+        if not am_leader:
+            event.wait()
+            with self._read_cache_lock:
+                cached = self._read_cache.get(cache_key)
+            if cached is not None:
+                return [copy.copy(q) for q in cached]
+            # Leader's result was invalidated before it could be cached
+            # (a write landed mid-fetch) — retry, possibly as new leader.
+            return self.get_all(order=order, min_sources=min_sources)
+
+        try:
+            # Use the dedicated read connection so this never blocks writers.
+            with self._rlock:
+                if min_sources > 1:
+                    rows = self._rconn.execute(
+                        f"SELECT * FROM qsos WHERE _merged >= ? ORDER BY {order}",
+                        (min_sources - 1,)
+                    ).fetchall()
+                else:
+                    rows = self._rconn.execute(
+                        f"SELECT * FROM qsos ORDER BY {order}"
+                    ).fetchall()
+            result = [_row_to_qso(r) for r in rows]
+            with self._read_cache_lock:
+                if self._read_cache_generation == generation:
+                    self._read_cache[cache_key] = result
+            return [copy.copy(q) for q in result]
+        finally:
+            with self._read_cache_lock:
+                self._read_cache_inflight.pop(cache_key, None)
+            event.set()
 
     def find_existing(self, qso: QSO) -> QSO | None:
         """Return the stored QSO matching *qso* by the dedup key, or None.
@@ -575,6 +635,7 @@ class QsoStore:
                 f"DELETE FROM qsos WHERE id IN ({placeholders})", db_ids
             )
             self._conn.commit()
+            self._invalidate_read_cache()
         removed = cur.rowcount
         log.info("QsoStore: deleted %d QSO(s)", removed)
         return removed
@@ -617,6 +678,7 @@ class QsoStore:
                         (new_extra, db_id))
 
             self._conn.commit()
+            self._invalidate_read_cache()
 
     def clear(self) -> None:
         """Delete all QSOs from the store (irreversible)."""
@@ -624,6 +686,7 @@ class QsoStore:
             self._conn.execute("DELETE FROM qsos")
             self._conn.execute("DELETE FROM sqlite_sequence WHERE name='qsos'")
             self._conn.commit()
+            self._invalidate_read_cache()
         log.info("QsoStore cleared")
 
     def count(self) -> int:
@@ -714,6 +777,7 @@ class QsoStore:
                 self._update(row_id, row)
 
             self._conn.commit()
+            self._invalidate_read_cache()
             log.info("Deduplicate: %d row(s) removed", removed)
             return removed
 
@@ -881,6 +945,7 @@ class QsoStore:
             list(row.values()),
         )
         self._conn.commit()
+        self._invalidate_read_cache()
 
     def _update(self, row_id: int, row: dict) -> None:
         sets = ", ".join(f'"{k}"=?' for k in row if k != "id")
@@ -890,3 +955,4 @@ class QsoStore:
             vals + [row_id],
         )
         self._conn.commit()
+        self._invalidate_read_cache()

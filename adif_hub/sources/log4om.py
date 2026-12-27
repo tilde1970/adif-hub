@@ -283,35 +283,31 @@ class Log4omSource(BaseSource):
                     log.info("Log4OM: Tabelle '%s', ID-Spalte '%s', "
                              "%d Felder gemappt", table, id_col, len(col_map))
 
-                    # First run: load history or skip
+                    # Startup: always read the history to catch up on QSOs
+                    # logged while the Hub was closed.
                     if self._last_id == 0:
-                        max_id = conn.execute(
-                            f"SELECT COALESCE(MAX({id_col}),0) FROM {table}"
-                        ).fetchone()[0]
-                        if self.hub.store.has_source("Log4OM"):
-                            self._last_id = max_id
-                            log.info("Log4OM: Store befüllt, überspringe History")
-                        else:
-                            self._set_status(SourceStatus.CONNECTING,
-                                             "Lade History…")
-                            self._begin_loading()
-                            try:
-                                cur = conn.execute(
-                                    f"SELECT * FROM {table} ORDER BY {id_col} ASC"
-                                )
-                                count = 0
-                                for row in cur:
-                                    rid = row[id_col]
-                                    self._last_id = max(self._last_id, rid)
-                                    qso = _row_to_qso(row, col_map)
-                                    if qso.call:
-                                        qso._live = False
-                                        self.hub.post(qso)
-                                        count += 1
-                                log.info("Log4OM: %d historische QSOs geladen",
-                                         count)
-                            finally:
-                                self._end_loading()
+                        known = self.hub.store.has_source("Log4OM")
+                        self._set_status(SourceStatus.CONNECTING,
+                                         "Lade History…")
+                        self._begin_loading()
+                        try:
+                            cur = conn.execute(
+                                f"SELECT * FROM {table} ORDER BY {id_col} ASC"
+                            )
+                            count = 0
+                            for row in cur:
+                                rid = row[id_col]
+                                self._last_id = max(self._last_id, rid)
+                                qso = _row_to_qso(row, col_map)
+                                if qso.call:
+                                    qso._live = False
+                                    qso._catchup = known
+                                    self.hub.post(qso)
+                                    count += 1
+                            log.info("Log4OM: %d historische QSOs gelesen",
+                                     count)
+                        finally:
+                            self._end_loading()
 
                     self._set_active()
 

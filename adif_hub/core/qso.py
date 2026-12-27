@@ -201,6 +201,9 @@ class QSO:
     # True when this QSO is an edit/update to an existing record (e.g. QLog
     # field enrichment).  Causes _merge_into to prefer the incoming value over
     # the existing one for all non-identity fields.
+    #: Re-read of a source log the store already knows: only add missing QSOs,
+    #: never modify existing records (old log values must not overwrite them).
+    _catchup: bool = field(default=False, repr=False, compare=False)
     _from_update: bool = field(default=False, repr=False, compare=False)
     # Primary key of the corresponding row in QsoStore (None for unsaved QSOs)
     _db_id: int | None = field(default=None, repr=False, compare=False)

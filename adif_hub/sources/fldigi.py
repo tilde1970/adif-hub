@@ -39,11 +39,7 @@ class FldigiSource(BaseSource):
         return f"FLdigi {self.log_path.name}"
 
     def _start(self) -> None:
-        # Seek to end of existing file so we only emit NEW records
-        if self.log_path.exists():
-            self._last_pos = self.log_path.stat().st_size
-        else:
-            self._last_pos = 0
+        self._last_pos = 0
         self._thread = threading.Thread(
             target=self._watch, name="fldigi-watcher", daemon=True
         )
@@ -55,6 +51,7 @@ class FldigiSource(BaseSource):
             self._thread.join(timeout=3)
 
     def _watch(self) -> None:
+        self._load_history()
         self._set_active()
         consecutive_errors = 0
         while self._active:
@@ -93,6 +90,25 @@ class FldigiSource(BaseSource):
                 log.exception("FLdigi watcher error")
                 self._set_error(str(exc))
                 time.sleep(self.poll_interval * 2)
+
+    def _load_history(self) -> None:
+        """Import existing records, e.g. QSOs logged while the Hub was closed."""
+        if not self.log_path.exists():
+            return
+        known = self.hub.store.has_source("FLdigi")
+        self._set_status(SourceStatus.CONNECTING, "Lade History…")
+        self._begin_loading()
+        try:
+            # Size taken before reading, so later appends are tailed.
+            self._last_pos = self.log_path.stat().st_size
+            for qso in AdifParser.stream_file(self.log_path, source="FLdigi"):
+                qso._live = False
+                qso._catchup = known
+                self.hub.post(qso)
+        except Exception:
+            log.exception("FLdigi: History-Import fehlgeschlagen")
+        finally:
+            self._end_loading()
 
     def _parse_chunk(self, chunk: str) -> None:
         """Parse ADIF records from a newly-appended chunk of text."""

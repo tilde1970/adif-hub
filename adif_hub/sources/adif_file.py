@@ -82,27 +82,28 @@ class AdifFileSource(BaseSource):
 
     def _watch(self) -> None:
         source_name = self._label or self.file_path.name
-        # Initial import of existing content — only if store doesn't know this source yet
+        # Always read the existing content: the file may be new, or QSOs may have
+        # been logged while the Hub was not running.
         if self.file_path.exists():
-            if self.hub.store.has_source(source_name):
+            known = self.hub.store.has_source(source_name)
+            self._set_status(SourceStatus.CONNECTING, "Lade History...")
+            self._begin_loading()
+            try:
+                # Size taken before reading, so later appends are tailed.
                 self._last_pos = self.file_path.stat().st_size
-                log.info("ADIF watch: Store bereits befüllt für %s, überspringe History",
-                         source_name)
-            else:
-                self._set_status(SourceStatus.CONNECTING, "Lade History...")
-                self._begin_loading()
-                try:
-                    count = 0
-                    for qso in AdifParser.stream_file(self.file_path,
-                                                      source=source_name):
-                        qso._live = False
-                        self.hub.post(qso)
-                        count += 1
-                    self._last_pos = self.file_path.stat().st_size
-                    log.info("ADIF watch: %d historische QSOs aus %s",
-                             count, self.file_path)
-                finally:
-                    self._end_loading()
+                count = 0
+                for qso in AdifParser.stream_file(self.file_path,
+                                                  source=source_name):
+                    qso._live = False
+                    qso._catchup = known
+                    self.hub.post(qso)
+                    count += 1
+                log.info("ADIF watch: %d historische QSOs aus %s gelesen",
+                         count, self.file_path)
+            except Exception:
+                log.exception("ADIF watch: History-Import fehlgeschlagen")
+            finally:
+                self._end_loading()
 
         self._set_active()
         while self._active:

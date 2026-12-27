@@ -42,6 +42,7 @@ class SourceStatus(Enum):
     CONNECTING = auto()  # trying to connect
     ACTIVE = auto()      # receiving data
     ERROR = auto()       # connection or parse error
+    THROTTLED = auto()   # waiting out poll_hours before the next fetch
 
 
 # Callback types

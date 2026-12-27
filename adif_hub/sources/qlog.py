@@ -16,10 +16,10 @@ Full scan (every FULL_SCAN_INTERVAL polls, all contacts)
     Catches QSL-status changes and other edits to older records.
     Default interval: 60 × poll_interval ≈ 5 minutes.
 
-Startup hash pre-population
-    On restart the in-memory hash table is empty.  Before the first poll
-    we read every contact and store its hash so that no existing record
-    is falsely reported as changed on the very first scan.
+Startup history read
+    On every start all contacts are read: their hashes are recorded and
+    contacts missing from the hub store are added.  Existing records are
+    not modified, so no false updates are emitted.
 """
 
 from __future__ import annotations
@@ -134,8 +134,7 @@ class QlogSource(BaseSource):
     * **Fast scan** — last ``rescan_window`` contacts on every poll.
     * **Full scan** — all contacts every ``full_scan_interval`` polls.
 
-    On startup all existing contact hashes are pre-loaded so that no
-    false "update" events are emitted on the very first scan cycle.
+    On startup all contacts are read once; missing ones are added to the hub.
     """
 
     def __init__(self, hub: AdifHub,
@@ -177,17 +176,6 @@ class QlogSource(BaseSource):
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
-
-    def _preload_hashes(self, conn: sqlite3.Connection) -> None:
-        """Read all contacts and store their hashes without posting anything.
-
-        Called on startup when the hub store already contains QLog data so
-        that the first scan cycle doesn't flood the hub with false updates.
-        """
-        cur = conn.execute(_QUERY_ALL)
-        for row in cur:
-            self._hashes[row["id"]] = _row_hash(row)
-        log.info("QLog: %d Hashes vorgeladen (kein Re-Post)", len(self._hashes))
 
     def _scan_for_updates(self, conn: sqlite3.Connection,
                           id_from: int, id_to: int) -> int:
@@ -258,36 +246,27 @@ class QlogSource(BaseSource):
 
                     # ── First-run / startup init ──────────────────────────
                     if self._last_id == 0:
-                        max_row = conn.execute(
-                            "SELECT COALESCE(MAX(id),0) FROM contacts"
-                        ).fetchone()[0]
-
-                        if self.hub.store.has_source("QLog"):
-                            # Hub already has the history.  Pre-load hashes
-                            # so the first scan cycle doesn't emit false updates.
-                            self._last_id = max_row
-                            self._set_status(SourceStatus.CONNECTING,
-                                             "Lade Hashes…")
-                            self._preload_hashes(conn)
-                        else:
-                            # First-ever run: import full history
-                            self._set_status(SourceStatus.CONNECTING,
-                                             "Lade History…")
-                            self._begin_loading()
-                            try:
-                                cur = conn.execute(_QUERY_NEW, (0,))
-                                count = 0
-                                for row in cur:
-                                    cid = row["id"]
-                                    self._last_id = max(self._last_id, cid)
-                                    self._hashes[cid] = _row_hash(row)
-                                    qso = _row_to_qso(row)
-                                    qso._live = False
-                                    self.hub.post(qso)
-                                    count += 1
-                                log.info("QLog: %d historische QSOs geladen", count)
-                            finally:
-                                self._end_loading()
+                        # Always read the full history so that contacts logged
+                        # while the Hub was closed are picked up.
+                        known = self.hub.store.has_source("QLog")
+                        self._set_status(SourceStatus.CONNECTING,
+                                         "Lade History…")
+                        self._begin_loading()
+                        try:
+                            cur = conn.execute(_QUERY_NEW, (0,))
+                            count = 0
+                            for row in cur:
+                                cid = row["id"]
+                                self._last_id = max(self._last_id, cid)
+                                self._hashes[cid] = _row_hash(row)
+                                qso = _row_to_qso(row)
+                                qso._live = False
+                                qso._catchup = known
+                                self.hub.post(qso)
+                                count += 1
+                            log.info("QLog: %d historische QSOs gelesen", count)
+                        finally:
+                            self._end_loading()
 
                     self._set_active()
 

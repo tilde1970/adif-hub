@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from abc import ABC, abstractmethod
 
 from ..core.hub import AdifHub, SourceStatus
@@ -29,6 +30,9 @@ class BaseSource(ABC):
         #: Set by stop() so that polling loops using _stop_event.wait()
         #: wake up immediately instead of sleeping until the next poll cycle.
         self._stop_event = threading.Event()
+        #: Set by fetch_now() so that _interruptible_wait() wakes up early
+        #: and the next poll fires immediately, bypassing throttling.
+        self._force_event = threading.Event()
 
     # ------------------------------------------------------------------
     # Lifecycle — called by the GUI or main controller
@@ -56,6 +60,16 @@ class BaseSource(ABC):
         except Exception:
             log.exception("Error stopping source %s", self.source_id)
         self._set_status(SourceStatus.INACTIVE)
+
+    def fetch_now(self) -> None:
+        """Interrupt any throttle wait and trigger an immediate poll.
+
+        No-op if the source isn't running. Subclasses using
+        ``_interruptible_wait()`` for their throttle/poll sleep pick this
+        up automatically — no per-source wiring needed.
+        """
+        if self._active:
+            self._force_event.set()
 
     # ------------------------------------------------------------------
     # Subclass interface
@@ -107,6 +121,24 @@ class BaseSource(ABC):
             while not ready.wait(timeout=1.0):
                 if not self._active:
                     return   # source was stopped; _end_loading() called by finally
+
+    def _interruptible_wait(self, seconds: float) -> bool:
+        """Wait up to *seconds*, waking early on stop() or fetch_now().
+
+        Returns True if the source should stop (stop() was called),
+        False otherwise — including when woken early by fetch_now(),
+        in which case the caller should proceed as if the wait timed out.
+        """
+        deadline = time.monotonic() + seconds
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            if self._stop_event.wait(min(remaining, 0.5)):
+                return True
+            if self._force_event.is_set():
+                self._force_event.clear()
+                return False
 
     def _end_loading(self) -> None:
         """Signal the hub that this source has finished its initial bulk import."""

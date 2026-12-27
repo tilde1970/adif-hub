@@ -28,6 +28,7 @@ from io import StringIO
 from pathlib import Path
 from typing import Generator, Iterable
 
+from .. import __version__ as _APP_VERSION
 from .qso import QSO
 
 
@@ -282,7 +283,7 @@ class AdifWriter:
         return " ".join(parts) + "\n"
 
     @staticmethod
-    def header(program_id: str = "ADIF Hub", version: str = "0.1.0") -> str:
+    def header(program_id: str = "ADIF Hub", version: str = _APP_VERSION) -> str:
         from datetime import datetime as _dt, timezone as _tz
         now = _dt.now(_tz.utc).strftime("%Y%m%d %H%M%S")
         lines = [
@@ -300,7 +301,7 @@ class AdifWriter:
     def write_string(
         qsos: Iterable[QSO],
         program_id: str = "ADIF Hub",
-        version: str = "0.1.0",
+        version: str = _APP_VERSION,
     ) -> str:
         """Serialize QSOs to a complete ADIF string."""
         buf = StringIO()
@@ -314,7 +315,7 @@ class AdifWriter:
         path: str | Path,
         qsos: Iterable[QSO],
         program_id: str = "ADIF Hub",
-        version: str = "0.1.0",
+        version: str = _APP_VERSION,
     ) -> int:
         """Write QSOs to an ADIF file. Returns the number of records written."""
         path = Path(path)

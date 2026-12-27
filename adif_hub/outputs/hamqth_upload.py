@@ -7,8 +7,12 @@ Parameters:
   p       - HamQTH password
   c       - station callsign
   prg     - program name
-  cmd     - command (logqso)
+  cmd     - command: insert, update, or delete
   adif    - ADIF record string
+
+The result is signalled via the HTTP status code with a plain-text message
+in the body (not XML/JSON): 200 = saved, 400 = rejected (e.g. duplicate),
+403 = auth failure, 500 = server/ADIF error.
 """
 
 from __future__ import annotations
@@ -81,7 +85,7 @@ class HamqthUploadOutput(BaseOutput):
             "p": self.password,
             "c": self.callsign,
             "prg": _PRG_NAME,
-            "cmd": "logqso",
+            "cmd": "insert",
             "adif": adif_record,
         })
         req = urllib.request.Request(
@@ -102,25 +106,22 @@ class HamqthUploadOutput(BaseOutput):
             self._set_error(str(exc))
             return
 
-        # HamQTH returns XML; check for <result>OK</result> vs <error>...</error>
-        body_lower = body.lower()
-        if http_status in (200, 201) and "<result>ok</result>" in body_lower:
+        # HamQTH signals the result via the HTTP status code with a
+        # plain-text message in the body — not XML/JSON.
+        if http_status == 200:
             self._uploaded += 1
             log.info("HamQTH: logged %s", qso)
             self._set_active(f"{self._uploaded} hochgeladen")
-        elif "<error>" in body_lower:
-            # Extract error message from XML
-            start = body_lower.find("<error>") + 7
-            end = body_lower.find("</error>")
-            reason = body[start:end].strip() if end > start else body[:200]
-            if "wrong" in body_lower or "invalid" in body_lower or \
-               "password" in body_lower or "user" in body_lower:
-                log.error("HamQTH: Authentifizierungsfehler: %s", reason)
-                self._set_error(f"Auth-Fehler: {reason[:100]}")
+        elif http_status == 403:
+            log.error("HamQTH: Authentifizierungsfehler: %s", body)
+            self._set_error(f"Auth-Fehler: {body[:100]}")
+        elif http_status == 400:
+            if "duplicate" in body.lower() or "already exist" in body.lower():
+                log.debug("HamQTH: duplicate skipped: %s", qso)
+                self._set_active(f"{self._uploaded} hochgeladen")
             else:
-                log.error("HamQTH upload failed: %s", reason)
-                self._set_error(reason[:100])
+                log.warning("HamQTH: QSO abgelehnt: %s", body)
+                self._set_error(f"Abgelehnt: {body[:100]}")
         else:
-            log.warning("HamQTH: unexpected response (HTTP %d): %s",
-                        http_status, body[:200])
+            log.error("HamQTH upload failed (HTTP %d): %s", http_status, body)
             self._set_error(f"HTTP {http_status}: {body[:100]}")

@@ -25,9 +25,13 @@ from __future__ import annotations
 
 import copy
 import logging
+import threading
 from typing import Any
 
 log = logging.getLogger(__name__)
+
+_backend_lock = threading.Lock()
+_backend_cache: Any = "_unset"  # sentinel; distinguishes "not probed" from "unavailable" (None)
 
 # Service name used for every keyring entry, so all ADIF Hub secrets group
 # together in GNOME Keyring / KWallet / macOS Keychain UIs.
@@ -41,8 +45,6 @@ SECRET_FIELDS: tuple[str, ...] = (
     "sources.cqrlog.password",
     "sources.lotw.password",
     "sources.eqsl.password",
-    "sources.clublog.api_key",
-    "sources.clublog.password",
     "sources.qrz_logbook.api_key",
     "sources.qrz_logbook.password",
     "sources.wavelog.api_key",
@@ -50,8 +52,6 @@ SECRET_FIELDS: tuple[str, ...] = (
     "outputs.lotw_upload.passphrase",
     "outputs.wavelog.api_key",
     "outputs.qrz_upload.api_key",
-    "outputs.clublog_upload.api_key",
-    "outputs.clublog_upload.password",
     "outputs.hamqth_upload.password",
     "outputs.hrdlog_upload.upload_code",
 )
@@ -62,19 +62,35 @@ SECRET_FIELDS: tuple[str, ...] = (
 # --------------------------------------------------------------------------
 
 def _backend():
-    """Return the keyring module, or None if unusable on this system."""
-    try:
-        import keyring
-        import keyring.errors  # noqa: F401  — presence check
-    except ImportError:
-        return None
-    try:
-        # Probe the backend: this raises on missing DBus, locked wallet, etc.
-        keyring.get_keyring()
-    except Exception as exc:
-        log.warning("Keyring backend unavailable: %s", exc)
-        return None
-    return keyring
+    """Return the keyring module, or None if unusable on this system.
+
+    The backend probe (import + a D-Bus round trip via
+    ``keyring.get_keyring()``) is cached process-wide after the first call
+    — availability doesn't change during a run, and re-probing on every
+    get/set/delete added needless latency, especially now that
+    :func:`resolve` calls this concurrently from a thread pool.
+    """
+    global _backend_cache
+    if _backend_cache != "_unset":
+        return _backend_cache
+    with _backend_lock:
+        if _backend_cache != "_unset":
+            return _backend_cache
+        try:
+            import keyring
+            import keyring.errors  # noqa: F401  — presence check
+        except ImportError:
+            _backend_cache = None
+            return None
+        try:
+            # Probe the backend: this raises on missing DBus, locked wallet, etc.
+            keyring.get_keyring()
+        except Exception as exc:
+            log.warning("Keyring backend unavailable: %s", exc)
+            _backend_cache = None
+            return None
+        _backend_cache = keyring
+        return keyring
 
 
 def is_available() -> bool:
@@ -173,12 +189,19 @@ def resolve(cfg: dict) -> dict:
     YAML on the next save).
 
     When the keyring is unavailable the cfg is returned unchanged.
+
+    Each keyring read is a blocking D-Bus round trip; fetching all
+    SECRET_FIELDS in a thread pool instead of sequentially cuts app-startup
+    latency roughly by the parallelism factor instead of the field count.
     """
     if not is_available():
         return cfg
     out = copy.deepcopy(cfg)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(8, len(SECRET_FIELDS))) as pool:
+        kr_vals = dict(zip(SECRET_FIELDS, pool.map(get, SECRET_FIELDS)))
     for path in SECRET_FIELDS:
-        kr_val = get(path)
+        kr_val = kr_vals[path]
         if kr_val is None:
             continue
         # Only overwrite if the existing field is a string (exists and is

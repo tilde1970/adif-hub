@@ -126,12 +126,12 @@ class TestResolve:
 
     def test_roundtrip_strip_then_resolve(self, backend):
         cfg = {
-            "sources": {"eqsl": {"password": "eqsl_pw"}},
-            "outputs": {"clublog_upload": {"api_key": "CL", "password": "CL_pw"}},
+            "sources": {"eqsl": {"password": "eqsl_pw"},
+                        "qrz_logbook": {"api_key": "QRZ", "password": "QRZ_pw"}},
         }
         scrubbed, _ = s.strip_and_persist(cfg)
         # scrubbed is what hits disk; resolve() is what the app sees at startup
         restored = s.resolve(scrubbed)
         assert restored["sources"]["eqsl"]["password"] == "eqsl_pw"
-        assert restored["outputs"]["clublog_upload"]["api_key"] == "CL"
-        assert restored["outputs"]["clublog_upload"]["password"] == "CL_pw"
+        assert restored["sources"]["qrz_logbook"]["api_key"] == "QRZ"
+        assert restored["sources"]["qrz_logbook"]["password"] == "QRZ_pw"

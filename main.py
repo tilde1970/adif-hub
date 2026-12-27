@@ -55,7 +55,12 @@ def _migrate_and_resolve_secrets(cfg: dict, path: Path) -> dict:
         except OSError as exc:
             logging.getLogger(__name__).warning(
                 "Could not rewrite %s after secret migration: %s", path, exc)
-    return secrets.resolve(scrubbed if moved else cfg)
+    import time
+    t0 = time.monotonic()
+    resolved = secrets.resolve(scrubbed if moved else cfg)
+    logging.getLogger(__name__).info(
+        "Secrets resolved from OS keyring in %.2fs", time.monotonic() - t0)
+    return resolved
 
 
 def _bootstrap_config(user_path: Path, fallback_path: Path) -> dict:
@@ -156,8 +161,11 @@ def main() -> None:
     hub = AdifHub(db_path=db_path, time_window_s=time_window_s)
     hub.start()
 
+    import time as _time
+    _t = _time.monotonic()
     outputs = build_outputs(cfg, hub)
     sources = build_sources(cfg, hub)
+    log.debug("build_outputs+build_sources: %.2fs", _time.monotonic() - _t)
 
     if args.no_gui:
         log.info("Running headless — press Ctrl+C to stop")
@@ -182,18 +190,25 @@ def main() -> None:
     from PyQt6.QtWidgets import QApplication
     from adif_hub.gui.main_window import MainWindow
 
+    _t = _time.monotonic()
     app = QApplication(sys.argv)
+    log.debug("QApplication(): %.2fs", _time.monotonic() - _t)
     app.setApplicationName("ADIF Hub")
     app.setOrganizationName("Ham Radio")
 
+    _t = _time.monotonic()
     from adif_hub.resources.icon import make_icon
     app.setWindowIcon(make_icon(256))
-    from PyQt6.QtWidgets import QSystemTrayIcon
-    if QSystemTrayIcon.isSystemTrayAvailable():
-        app.setQuitOnLastWindowClosed(False)  # allow minimise-to-tray
+    log.debug("make_icon(): %.2fs", _time.monotonic() - _t)
+    # Tray availability (QSystemTrayIcon.isSystemTrayAvailable()) is checked
+    # inside MainWindow._build_tray(), deferred until after the window is
+    # shown — on some Linux desktops that D-Bus probe can block for several
+    # seconds, and it must not delay the first paint.
 
+    _t = _time.monotonic()
     window = MainWindow(hub, sources, outputs=outputs, config=cfg,
                         config_path=config_path, log_file=log_file)
+    log.debug("MainWindow(): %.2fs", _time.monotonic() - _t)
     window.show()
 
     sys.exit(app.exec())

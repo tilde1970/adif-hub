@@ -1,4 +1,4 @@
-1# CLAUDE.md
+# CLAUDE.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
@@ -65,7 +65,7 @@ Data flow is **Source → Hub → Store → Outputs**, all mediated by `AdifHub`
 ## GUI specifics
 
 - `main_window.py` is large and monolithic (table widget + delegates + menu + log viewer + config reload). QSL status cells use `_QSL_COLORS` (Y/V/R/N/I traffic light). The Source column renders per-source badges via `_SourceBadgeDelegate` — add new sources to `_SOURCE_BADGE_MAP` to get a badge.
-- System tray: if available, `QuitOnLastWindowClosed` is turned off so closing the window minimises to tray.
+- System tray: if available, a click on the icon hides/shows the window. Closing the window (X) quits the application.
 - Log viewer (`Strg+L`) tails the RotatingFileHandler set up in `main.py:setup_logging`. Subsequent calls to `setup_logging` (from config reloads) only adjust levels — they don't re-attach handlers.
 
 ## Peer sync
