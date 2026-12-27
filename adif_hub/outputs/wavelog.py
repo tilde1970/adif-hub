@@ -393,6 +393,7 @@ class WavelogOutput(BaseOutput):
                     time.sleep(wait)
                     continue
                 if result in ("ok", "duplicate"):
+                    self._note_success(qso)
                     self._mark_uploaded(qso)
                     # Gradually recover toward the base delay after successes
                     current_delay = max(self._upload_delay,
@@ -406,6 +407,8 @@ class WavelogOutput(BaseOutput):
                         "Upload-Delay auf %.1f s erhöht",
                         qso.call, current_delay,
                     )
+                if result not in ("ok", "duplicate"):
+                    self._note_failure(qso)
                 time.sleep(current_delay)
                 break
 

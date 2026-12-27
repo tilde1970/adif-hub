@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.4 — 2026-12-27
+
+### Neu
+- **Tools → Wartende Uploads**: zeigt offene Uploads mit Fehlergrund; *Erneut versuchen* für markierte oder alle.
+
+---
+
 ## v0.9.3 — 2026-12-27
 
 ### Neu

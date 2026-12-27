@@ -311,8 +311,10 @@ class HrdlogUploadOutput(BaseOutput):
 
             if result in ("ok", "duplicate"):
                 consecutive_errors = 0
+                self._note_success(qso)
             else:
                 consecutive_errors += 1
+                self._note_failure(qso)
                 if result == "timeout":
                     log.warning(
                         "HRDLog.net: %s nach %d Versuchen übersprungen (bleibt ausstehend)",

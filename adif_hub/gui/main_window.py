@@ -28,6 +28,7 @@ from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO
 from .file_dialog import ask_path
 from .qlog_overwrite_dialog import QlogOverwriteDialog
+from .upload_queue_dialog import UploadQueueDialog
 from .status_widget import SourceStatusPanel
 
 if TYPE_CHECKING:
@@ -1530,6 +1531,10 @@ class MainWindow(QMainWindow):
         rebuild_action = QAction("Datenbank &neu aufbauen…", self)
         rebuild_action.triggered.connect(self._on_rebuild_db)
         tools_menu.addAction(rebuild_action)
+        queue_action = QAction("Wartende &Uploads…", self)
+        queue_action.triggered.connect(
+            lambda: UploadQueueDialog(self.outputs, self).exec())
+        tools_menu.addAction(queue_action)
         tools_menu.addSeparator()
         wl_baseline_action = QAction("Wavelog &ADIF-Baseline einspielen…", self)
         wl_baseline_action.setToolTip(

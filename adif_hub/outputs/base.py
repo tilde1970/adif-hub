@@ -30,6 +30,8 @@ class BaseOutput(ABC):
         self.hub = hub
         self.output_id = output_id
         self._enabled: bool = True
+        # Failed uploads of this session: key → (qso, reason)
+        self._errors: dict[str, tuple[QSO, str]] = {}
 
     @property
     @abstractmethod
@@ -39,6 +41,33 @@ class BaseOutput(ABC):
     @abstractmethod
     def handle(self, qso: QSO) -> None:
         """Called for every incoming QSO. Must not block for long."""
+
+    # ------------------------------------------------------------------
+    # Upload overview (GUI)
+    # ------------------------------------------------------------------
+
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
+    def waiting(self) -> list[tuple[QSO, str]]:
+        """QSOs that still have to be uploaded, with the reason."""
+        return list(self._errors.values())
+
+    def retry(self, keys: set[str] | None = None) -> None:
+        """Try the waiting QSOs again; *keys* limits it (see upload_key)."""
+        if not self._enabled:
+            return
+        for key, (qso, _) in list(self._errors.items()):
+            if keys is None or key in keys:
+                del self._errors[key]
+                self._enqueue(qso)
+
+    def _note_failure(self, qso: QSO) -> None:
+        self._errors[upload_key(qso)] = (qso, self.hub.get_output_status(self.output_id)[1])
+
+    def _note_success(self, qso: QSO) -> None:
+        self._errors.pop(upload_key(qso), None)
 
     # ------------------------------------------------------------------
     # Helpers
@@ -96,10 +125,14 @@ class PendingUploads:
             self._conn.execute(
                 "CREATE TABLE IF NOT EXISTS pending (output TEXT, key TEXT, "
                 "adif TEXT, PRIMARY KEY (output, key))")
+            columns = [r[1] for r in self._conn.execute("PRAGMA table_info(pending)")]
+            if "error" not in columns:      # databases of older versions
+                self._conn.execute("ALTER TABLE pending ADD COLUMN error TEXT")
 
     def add(self, output: str, qso: QSO) -> None:
         with self._lock, self._conn:
-            self._conn.execute("INSERT OR REPLACE INTO pending VALUES (?,?,?)",
+            self._conn.execute(
+                "INSERT OR REPLACE INTO pending (output, key, adif) VALUES (?,?,?)",
                                (output, upload_key(qso), AdifWriter.record(qso)))
 
     def remove(self, output: str, qso: QSO) -> None:
@@ -107,12 +140,21 @@ class PendingUploads:
             self._conn.execute("DELETE FROM pending WHERE output=? AND key=?",
                                (output, upload_key(qso)))
 
-    def load(self, output: str) -> list[QSO]:
+    def set_error(self, output: str, qso: QSO, error: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("UPDATE pending SET error=? WHERE output=? AND key=?",
+                               (error, output, upload_key(qso)))
+
+    def entries(self, output: str) -> list[tuple[QSO, str]]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT adif FROM pending WHERE output=? ORDER BY rowid",
+                "SELECT adif, error FROM pending WHERE output=? ORDER BY rowid",
                 (output,)).fetchall()
-        return [q for (adif,) in rows for q in AdifParser.stream_string(adif)]
+        return [(q, error or "") for adif, error in rows
+                for q in AdifParser.stream_string(adif)]
+
+    def load(self, output: str) -> list[QSO]:
+        return [qso for qso, _ in self.entries(output)]
 
 
 class UploadOutput(BaseOutput):
@@ -154,12 +196,24 @@ class UploadOutput(BaseOutput):
         for qso in self._pending.load(self.output_id):
             self._enqueue(qso)
 
+    def waiting(self) -> list[tuple[QSO, str]]:
+        return self._pending.entries(self.output_id)
+
+    def retry(self, keys: set[str] | None = None) -> None:
+        if not self._enabled:
+            return
+        for qso in self._pending.load(self.output_id):
+            if keys is None or upload_key(qso) in keys:
+                self._enqueue(qso)
+
     def _done(self, qso: QSO) -> None:
         self._pending.remove(self.output_id, qso)
         self._queued.discard(upload_key(qso))
 
     def _failed(self, qso: QSO) -> None:
         self._queued.discard(upload_key(qso))   # stays pending
+        self._pending.set_error(
+            self.output_id, qso, self.hub.get_output_status(self.output_id)[1])
 
     def _run_single(self, post) -> None:
         """Worker loop: *post(qso)* returns True once nothing is left to do."""

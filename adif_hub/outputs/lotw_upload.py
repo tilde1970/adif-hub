@@ -100,6 +100,16 @@ class LotwUploadOutput(UploadOutput):
             return
         super()._enqueue(qso)
 
+    def waiting(self) -> list[tuple[QSO, str]]:
+        entries = super().waiting()
+        if self._config_error:
+            return [(qso, error or self._config_error) for qso, error in entries]
+        return entries
+
+    def retry(self, keys: set[str] | None = None) -> None:
+        self._config_error = ""     # the user may have fixed the configuration
+        super().retry(keys)
+
     def set_enabled(self, enabled: bool) -> None:
         # Re-enabling clears the sticky config-error block so the user can
         # toggle the output off/on after correcting station_location in
