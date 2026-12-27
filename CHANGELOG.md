@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## v0.7.2 — 2026-12-27
 
 ### Fixes
 - Dateidialoge zeigen versteckte Ordner wie `~/.local` und starten im Ordner des eingetragenen Pfads.

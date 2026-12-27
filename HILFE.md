@@ -132,7 +132,7 @@ Online-Quellen werden nach dem ersten Abruf **gedrosselt**: nach einem erfolgrei
 
 Kürzel der schmalen Spalten (S = gesendet, R = empfangen): `CQ` CQ-Zone, `ITU` ITU-Zone, `QSS`/`QSR` QSL, `LoS`/`LoR` LoTW, `eQS`/`eQR` eQSL, `DCS`/`DCR` DCL, `CL` ClubLog, `HRD` HRDLog, `QRZ` QRZ.com Upload, `QRZd` QRZ.com Download, `HQTH` HamQTH, `WL` Wavelog. Der volle Name erscheint beim Überfahren mit der Maus. Ebenso zeigen abgeschnittene Zellen in Name, QTH, Country und Comment ihren ganzen Inhalt.
 
-Welche Spalten angezeigt werden, ist über **Werkzeuge → Spalten…** (`Strg+W`) einstellbar. Standardmäßig sichtbar sind: Datum, Zeit, Rufzeichen, Band, Mode, Name, QTH, Grid, Source.
+Welche Spalten angezeigt werden, ist über **Werkzeuge → Spalten…** (`Strg+Shift+C`) einstellbar. Standardmäßig sichtbar sind: Datum, Zeit, Rufzeichen, Band, Mode, Name, QTH, Grid, Source.
 
 Spalten sind per Drag & Drop im Tabellenkopf umsortierbar. Breiten werden automatisch gespeichert; schmaler als ihre Überschrift lässt sich eine Spalte nicht ziehen.
 
@@ -256,7 +256,7 @@ Der Lookup befüllt **nur leere Felder** — bestehende Werte werden nicht über
 |-------------|---------|
 | `Strg+E` | Alle manuellen Outputs jetzt schreiben |
 | `Strg+L` | Log-Viewer öffnen |
-| `Strg+W` | Spalten-Auswahldialog öffnen |
+| `Strg+Shift+C` | Spalten-Auswahldialog öffnen |
 | `F9` | Seitenleiste (Inputs/Outputs) ein-/ausblenden |
 | `Strg+Shift+S` | Peer-Sync jetzt auslösen |
 | `Strg+A` | Alle Tabellenzeilen auswählen |
