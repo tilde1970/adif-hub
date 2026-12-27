@@ -130,7 +130,7 @@ Online-Quellen werden nach dem ersten Abruf **gedrosselt**: nach einem erfolgrei
 
 ### Spalten
 
-Kürzel der Statusspalten (S = gesendet, R = empfangen): `QSS`/`QSR` QSL, `LoS`/`LoR` LoTW, `eQS`/`eQR` eQSL, `DCS`/`DCR` DCL, `CL` ClubLog, `HRD` HRDLog, `QRZ` QRZ.com Upload, `QRZd` QRZ.com Download, `HQTH` HamQTH, `WL` Wavelog. Der volle Name erscheint beim Überfahren mit der Maus.
+Kürzel der schmalen Spalten (S = gesendet, R = empfangen): `CQ` CQ-Zone, `ITU` ITU-Zone, `QSS`/`QSR` QSL, `LoS`/`LoR` LoTW, `eQS`/`eQR` eQSL, `DCS`/`DCR` DCL, `CL` ClubLog, `HRD` HRDLog, `QRZ` QRZ.com Upload, `QRZd` QRZ.com Download, `HQTH` HamQTH, `WL` Wavelog. Der volle Name erscheint beim Überfahren mit der Maus. Ebenso zeigen abgeschnittene Zellen in Name, QTH, Country und Comment ihren ganzen Inhalt.
 
 Welche Spalten angezeigt werden, ist über **Werkzeuge → Spalten…** (`Strg+W`) einstellbar. Standardmäßig sichtbar sind: Datum, Zeit, Rufzeichen, Band, Mode, Name, QTH, Grid, Source.
 

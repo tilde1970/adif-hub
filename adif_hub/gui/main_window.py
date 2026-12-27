@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import html
 import logging
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import yaml
-from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer, QRectF, QSize
+from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer, QRectF, QSize, QEvent
 from PyQt6.QtGui import QAction, QColor, QPalette, QPainter
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -19,7 +20,7 @@ from PyQt6.QtWidgets import (
     QDialog, QTreeWidget, QTreeWidgetItem, QDialogButtonBox,
     QListWidget, QListWidgetItem, QLineEdit,
     QButtonGroup, QRadioButton,
-    QStyledItemDelegate, QStyleOptionViewItem, QStyle, QToolButton,
+    QStyledItemDelegate, QStyleOptionViewItem, QStyle, QToolButton, QToolTip,
 )
 
 from ..core.hub import AdifHub, SourceStatus
@@ -76,6 +77,10 @@ _BADGE_MARGIN_X = 2    # left margin inside cell
 _BADGE_RADIUS   = 3    # corner radius
 
 
+# Free-text columns whose cut-off content is shown as a tooltip.
+_TOOLTIP_ATTRS = {"name", "qth", "country", "comment"}
+
+
 class _SourceBadgeDelegate(QStyledItemDelegate):
     """Paints coloured mini-badges for each contributing source in the Source column."""
 
@@ -126,6 +131,26 @@ class _SourceBadgeDelegate(QStyledItemDelegate):
                 break
 
         painter.restore()
+
+    def helpEvent(self, event, view, option, index) -> bool:
+        """Show the full text of a free-text cell that is cut off."""
+        if event.type() == QEvent.Type.ToolTip and index.isValid():
+            header = view.horizontalHeaderItem(index.column())
+            if header.data(Qt.ItemDataRole.UserRole) in _TOOLTIP_ATTRS:
+                text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+                # Not sizeHint(): it already wraps the text to the cell width.
+                style = view.style()
+                margin = style.pixelMetric(
+                    QStyle.PixelMetric.PM_FocusFrameHMargin, None, view) + 1
+                needed = view.fontMetrics().horizontalAdvance(text) + 2 * margin
+                if text and needed > view.columnWidth(index.column()):
+                    # <qt> wraps long comments; escape so "<" stays text.
+                    QToolTip.showText(
+                        event.globalPos(), f"<qt>{html.escape(text)}</qt>", view)
+                else:
+                    QToolTip.hideText()
+                return True
+        return super().helpEvent(event, view, option, index)
 
     def sizeHint(self, option, index) -> QSize:
         if index.column() != self.source_col or self.source_col < 0:
@@ -355,6 +380,7 @@ _DEFAULT_VISIBLE_ATTRS: list[str] = [
 # Preferred pixel widths per attr (everything else gets 100 px)
 # Header abbreviations for the narrow status columns; the full name is the tooltip.
 _SHORT_LABELS: dict[str, str] = {
+    "cqz": "CQ",            "ituz": "ITU",
     "qsl_sent": "QSS",      "qsl_rcvd": "QSR",
     "lotw_qsl_sent": "LoS", "lotw_qsl_rcvd": "LoR",
     "eqsl_qsl_sent": "eQS", "eqsl_qsl_rcvd": "eQR",
@@ -1353,6 +1379,7 @@ class MainWindow(QMainWindow):
         for col, (label, attr) in enumerate(self._active_cols):
             item = QTableWidgetItem(_SHORT_LABELS.get(attr, label))
             item.setToolTip(label)
+            item.setData(Qt.ItemDataRole.UserRole, attr)
             self._table.setHorizontalHeaderItem(col, item)
 
     def _on_column_resized(self, col: int, _old: int, width: int) -> None:

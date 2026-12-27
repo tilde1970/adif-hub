@@ -278,3 +278,34 @@ def test_gui_column_widths_persist(tmp_path, monkeypatch):
     assert w._table.columnWidth(1) == hint > 5
     assert w._config["column_widths"][attr] == hint
     w._shutdown()
+
+
+def test_gui_tooltip_only_for_cut_off_text(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtCore import QEvent, QPoint
+    from PyQt6.QtGui import QHelpEvent
+    from PyQt6.QtWidgets import (
+        QApplication, QStyleOptionViewItem, QTableWidgetItem, QToolTip)
+    from adif_hub.core import secrets
+    from adif_hub.gui.main_window import MainWindow
+
+    monkeypatch.setattr(secrets, "strip_and_persist", lambda cfg: (cfg, True))
+    shown = []
+    monkeypatch.setattr(QToolTip, "showText", lambda pos, text, w=None: shown.append(text))
+    monkeypatch.setattr(QToolTip, "hideText", lambda: shown.append(None))
+    app = QApplication.instance() or QApplication([])
+    h = AdifHub(db_path=tmp_path / "t.db")
+    h.start()
+    w = MainWindow(h, [], outputs=[], config_path=tmp_path / "c.yaml",
+                   config={"ui": {"check_updates": False}, "columns": ["name", "qth"]})
+    table = w._table
+    table.setRowCount(1)
+    table.setItem(0, 0, QTableWidgetItem("<b> " + "very long name " * 20))
+    table.setItem(0, 1, QTableWidgetItem("Bonn"))
+    for col in (0, 1):
+        event = QHelpEvent(QEvent.Type.ToolTip, QPoint(1, 1), QPoint(1, 1))
+        table.itemDelegate().helpEvent(
+            event, table, QStyleOptionViewItem(), table.model().index(0, col))
+    assert shown[0].startswith("<qt>&lt;b&gt; very long name")
+    assert shown[1] is None
+    w._shutdown()
