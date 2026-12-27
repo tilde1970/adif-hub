@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.1 — 2026-12-27
+
+### Fixes
+- FT4-Kontakte, die ein Programm als „MFSK16“ führt, werden als derselbe Kontakt erkannt und als FT4 angezeigt. Vorhandene Doppeleinträge werden beim Start einmalig zusammengeführt.
+- Keine Fehlermeldung mehr, wenn das Fenster während des Ladens geschlossen wird.
+
+---
+
 ## v0.9.0 — 2026-12-27
 
 ### Neu

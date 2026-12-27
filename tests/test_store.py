@@ -194,3 +194,43 @@ def test_read_cache_is_released(tmp_path, monkeypatch):
     assert not s._read_cache
     assert s.get_all() == []
     s.close()
+
+
+def _ft4_qso(mode, seconds, source):
+    import datetime as dt
+    q = QSO(call="IK2XDE", qso_date=dt.date(2020, 1, 3),
+            time_on=dt.time(18, 55, seconds), band="80m", mode=mode)
+    q._source = source
+    return q
+
+
+@pytest.mark.parametrize("first,second", [("FT4", "MFSK16"), ("MFSK16", "FT4")])
+@pytest.mark.parametrize("sources", [("QLog", "WSJT-X"), ("WSJT-X", "QLog")])
+def test_mfsk16_and_ft4_are_one_contact(tmp_path, first, second, sources):
+    s = QsoStore(tmp_path / "q.db")
+    s.insert_or_merge(_ft4_qso(first, 10, sources[0]))
+    s.insert_or_merge(_ft4_qso(second, 50, sources[1]))
+    assert [q.mode for q in s.get_all()] == ["FT4"]
+    s.close()
+
+
+def test_lone_mfsk16_keeps_its_mode_and_other_modes_stay_apart(tmp_path):
+    s = QsoStore(tmp_path / "q.db")
+    s.insert_or_merge(_ft4_qso("MFSK16", 10, "QLog"))
+    s.insert_or_merge(_ft4_qso("FT8", 20, "QLog"))
+    assert sorted(q.mode for q in s.get_all()) == ["FT8", "MFSK16"]
+    s.close()
+
+
+def test_existing_mfsk16_twins_are_merged_once(tmp_path):
+    path = tmp_path / "q.db"
+    s = QsoStore(path)
+    s.insert_or_merge(_ft4_qso("FT4", 10, "QLog"))
+    s._insert(_ft4_qso("MFSK16", 50, "Wavelog"))       # as older versions did
+    s._conn.execute("PRAGMA user_version = 1")
+    s._conn.commit()
+    s.close()
+    s = QsoStore(path)
+    rows = s.get_all()
+    assert [(q.mode, q._source) for q in rows] == [("FT4", "QLog+Wavelog")]
+    s.close()

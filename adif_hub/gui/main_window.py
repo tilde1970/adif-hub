@@ -1728,7 +1728,10 @@ class MainWindow(QMainWindow):
         _t = _time.monotonic()
         stored = self.hub.store.get_all()
         log.debug("store.get_all() (background): %.2fs", _time.monotonic() - _t)
-        self._bridge.store_preloaded.emit(stored)
+        try:
+            self._bridge.store_preloaded.emit(stored)
+        except RuntimeError:        # window closed while we were loading
+            log.debug("store preload finished after the window was closed")
 
     def _on_store_preloaded(self, stored: list) -> None:
         # A caught-up QSO may be in the snapshot *and* have been signalled;

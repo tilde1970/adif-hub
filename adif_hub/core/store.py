@@ -230,7 +230,7 @@ def _fill_from_catchup(existing: dict, incoming: QSO) -> bool:
     values are otherwise never replaced, because the log may be outdated.
     Returns True if *existing* was changed.
     """
-    changed = False
+    changed = _prefer_ft4(existing, existing.get("mode"), incoming.mode)
     for name, value in _qso_to_row(incoming).items():
         if name.startswith("_") or name in (
                 "call", "band", "mode", "submode", "qso_date", "time_on",
@@ -273,6 +273,7 @@ def _merge_into(existing: dict, incoming: QSO,
         "call", "band", "qso_date", "time_on", "qso_date_off", "time_off",
     })
 
+    old_mode = existing.get("mode")
     is_update = getattr(incoming, "_from_update", False)
     higher_priority = incoming_tier < existing_tier   # strictly better source
 
@@ -384,7 +385,29 @@ def _merge_into(existing: dict, incoming: QSO,
         existing["_source"] = new_src
         changed = True
 
+    # After the field rules: the source priority must not bring MFSK16 back.
+    changed = _prefer_ft4(existing, old_mode, incoming.mode) or changed
+
     return existing, changed
+
+
+# Some logs label FT4 contacts "MFSK16".  Both count as the same mode when
+# looking for duplicates, and the merged record says FT4.  A lone MFSK16
+# contact keeps its mode: it is a real mode, too.
+def _mode_key(mode: str | None) -> str:
+    mode = (mode or "").upper()
+    return "FT4" if mode == "MFSK16" else mode
+
+
+_MODE_KEY_SQL = "CASE UPPER(mode) WHEN 'MFSK16' THEN 'FT4' ELSE UPPER(mode) END"
+
+
+def _prefer_ft4(existing: dict, old_mode: str | None, incoming_mode: str) -> bool:
+    """Set the merged record to FT4 if the two sides were FT4 and MFSK16."""
+    if {(old_mode or "").upper(), incoming_mode.upper()} != {"FT4", "MFSK16"}:
+        return False
+    existing["mode"] = "FT4"
+    return old_mode != "FT4"
 
 
 # Seconds a get_all() result stays cached.
@@ -512,6 +535,7 @@ class QsoStore:
             self._conn.commit()
         self._migrate_source_names()
         self._migrate_priorities()
+        self._migrate_mfsk16()
 
     # ------------------------------------------------------------------
     # Public API
@@ -697,13 +721,13 @@ class QsoStore:
                    WHERE UPPER(call) = UPPER(?)
                      {band_clause}
                      AND (
-                         UPPER(mode) = UPPER(?)
+                         {_MODE_KEY_SQL} = ?
                          OR UPPER(?) IN ({generic_list})
                          OR UPPER(mode) IN ({generic_list})
                      )
                      AND ({time_clause})
                 """,
-                (qso.call,) + band_params + (qso.mode, qso.mode) + time_params,
+                (qso.call,) + band_params + (_mode_key(qso.mode), qso.mode) + time_params,
             ).fetchall()
         return _row_to_qso(rows[0]) if rows else None
 
@@ -826,10 +850,10 @@ class QsoStore:
         with self._lock:
             # Load all rows sorted so near-duplicates are adjacent.
             rows = self._conn.execute(
-                """SELECT * FROM qsos
+                f"""SELECT * FROM qsos
                    ORDER BY UPPER(COALESCE(call,'')),
                             UPPER(COALESCE(band,'')),
-                            UPPER(COALESCE(mode,'')),
+                            {_MODE_KEY_SQL},
                             COALESCE(qso_date,''),
                             COALESCE(time_on,'')"""
             ).fetchall()
@@ -891,7 +915,7 @@ class QsoStore:
         if ba and bb and ba != bb:
             return False
         # Mode: generic modes match anything
-        ma, mb = (a.get("mode") or "").upper(), (b.get("mode") or "").upper()
+        ma, mb = _mode_key(a.get("mode")), _mode_key(b.get("mode"))
         if ma and mb and ma != mb:
             if ma not in _GENERIC_MODES and mb not in _GENERIC_MODES:
                 return False
@@ -924,6 +948,34 @@ class QsoStore:
                 [(_source_tier(r["_source"] or ""), r["id"]) for r in rows])
             self._conn.execute("PRAGMA user_version = 1")
             self._conn.commit()
+
+    def _migrate_mfsk16(self) -> None:
+        """One-time: fold "MFSK16" rows into their FT4 twin."""
+        with self._lock:
+            if self._conn.execute("PRAGMA user_version").fetchone()[0] >= 2:
+                return
+            removed = 0
+            for row in self._conn.execute(
+                    "SELECT * FROM qsos WHERE UPPER(mode)='MFSK16'").fetchall():
+                for twin in self._conn.execute(
+                        "SELECT * FROM qsos WHERE UPPER(mode)='FT4' "
+                        "AND UPPER(call)=UPPER(?) AND UPPER(band)=UPPER(?) "
+                        "AND qso_date=?",
+                        (row["call"], row["band"], row["qso_date"])).fetchall():
+                    if not self._within_window(dict(twin), dict(row)):
+                        continue
+                    merged, _ = _merge_into(dict(twin), _row_to_qso(row))
+                    merged["mode"] = "FT4"
+                    self._update(twin["id"], merged)
+                    self._conn.execute("DELETE FROM qsos WHERE id=?", (row["id"],))
+                    removed += 1
+                    break
+            self._conn.execute("PRAGMA user_version = 2")
+            self._conn.commit()
+            self._invalidate_read_cache()
+            if removed:
+                log.info("Store: %d doppelte MFSK16-Zeile(n) mit FT4 zusammengeführt",
+                         removed)
 
     def _migrate_source_names(self) -> None:
         """Normalise legacy filename-based _source values to proper labels.
@@ -1027,13 +1079,13 @@ class QsoStore:
                WHERE UPPER(call) = UPPER(?)
                  {band_clause}
                  AND (
-                     UPPER(mode) = UPPER(?)
+                     {_MODE_KEY_SQL} = ?
                      OR UPPER(?) IN ({generic_list})
                      OR UPPER(mode) IN ({generic_list})
                  )
                  AND ({time_clause})
             """,
-            (qso.call,) + band_params + (qso.mode, qso.mode) + time_params,
+            (qso.call,) + band_params + (_mode_key(qso.mode), qso.mode) + time_params,
         ).fetchall()
 
         if rows:
