@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.3 — 2026-12-27
+
+### Neu
+- In den Vorher-Nachher-Listen (QLog, Wavelog) lässt sich der neue Wert bearbeiten oder per Rechtsklick bei QRZ.com, HamQTH oder QRZ.ru nachschlagen.
+
+---
+
 ## v0.9.2 — 2026-12-27
 
 ### Neu

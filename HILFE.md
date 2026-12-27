@@ -263,6 +263,8 @@ Der Lookup befüllt **nur leere Felder** — bestehende Werte werden nicht über
 
 **Tools → QLog: falsch kodierte Einträge suchen** zeigt falsch dargestellte Umlaute und Sonderzeichen mit Vorher und Nachher. Geändert wird nur, was angehakt ist; vorher legt der Hub eine Sicherung neben der `qlog.db` an. Bitte QLog dafür beenden. QLog markiert geänderte QSOs bei manchen Online-Diensten als „geändert“.
 
+**Abgeschnittene Werte** in diesen Listen lassen sich per Doppelklick auf „Nachher“ von Hand ändern oder per Rechtsklick online nachschlagen (Name, QTH, Grid; auch für mehrere markierte Zeilen). Die Dienste liefern die heutigen Angaben.
+
 ### Einträge in Wavelog ändern
 
 Dafür braucht es ein **v2-Token** (beginnt mit `wl2_`, Rechte `qso:read` und `qso:write`), einzutragen unter *Konfiguration → Wavelog → v2-Token*. Upload und Abruf nutzen weiter den normalen API-Key.

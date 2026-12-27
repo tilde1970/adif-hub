@@ -2027,7 +2027,8 @@ class MainWindow(QMainWindow):
             if offer_overwrite:
                 changes = plan_overwrites(qsos, db_path)
                 if changes:
-                    dialog = QlogOverwriteDialog(changes, self)
+                    dialog = QlogOverwriteDialog(
+                        changes, self, lookups=self._lookup_services())
                     if not dialog.exec():
                         return
                     overwrite = dialog.selected()
@@ -2505,6 +2506,22 @@ class MainWindow(QMainWindow):
         backup.request_rebuild(self.hub.store.db_path)
         self.close()
 
+    def _lookup_services(self) -> dict:
+        """Callsign services that are usable: label → factory."""
+        from ..utils.callsign_lookup import (
+            QrzXmlLookup, HamqthXmlLookup, QrzRuScraper)
+
+        services = {}
+        for label, cls, (section, name) in (
+                ("QRZ.com", QrzXmlLookup, ("sources", "qrz_logbook")),
+                ("HamQTH", HamqthXmlLookup, ("outputs", "hamqth_upload"))):
+            cfg = self._config.get(section, {}).get(name, {})
+            if cfg.get("username") and cfg.get("password"):
+                services[label] = (
+                    lambda cls=cls, cfg=cfg: cls(cfg["username"], cfg["password"]))
+        services["QRZ.ru"] = QrzRuScraper
+        return services
+
     def _on_qlog_fix_encoding(self) -> None:
         """Repair mis-decoded text in the QLog database, after confirmation."""
         from PyQt6.QtWidgets import QMessageBox
@@ -2519,7 +2536,7 @@ class MainWindow(QMainWindow):
                 return
             dialog = QlogOverwriteDialog(
                 changes, self, hint="alles andere bleibt, wie es ist. "
-                "Bitte QLog vorher beenden.")
+                "Bitte QLog vorher beenden.", lookups=self._lookup_services())
             if not dialog.exec() or not dialog.selected():
                 return
             backup_path = qlog_writer.backup_qlog_db(path)
@@ -2572,7 +2589,8 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Wavelog", "Nichts zu ändern.")
             return
         dialog = QlogOverwriteDialog(
-            changes, self, target="Wavelog", hint="alles andere bleibt, wie es ist.")
+            changes, self, target="Wavelog", hint="alles andere bleibt, wie es ist.",
+            lookups=self._lookup_services())
         if not dialog.exec() or not dialog.selected():
             return
         selected = dialog.selected()
