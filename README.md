@@ -25,7 +25,6 @@ Eine vollständige Bedienungsanleitung steht in **[HILFE.md](HILFE.md)**.
 | **ADIF-Dateien** | Import/Watch | 1 | Einmaliger Bulk-Import oder kontinuierliches Mitlesen |
 | **LoTW** | HTTPS API | 3 | Ruft bestätigte QSLs periodisch ab (gedrosselt) |
 | **eQSL** | HTTPS API | 3 | Ruft eingehende QSLs periodisch ab (gedrosselt) |
-| **Club Log** | HTTPS API | 3 | Synchronisiert Upload-Status (gedrosselt) |
 | **QRZ.com Logbook** | HTTPS API | 3 | Ruft das QRZ.com-Logbuch periodisch ab (gedrosselt) |
 
 Tier 1 = höchste Daten-Autorität (Radio-Software), Tier 3 = niedrigste (Online-Dienste).
@@ -41,9 +40,7 @@ Online-Quellen (Tier 3) werden nach dem ersten Abruf gedrosselt: nach einem erfo
 | **LoTW Upload** | Batch-Upload via `tqsl` (Linux & Windows) |
 | **Wavelog** | Echtzeit-Upload via REST-API |
 | **QRZ.com Upload** | Echtzeit-Upload ins QRZ.com-Logbuch |
-| **Club Log Upload** | Echtzeit-Upload via Club Log Real-Time API |
 | **HamQTH Upload** | Echtzeit-Upload via HamQTH |
-| **HamLog.eu Upload** | Echtzeit-Upload via HamLog.eu API |
 
 ---
 
@@ -196,8 +193,7 @@ adif_hub/
 │   ├── lotw_upload.py      # LoTW Upload via tqsl
 │   ├── wavelog.py          # Wavelog REST API Upload
 │   ├── qrz_upload.py       # QRZ.com Logbuch Upload
-│   ├── hamqth_upload.py    # HamQTH Echtzeit-Upload
-│   └── hamlogeu_upload.py  # HamLog.eu Upload
+│   └── hamqth_upload.py    # HamQTH Echtzeit-Upload
 ├── sync/
 │   └── peer.py             # Peer-to-Peer LAN Sync (HTTP + HMAC)
 ├── utils/

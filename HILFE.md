@@ -313,10 +313,7 @@ Der Hub sichert die Datenbank einmal täglich beim Start und vor „Datenbank le
 | LoTW | Benutzername, Passwort, Abrufintervall |
 | eQSL | Benutzername, Passwort, Abrufintervall |
 | QRZ.com Logbook | API-Key, Abrufintervall, Benutzername/Passwort für Lookup |
-| Club Log Upload | API-Key, E-Mail, Passwort, Rufzeichen |
-| Club Log Quelle | Dieselben Zugangsdaten, Abrufintervall |
 | HamQTH | Benutzername, Passwort, Rufzeichen |
-| HamLog.eu | API-Key, Rufzeichen |
 | Wavelog | URL, API-Key, Station Profile ID |
 | LoTW Upload | tqsl-Pfad, Station Location, Batch-Größe |
 | QRZ.com Upload | Logbuch-API-Key |
