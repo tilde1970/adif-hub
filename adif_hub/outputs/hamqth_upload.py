@@ -36,6 +36,7 @@ from pathlib import Path
 from ..core.adif_parser import AdifWriter
 from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO
+from ..core.store import _source_tier
 from .base import UploadOutput
 
 log = logging.getLogger(__name__)
@@ -193,6 +194,10 @@ class HamqthUploadOutput(UploadOutput):
             if answer.get("found"):
                 self._remember(qso, "found")
                 self._set_uploaded(qso, source="HamQTH")
+            elif _source_tier(qso._source or "") == 3:
+                # Only known to online services (band or call may be wrong):
+                # not ours to copy.  Drop what an earlier version queued.
+                self._pending.remove(self.output_id, qso)
             else:
                 self._pending.add(self.output_id, qso)
                 self._enqueue(qso)

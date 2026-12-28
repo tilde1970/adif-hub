@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.12 — 2026-12-28
+
+### Fixes
+- Der HamQTH-Abgleich lädt keine QSOs mehr hoch, die nur aus Online-Diensten stammen.
+
 ## v0.9.11 — 2026-12-28
 
 ### Neu

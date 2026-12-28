@@ -30,6 +30,7 @@ def test_sync_marks_found_and_queues_missing(monkeypatch, hub):
     for call in ("DL1HAS", "DL2NOT"):
         hub.store.insert_or_merge(_qso(call, _source="QLog"))
     hub.store.insert_or_merge(_qso("DL3OTHER", station_callsign="DL0CLUB"))
+    hub.store.insert_or_merge(_qso("DL4NET", _source="QRZ.com+LoTW"))
     out = hamqth_upload.HamqthUploadOutput(hub, "user", "pw", "DL4YM")
     asked, queued = [], []
 
@@ -45,7 +46,7 @@ def test_sync_marks_found_and_queues_missing(monkeypatch, hub):
 
     out._sync()
     assert _wait(lambda: rows()["DL1HAS"] == ("Y", "QLog+HamQTH"))
-    assert queued == ["DL2NOT"] and sorted(asked) == ["DL1HAS", "DL2NOT"]
+    assert queued == ["DL2NOT"] and sorted(asked) == ["DL1HAS", "DL2NOT", "DL4NET"]
 
     # after a rebuild the stored answer is used, without asking again
     hub.store.clear()
