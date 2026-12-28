@@ -8,9 +8,14 @@ import threading
 import time
 from abc import ABC, abstractmethod
 
-from ..core.hub import AdifHub, SourceStatus
+from ..core.hub import AdifHub, SourceStatus, _normalize_mode
+from ..core.qso import QSO
 
 log = logging.getLogger(__name__)
+
+# Online logs often hold the time the other station logged, which can be well
+# off ours; LoTW itself allows 30 minutes.
+CONFIRM_WINDOW_S = 30 * 60
 
 
 class BaseSource(ABC):
@@ -28,6 +33,14 @@ class BaseSource(ABC):
     #: in the loading barrier from start() on and must call _end_loading() on
     #: every path, also when there is nothing to read.
     loads_history: bool = False
+
+    def _align_to_known(self, qso: QSO) -> None:
+        """Give an online record the time of the stored QSO it belongs to,
+        so that the store merges both instead of adding a second entry."""
+        _normalize_mode(qso)
+        known = self.hub.store.find_existing(qso, window_s=CONFIRM_WINDOW_S)
+        if known is not None:
+            qso.qso_date, qso.time_on = known.qso_date, known.time_on
 
     def __init__(self, hub: AdifHub, source_id: str) -> None:
         self.hub = hub

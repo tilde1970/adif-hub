@@ -46,7 +46,7 @@ def _save_poll_time(poll_file: Path) -> None:
 from ..core.adif_parser import AdifParser
 from ..core.qso import QSO
 from ..core.hub import AdifHub, SourceStatus
-from .base import BaseSource
+from .base import CONFIRM_WINDOW_S, BaseSource
 
 log = logging.getLogger(__name__)
 
@@ -187,6 +187,8 @@ class LotwSource(BaseSource):
                 # they don't contaminate the generic paper-QSL fields in the store.
                 qso.qsl_rcvd = ""
                 qso.qsl_sent = ""
+                qso._live = False   # history: nothing to upload
+                self._align_to_known(qso)
                 self.hub.post(qso)
                 count += 1
             log.info("LoTW: %d QSLs abgerufen (seit %s)", count, since)
@@ -198,10 +200,6 @@ class LotwSource(BaseSource):
             self._set_error(str(exc))
 
 
-# The other station's clock may be off; LoTW allows 30 minutes, too.
-_CONFIRM_WINDOW_S = 30 * 60
-
-
 def _eqsl_confirmation(qso: QSO, known: QSO) -> QSO:
     """Reduce an eQSL inbox record to what it says about *our* QSO.
 
@@ -209,6 +207,7 @@ def _eqsl_confirmation(qso: QSO, known: QSO) -> QSO:
     QSL fields must not be taken over as ours.
     """
     return QSO(
+        _live=False,
         call=qso.call, band=qso.band, mode=qso.mode, submode=qso.submode,
         qso_date=known.qso_date, time_on=known.time_on,
         station_callsign=known.station_callsign,
@@ -330,7 +329,7 @@ class EqslSource(BaseSource):
                 # from a local source.  eQSL sometimes confirms QSOs that were
                 # never actually logged locally (busted calls, wrong band, etc.).
                 known = self.hub.store.find_existing(
-                    qso, window_s=_CONFIRM_WINDOW_S)
+                    qso, window_s=CONFIRM_WINDOW_S)
                 if known is None:
                     log.debug("eQSL: kein lokaler QSO gefunden, überspringe %s %s %s",
                               qso.call, qso.qso_date, qso.band)

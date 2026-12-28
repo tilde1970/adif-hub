@@ -178,6 +178,7 @@ class QrzLogbookSource(BaseSource):
             if logid.isdigit():
                 logids.append(int(logid))
             qso._live = False
+            self._align_to_known(qso)
             self.hub.post(qso)
             count += 1
 

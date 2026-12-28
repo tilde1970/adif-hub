@@ -33,6 +33,7 @@ from pathlib import Path
 from ..core.adif_parser import AdifWriter
 from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO
+from ..core.store import _source_tier
 from .base import BaseOutput
 
 log = logging.getLogger(__name__)
@@ -277,7 +278,10 @@ class WavelogOutput(BaseOutput):
             pending = []
             for qso in all_qsos:
                 if not self._is_uploaded(qso):
-                    pending.append(qso)
+                    # Contacts known only from online services are not ours
+                    # to copy; an explicit reset still uploads everything.
+                    if force or _source_tier(qso._source or "") < 3:
+                        pending.append(qso)
                 elif qso.wavelog_qso_upload_status != "Y":
                     # Known to be in Wavelog, but the store does not say so yet.
                     self.hub.post_status(qso, {"wavelog_qso_upload_status": "Y"})

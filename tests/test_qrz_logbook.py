@@ -20,7 +20,14 @@ def _record(logid):
             f"<app_qrzlog_logid:{len(str(logid))}>{logid}<eor>\n")
 
 
+class _Store:
+    def find_existing(self, qso, window_s=None):
+        return None
+
+
 class _Hub:
+    store = _Store()
+
     def __init__(self):
         self.qsos = []
 

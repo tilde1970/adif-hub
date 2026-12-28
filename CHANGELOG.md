@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.7 — 2026-12-28
+
+### Fixes
+- Der LoTW-Abruf löst keine Uploads mehr aus. Der Wavelog-Abgleich beim Start lädt keine Kontakte hoch, die nur aus Online-Diensten stammen.
+- LoTW- und QRZ.com-Einträge werden mit vorhandenen QSOs bis 30 Minuten Zeitabweichung zusammengeführt statt doppelt angelegt.
+- LoTW-Upload in der AppImage: `tqsl` startet mit den Bibliotheken des Systems.
+
 ## v0.9.6 — 2026-12-28
 
 ### Fixes

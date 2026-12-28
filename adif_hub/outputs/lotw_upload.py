@@ -21,6 +21,7 @@ and ensure the certificate has *no* passphrase set in tqsl.
 from __future__ import annotations
 
 import logging
+import os
 import queue
 import subprocess
 import sys
@@ -35,6 +36,21 @@ from ..core.qso import QSO
 from .base import RETRY_INTERVAL_S, UploadOutput
 
 log = logging.getLogger(__name__)
+
+
+def _system_env() -> dict[str, str]:
+    """Environment for system programs.
+
+    The packaged build points LD_LIBRARY_PATH at its own libraries, which
+    breaks tqsl ("GLIBCXX_... not found").  PyInstaller keeps the original.
+    """
+    env = dict(os.environ)
+    if getattr(sys, "frozen", False):
+        original = env.pop("LD_LIBRARY_PATH_ORIG", None)
+        env.pop("LD_LIBRARY_PATH", None)
+        if original:
+            env["LD_LIBRARY_PATH"] = original
+    return env
 
 
 def _default_tqsl_path() -> str:
@@ -198,6 +214,7 @@ class LotwUploadOutput(UploadOutput):
             proc = subprocess.Popen(
                 cmd,
                 stdin=subprocess.DEVNULL,   # no interactive prompts
+                env=_system_env(),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
