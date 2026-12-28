@@ -83,6 +83,7 @@ class SourceButton(QPushButton):
                  initially_enabled: bool = True,
                  parent: QWidget | None = None) -> None:
         super().__init__(label, parent)
+        self._name = label
         self.source_id = source_id
         self._status = SourceStatus.INACTIVE
         self._on_toggle_cb = on_toggle
@@ -109,6 +110,8 @@ class SourceButton(QPushButton):
             self._on_toggle_cb(checked)
 
     def _apply_style(self) -> None:
+        # A visible box, so that the name is recognised as a switch.
+        self.setText(("☑ " if self.isChecked() else "☐ ") + self._name)
         if self.isChecked():
             self.setStyleSheet(
                 "QPushButton {"
@@ -202,6 +205,8 @@ class _SourceRow(QWidget):
     def _update_dot_for_enabled(self, enabled: bool) -> None:
         if not enabled:
             self._dot.setStyleSheet(_dot_style(_DISABLED_DOT_COLOR))
+            self._last_active = self._throttle_until = None
+            self._refresh_label()
 
     def set_status(self, status: SourceStatus, detail: str = "") -> None:
         self.button.set_status(status, detail)
@@ -210,7 +215,7 @@ class _SourceRow(QWidget):
         else:
             color = _DISABLED_DOT_COLOR
         self._dot.setStyleSheet(_dot_style(color))
-        if status == SourceStatus.ACTIVE:
+        if status == SourceStatus.ACTIVE and self.button.isChecked():
             self._last_active = datetime.now(timezone.utc)
         if status == SourceStatus.THROTTLED:
             m = _THROTTLE_MINS_RE.search(detail)

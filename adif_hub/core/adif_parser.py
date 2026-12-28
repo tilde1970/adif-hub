@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Generator, Iterable
 
 from .. import __version__ as _APP_VERSION
-from .qso import QSO
+from .qso import QSO, ADIF_NAMES
 
 
 # ---------------------------------------------------------------------------
@@ -39,6 +39,9 @@ from .qso import QSO
 _QSO_FIELD_NAMES: frozenset[str] = frozenset(
     f.name for f in dc_fields(QSO) if not f.name.startswith("_") and f.name != "extra"
 )
+
+
+_FROM_ADIF = {official: internal for internal, official in ADIF_NAMES.items()}
 
 
 def _detect_encoding(head: bytes) -> str:
@@ -99,6 +102,7 @@ def _raw_fields_to_qso(raw: dict[str, str], source: str = "") -> QSO:
 
     for key, value in raw.items():
         lower = key.lower().strip()
+        lower = _FROM_ADIF.get(lower, lower)
         value = value.strip()
 
         if lower == "qso_date":

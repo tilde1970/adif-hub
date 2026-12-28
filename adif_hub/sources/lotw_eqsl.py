@@ -44,6 +44,7 @@ def _save_poll_time(poll_file: Path) -> None:
         log.warning("Could not save poll time to %s", poll_file)
 
 from ..core.adif_parser import AdifParser
+from ..core.qso import QSO
 from ..core.hub import AdifHub, SourceStatus
 from .base import BaseSource
 
@@ -129,7 +130,7 @@ class LotwSource(BaseSource):
 
     @property
     def label(self) -> str:
-        return f"LoTW ({self.username})"
+        return f"LoTW ({self.username})" if self.username else "LoTW"
 
     def _start(self) -> None:
         self._thread = threading.Thread(
@@ -178,6 +179,9 @@ class LotwSource(BaseSource):
                     log.debug("LoTW: skipping record without callsign (malformed)")
                     continue
                 qso.lotw_qsl_rcvd = "Y"
+                # In LoTW's report QSLRDATE is the date of the LoTW confirmation.
+                qso.lotw_qslrdate = qso.lotw_qslrdate or qso.qsl_rdate
+                qso.qsl_rdate = qso.qsl_sdate = ""
                 # LoTW ADIF often includes QSL_RCVD/QSL_SENT referring to the
                 # LoTW confirmation itself, not a paper QSL.  Clear them so
                 # they don't contaminate the generic paper-QSL fields in the store.
@@ -192,6 +196,30 @@ class LotwSource(BaseSource):
         except Exception as exc:
             log.exception("LoTW fetch error")
             self._set_error(str(exc))
+
+
+# The other station's clock may be off; LoTW allows 30 minutes, too.
+_CONFIRM_WINDOW_S = 30 * 60
+
+
+def _eqsl_confirmation(qso: QSO, known: QSO) -> QSO:
+    """Reduce an eQSL inbox record to what it says about *our* QSO.
+
+    The record is written from the other station's side, so its reports and
+    QSL fields must not be taken over as ours.
+    """
+    return QSO(
+        call=qso.call, band=qso.band, mode=qso.mode, submode=qso.submode,
+        qso_date=known.qso_date, time_on=known.time_on,
+        station_callsign=known.station_callsign,
+        sat_name=known.sat_name, prop_mode=known.prop_mode,
+        eqsl_qsl_rcvd="Y",
+        eqsl_qslrdate=qso.eqsl_qslrdate or qso.qsl_rdate,
+        eqsl_ag=qso.eqsl_ag,
+        qslmsg_rcvd=qso.qslmsg_rcvd or qso.qslmsg,
+        rst_rcvd="" if known.rst_rcvd else qso.rst_sent,
+        _source=qso._source,
+    )
 
 
 class EqslSource(BaseSource):
@@ -215,7 +243,7 @@ class EqslSource(BaseSource):
 
     @property
     def label(self) -> str:
-        return f"eQSL ({self.username})"
+        return f"eQSL ({self.username})" if self.username else "eQSL"
 
     def _start(self) -> None:
         self._thread = threading.Thread(
@@ -301,18 +329,14 @@ class EqslSource(BaseSource):
                 # Only accept eQSL confirmations for QSOs that already exist
                 # from a local source.  eQSL sometimes confirms QSOs that were
                 # never actually logged locally (busted calls, wrong band, etc.).
-                if self.hub.store.find_existing(qso) is None:
+                known = self.hub.store.find_existing(
+                    qso, window_s=_CONFIRM_WINDOW_S)
+                if known is None:
                     log.debug("eQSL: kein lokaler QSO gefunden, überspringe %s %s %s",
                               qso.call, qso.qso_date, qso.band)
                     skipped += 1
                     continue
-                qso.eqsl_qsl_rcvd = "Y"
-                # eQSL ADIF exports QSL_RCVD/QSL_SENT as confirmation metadata,
-                # not as paper-QSL status.  Clear them so the generic paper-QSL
-                # fields in the store are not overwritten by eQSL data.
-                qso.qsl_rcvd = ""
-                qso.qsl_sent = ""
-                self.hub.post(qso)
+                self.hub.post(_eqsl_confirmation(qso, known))
                 count += 1
 
             log.info("eQSL: %d QSL(s) abgerufen, %d ohne lokalen QSO übersprungen (seit %s)",

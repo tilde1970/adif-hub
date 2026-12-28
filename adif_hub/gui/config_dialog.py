@@ -7,7 +7,8 @@ from pathlib import Path
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (
-    QDialog, QDialogButtonBox, QTabWidget, QWidget,
+    QListWidget, QListWidgetItem, QStackedWidget,
+    QDialog, QDialogButtonBox, QWidget,
     QFormLayout, QVBoxLayout, QHBoxLayout,
     QLineEdit, QCheckBox, QSpinBox, QDoubleSpinBox,
     QPushButton, QLabel, QGroupBox,
@@ -148,6 +149,64 @@ def _test_wavelog_connection(base_url: str, api_key: str,
     return False, f"Unerwartete Antwort (HTTP {http_status}): {reason}"
 
 
+def _keep_unedited(old: dict, new: dict) -> dict:
+    """Return *new* plus the settings of *old* that the dialog has no field for."""
+    for section in ("sources", "outputs"):
+        before, after = old.get(section) or {}, new[section]
+        for name, value in before.items():
+            if name not in after:
+                after[name] = value
+            elif isinstance(value, dict):
+                after[name] = {**value, **after[name]}
+    for section in ("sync", "logging"):
+        new[section] = {**(old.get(section) or {}), **new[section]}
+
+    files = {e.get("path"): e for e in (old.get("sources") or {}).get("adif_files", [])}
+    new["sources"]["adif_files"] = [
+        {**files.get(e.get("path"), {}), **e} for e in new["sources"]["adif_files"]]
+
+    # The dialog only shows the first UDP target.
+    targets = ((old.get("outputs") or {}).get("udp_feed") or {}).get("targets") or []
+    if targets:
+        shown = new["outputs"]["udp_feed"]["targets"][0]
+        new["outputs"]["udp_feed"]["targets"] = [{**targets[0], **shown}, *targets[1:]]
+    return new
+
+
+class _SidePages(QWidget):
+    """Pages with a grouped list on the left, so that all are visible."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.list = QListWidget()
+        self.list.setFixedWidth(160)
+        self.stack = QStackedWidget()
+        layout.addWidget(self.list)
+        layout.addWidget(self.stack, stretch=1)
+        self.list.currentItemChanged.connect(self._show)
+
+    def addGroup(self, title: str) -> None:
+        item = QListWidgetItem(title)
+        item.setFlags(Qt.ItemFlag.NoItemFlags)
+        font = item.font()
+        font.setBold(True)
+        item.setFont(font)
+        self.list.addItem(item)
+
+    def addTab(self, page: QWidget, title: str) -> None:
+        item = QListWidgetItem("   " + title)
+        item.setData(Qt.ItemDataRole.UserRole, self.stack.addWidget(page))
+        self.list.addItem(item)
+        if self.stack.count() == 1:
+            self.list.setCurrentItem(item)
+
+    def _show(self, item, _previous) -> None:
+        if item is not None and item.data(Qt.ItemDataRole.UserRole) is not None:
+            self.stack.setCurrentIndex(item.data(Qt.ItemDataRole.UserRole))
+
+
 class _PathEdit(QWidget):
     """QLineEdit + Browse button for file paths."""
 
@@ -188,8 +247,8 @@ class ConfigDialog(QDialog):
 
     def __init__(self, config: dict, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("ADIF Hub — Configuration")
-        self.setMinimumWidth(560)
+        self.setWindowTitle("ADIF Hub — Konfiguration")
+        self.setMinimumSize(720, 520)
         self._cfg = config
         self._build_ui()
         self._load(config)
@@ -201,8 +260,10 @@ class ConfigDialog(QDialog):
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
 
-        tabs = QTabWidget()
+        tabs = _SidePages()
         root.addWidget(tabs)
+
+        tabs.addGroup("Quellen")
 
         tabs.addTab(self._tab_wsjtx(),        "WSJT-X")
         tabs.addTab(self._tab_mshv(),         "MSHV")
@@ -211,12 +272,14 @@ class ConfigDialog(QDialog):
         tabs.addTab(self._tab_cqrlog(),       "CQRLOG")
         tabs.addTab(self._tab_qlog(),         "QLog")
         tabs.addTab(self._tab_log4om(),       "Log4OM")
+        tabs.addGroup("Online-Dienste")
         tabs.addTab(self._tab_lotw(),         "LoTW")
         tabs.addTab(self._tab_eqsl(),         "eQSL")
         tabs.addTab(self._tab_qrz_logbook(),  "QRZ.com")
         tabs.addTab(self._tab_hamqth(),       "HamQTH")
         tabs.addTab(self._tab_hrdlog(),       "HRDLog.net")
         tabs.addTab(self._tab_wavelog(),      "Wavelog")
+        tabs.addGroup("Allgemein")
         tabs.addTab(self._tab_outputs(),      "Ausgaben")
         tabs.addTab(self._tab_peer_sync(),    "Peer Sync")
         tabs.addTab(self._tab_logging(),      "Logging")
@@ -243,10 +306,10 @@ class ConfigDialog(QDialog):
         form.addRow(self._wsjtx_enabled)
         self._wsjtx_host = QLineEdit()
         self._wsjtx_host.setPlaceholderText("0.0.0.0")
-        form.addRow("Listen host:", self._wsjtx_host)
+        form.addRow("Listen-Adresse:", self._wsjtx_host)
         self._wsjtx_port = QSpinBox()
         self._wsjtx_port.setRange(1024, 65535)
-        form.addRow("UDP port:", self._wsjtx_port)
+        form.addRow("UDP-Port:", self._wsjtx_port)
         layout.addWidget(udp_box)
 
         adif_box = QGroupBox("ADIF-Logdatei (wsjtx_log.adi)")
@@ -274,10 +337,10 @@ class ConfigDialog(QDialog):
         form.addRow(self._mshv_enabled)
         self._mshv_host = QLineEdit()
         self._mshv_host.setPlaceholderText("0.0.0.0")
-        form.addRow("Listen host:", self._mshv_host)
+        form.addRow("Listen-Adresse:", self._mshv_host)
         self._mshv_port = QSpinBox()
         self._mshv_port.setRange(1024, 65535)
-        form.addRow("UDP port:", self._mshv_port)
+        form.addRow("UDP-Port:", self._mshv_port)
         form.addRow(QLabel(
             "<small>UDP-Port in MSHV: Extras → Einstellungen → Netzwerk.<br>"
             "Falls WSJT-X gleichzeitig läuft, einen anderen Port verwenden (z.B. 2238).</small>"
@@ -318,9 +381,9 @@ class ConfigDialog(QDialog):
         w = QWidget()
         layout = QVBoxLayout(w)
         layout.addWidget(QLabel(
-            "Hier koennen beliebige ADIF-Dateien hinzugefuegt werden.\n"
+            "Hier können beliebige ADIF-Dateien hinzugefügt werden.\n"
             "Modus 'Import': einmalig beim Start einlesen.\n"
-            "Modus 'Watch': laufend auf neue Eintraege pruefen."
+            "Modus 'Watch': laufend auf neue Einträge prüfen."
         ))
 
         self._adif_table = QTableWidget(0, 3)
@@ -1140,7 +1203,7 @@ class ConfigDialog(QDialog):
             "level": self._log_level.currentText(),
             "file":  self._text(self._log_file, "~/adif_hub.log"),
         }
-        return cfg
+        return _keep_unedited(self._cfg, cfg)
 
     def _on_test_wavelog(self) -> None:
         from PyQt6.QtCore import Qt

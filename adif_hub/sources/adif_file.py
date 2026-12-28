@@ -109,11 +109,18 @@ class AdifFileSource(BaseSource):
             self._end_loading()
 
         self._set_active()
+        missing = False
         while self._active:
             try:
                 if not self.file_path.exists():
+                    if not missing:
+                        missing = True
+                        self._set_error(f"Datei nicht gefunden: {self.file_path}")
                     time.sleep(self.poll_interval)
                     continue
+                if missing:
+                    missing = False
+                    self._set_active()
                 size = self.file_path.stat().st_size
                 if size < self._last_pos:
                     self._last_pos = 0

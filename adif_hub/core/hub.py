@@ -315,6 +315,9 @@ class AdifHub:
     def _dispatch(self, qso: QSO) -> None:
         _normalize_mode(qso)
         _repair_encoding(qso)
+        if qso._previous is not None:
+            _normalize_mode(qso._previous)
+            _repair_encoding(qso._previous)
         stored_qso, action = self.store.insert_or_merge(qso)
 
         if action == "skipped":

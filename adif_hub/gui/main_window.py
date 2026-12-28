@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import yaml
 from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer, QRectF, QSize, QEvent
-from PyQt6.QtGui import QAction, QColor, QPalette, QPainter
+from PyQt6.QtGui import QKeySequence, QShortcut, QAction, QColor, QPalette, QPainter
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QGroupBox, QTableWidget, QTableWidgetItem,
@@ -188,11 +188,11 @@ _CONFIG_PATH = Path.home() / ".config" / "adif_hub" / "config.yaml"
 # ---------------------------------------------------------------------------
 _COLUMN_CATEGORIES: list[tuple[str, list[tuple[str, str]]]] = [
     ("Core", [
-        ("Date",         "qso_date"),
-        ("Time On",      "time_on"),
-        ("Time Off",     "time_off"),
+        ("Datum",        "qso_date"),
+        ("Zeit",         "time_on"),
+        ("Ende",         "time_off"),
         ("Date Off",     "qso_date_off"),
-        ("Call",         "call"),
+        ("Rufzeichen",   "call"),
         ("Band",         "band"),
         ("Mode",         "mode"),
         ("Submode",      "submode"),
@@ -397,6 +397,9 @@ _SHORT_LABELS: dict[str, str] = {
     "wavelog_qso_upload_status": "WL",
 }
 
+_COLUMN_LABELS = {attr: label for _, cols in _COLUMN_CATEGORIES
+                  for label, attr in cols}
+
 _COL_WIDTHS: dict[str, int] = {
     "qso_date": 90,  "qso_date_off": 90,
     "time_on": 75,   "time_off": 75,
@@ -584,6 +587,13 @@ class MergeDialog(QDialog):
         keeper_row.addWidget(self._rb_keep_b)
         layout.addWidget(keeper_box)
 
+        if qso_a.call.upper() != qso_b.call.upper():
+            warning = QLabel(
+                f"⚠ Verschiedene Rufzeichen ({qso_a.call} und {qso_b.call}): "
+                "Das sind vermutlich zwei verschiedene Kontakte.")
+            warning.setStyleSheet("color:#ff8800; font-weight:bold;")
+            layout.addWidget(warning)
+
         layout.addWidget(QLabel(
             "Grau hinterlegte Zeilen sind Schlüsselfelder (immer aus dem behaltenen Datensatz).\n"
             "Bei abweichenden Werten die gewünschte Seite per Radio-Button wählen."
@@ -707,7 +717,7 @@ class MergeDialog(QDialog):
             va = _fmt(getattr(self._qso_a, f.name))
             vb = _fmt(getattr(self._qso_b, f.name))
             if va or vb:
-                label = f.name.replace("_", " ")
+                label = _COLUMN_LABELS.get(f.name, f.name.replace("_", " "))
                 result.append((f.name, label, va, vb))
 
         # Extra (non-standard) fields from either QSO
@@ -1222,15 +1232,21 @@ class MainWindow(QMainWindow):
         self._left_layout = QVBoxLayout(left)
         self._left_layout.setContentsMargins(0, 0, 0, 0)
         self._left_layout.setSpacing(4)
+        self._start_hint = QLabel(
+            "Noch keine Quelle eingeschaltet. Auf den Namen einer Quelle "
+            "klicken, um QSOs zu empfangen.")
+        self._start_hint.setWordWrap(True)
+        self._start_hint.setStyleSheet("color:#cc9900;")
+        self._left_layout.addWidget(self._start_hint)
 
-        src_box = QGroupBox("Inputs")
+        src_box = QGroupBox("Quellen")
         src_inner = QVBoxLayout(src_box)
         src_inner.setContentsMargins(4, 4, 4, 4)
         self._status_panel = SourceStatusPanel()
         src_inner.addWidget(self._status_panel)
         self._left_layout.addWidget(src_box)
 
-        out_box = QGroupBox("Outputs")
+        out_box = QGroupBox("Ausgaben")
         out_inner = QVBoxLayout(out_box)
         out_inner.setContentsMargins(4, 4, 4, 4)
         self._output_panel = SourceStatusPanel()
@@ -1317,9 +1333,12 @@ class MainWindow(QMainWindow):
         self._badge_delegate.source_col = next(
             (i for i, (_, a) in enumerate(self._active_cols) if a == "_source"), -1)
         right_layout.addWidget(self._table)
+        delete_key = QShortcut(QKeySequence(Qt.Key.Key_Delete), self._table)
+        delete_key.setContext(Qt.ShortcutContext.WidgetShortcut)
+        delete_key.activated.connect(self._delete_selected)
 
         toolbar = QHBoxLayout()
-        self._clear_btn = QPushButton("Clear log")
+        self._clear_btn = QPushButton("Anzeige leeren")
         self._clear_btn.clicked.connect(self._on_clear)
         toolbar.addWidget(self._clear_btn)
         self._clear_db_btn = QPushButton("Datenbank leeren…")
@@ -1480,19 +1499,19 @@ class MainWindow(QMainWindow):
         bar = self.menuBar()
 
         # File menu
-        file_menu = bar.addMenu("&File")
-        cfg_action = QAction("&Configure…", self)
+        file_menu = bar.addMenu("&Datei")
+        cfg_action = QAction("&Konfigurieren…", self)
         cfg_action.setShortcut("Ctrl+,")
         cfg_action.triggered.connect(self._on_configure)
         file_menu.addAction(cfg_action)
         file_menu.addSeparator()
-        quit_action = QAction("&Quit", self)
+        quit_action = QAction("&Beenden", self)
         quit_action.setShortcut("Ctrl+Q")
         quit_action.triggered.connect(self.close)
         file_menu.addAction(quit_action)
 
         # View menu
-        view_menu = bar.addMenu("&View")
+        view_menu = bar.addMenu("&Ansicht")
         cols_action = QAction("&Spalten auswählen…", self)
         cols_action.setShortcut("Ctrl+Shift+C")
         cols_action.triggered.connect(self._on_select_columns)
@@ -1512,17 +1531,17 @@ class MainWindow(QMainWindow):
         self._show_sidebar(sidebar_action.isChecked())
 
         # Sources menu
-        src_menu = bar.addMenu("&Sources")
-        start_all = QAction("Start &all", self)
+        src_menu = bar.addMenu("&Quellen")
+        start_all = QAction("Alle Quellen &starten", self)
         start_all.triggered.connect(self._on_start_all_sources)
         src_menu.addAction(start_all)
-        stop_all = QAction("Stop a&ll", self)
+        stop_all = QAction("Alle Quellen s&toppen", self)
         stop_all.triggered.connect(self._on_stop_all_sources)
         src_menu.addAction(stop_all)
 
         # Tools menu
-        tools_menu = bar.addMenu("&Tools")
-        export_now_action = QAction("Lokale Outputs jetzt &schreiben", self)
+        tools_menu = bar.addMenu("&Werkzeuge")
+        export_now_action = QAction("Lokale Ausgaben jetzt &schreiben", self)
         export_now_action.setShortcut("Ctrl+E")
         export_now_action.setToolTip(
             "ADIF- und UAAC-Dateien sofort schreiben (auch im manuellen Modus)")
@@ -1572,10 +1591,6 @@ class MainWindow(QMainWindow):
         qlog_backup_action.triggered.connect(self._on_export_all_to_qlog_backup)
         tools_menu.addAction(qlog_backup_action)
 
-        qlog_no_backup_action = QAction("Alle QSOs → QLog schreiben (ohne Backup)…", self)
-        qlog_no_backup_action.triggered.connect(self._on_export_all_to_qlog)
-        tools_menu.addAction(qlog_no_backup_action)
-
         # Sync menu
         sync_menu = bar.addMenu("&Sync")
         sync_now_action = QAction("&Jetzt synchronisieren…", self)
@@ -1585,7 +1600,7 @@ class MainWindow(QMainWindow):
         sync_menu.addAction(sync_now_action)
 
         # Help menu
-        help_menu = bar.addMenu("&Help")
+        help_menu = bar.addMenu("&Hilfe")
         hilfe_action = QAction("&Bedienungsanleitung…", self)
         hilfe_action.setShortcut("F1")
         hilfe_action.triggered.connect(self._on_show_help)
@@ -1607,7 +1622,7 @@ class MainWindow(QMainWindow):
         auto_update_action.toggled.connect(self._set_auto_update_check)
         help_menu.addAction(auto_update_action)
         help_menu.addSeparator()
-        about_action = QAction("&About", self)
+        about_action = QAction("Ü&ber ADIF Hub", self)
         about_action.triggered.connect(self._on_about)
         help_menu.addAction(about_action)
 
@@ -1623,11 +1638,11 @@ class MainWindow(QMainWindow):
         self._tray.setToolTip("ADIF Hub")
 
         tray_menu = QMenu()
-        show_action = QAction("Show", self)
+        show_action = QAction("Anzeigen", self)
         show_action.triggered.connect(self.show)
         tray_menu.addAction(show_action)
         tray_menu.addSeparator()
-        quit_tray = QAction("Quit", self)
+        quit_tray = QAction("Beenden", self)
         quit_tray.triggered.connect(self.close)
         tray_menu.addAction(quit_tray)
 
@@ -1682,6 +1697,8 @@ class MainWindow(QMainWindow):
         """Show all sources/outputs and start the ones enabled in *ui_cfg*."""
         enabled_sources = set(ui_cfg.get("enabled_sources", []))
         enabled_outputs = set(ui_cfg.get("enabled_outputs", []))
+        self._start_hint.setVisible(
+            not any(s.source_id in enabled_sources for s in self.sources))
 
         for source in self.sources:
             initially_enabled = source.source_id in enabled_sources
@@ -1769,7 +1786,8 @@ class MainWindow(QMainWindow):
             self._flush_pending()
             self._insert_rows([qso])
             self._table.scrollToTop()
-            self.statusBar().showMessage(f"Last: {qso}", 5000)
+            self.statusBar().showMessage(
+                f"Neues QSO: {qso.call}  {qso.band}  {qso.mode}", 5000)
         else:
             key = self._qso_key(qso)
             if key in self._row_by_key:
@@ -2100,7 +2118,7 @@ class MainWindow(QMainWindow):
                 val = getattr(qso, f.name)
                 if val is None or val == "":
                     continue
-                label = f.name.replace("_", " ")
+                label = _COLUMN_LABELS.get(f.name, f.name.replace("_", " "))
                 example = str(val)
                 if len(example) > 40:
                     example = example[:37] + "…"
@@ -2210,6 +2228,13 @@ class MainWindow(QMainWindow):
                 f"{len(to_clear)} Feld(er) bei {changed_count} QSO(s) gelöscht.",
                 4000)
 
+    def _delete_selected(self) -> None:
+        rows = sorted({i.row() for i in self._table.selectedIndexes()})
+        items = [self._table.item(r, 0) for r in rows]
+        qsos = [i.data(Qt.ItemDataRole.UserRole) for i in items if i]
+        if qsos:
+            self._delete_qsos(rows, qsos)
+
     def _delete_qsos(self, rows: list[int], qsos: list[QSO]) -> None:
         """Remove QSOs from the store and from the table."""
         from PyQt6.QtWidgets import QMessageBox
@@ -2218,7 +2243,10 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self,
             "QSOs löschen",
-            f"{n} QSO{'s' if n != 1 else ''} unwiderruflich löschen?",
+            f"{n} QSO{'s' if n != 1 else ''} löschen? Das lässt sich nicht "
+            "rückgängig machen.\n\nBeim erneuten Einlesen der Logs werden "
+            "gelöschte Kontakte nicht wieder übernommen. In den Logprogrammen "
+            "selbst bleiben sie stehen.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -2261,6 +2289,14 @@ class MainWindow(QMainWindow):
         self, row_a: int, qso_a: QSO, row_b: int, qso_b: QSO
     ) -> None:
         """Show MergeDialog for two selected QSOs, apply the result, delete the loser."""
+        # Row objects can be stale after merges: start from the stored data.
+        stored = {q._db_id: q for q in self.hub.store.get_by_ids(
+            [i for i in (qso_a._db_id, qso_b._db_id) if i is not None])}
+        if len(stored) != 2:
+            self.statusBar().showMessage(
+                "Zusammenführen nicht möglich: QSO nicht in der Datenbank", 6000)
+            return
+        qso_a, qso_b = stored[qso_a._db_id], stored[qso_b._db_id]
         dlg = MergeDialog(qso_a, qso_b, parent=self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
@@ -2290,10 +2326,8 @@ class MainWindow(QMainWindow):
                 if val is not None and val != "":
                     setattr(base_qso, fname, val)
 
-        # Persist updated base QSO (force-overwrite existing DB fields)
-        base_qso._from_update = True
-        base_qso._source = ""
-        updated_qso, _ = self.hub.store.insert_or_merge(base_qso)
+        # Persist the chosen values and remove the other record
+        updated_qso = self.hub.store.merge_records(base_qso, del_qso)
 
         # Refresh the keeper row in the table
         key_base = self._qso_key(base_qso)
@@ -2303,10 +2337,6 @@ class MainWindow(QMainWindow):
             item0 = self._table.item(self._row_by_key[key_base], 0)
             if item0:
                 item0.setData(Qt.ItemDataRole.UserRole, updated_qso)
-
-        # Delete the dropped QSO from DB
-        if del_qso._db_id is not None:
-            self.hub.store.delete([del_qso._db_id])
 
         # Remove from internal state
         del_key = self._qso_key(del_qso)
@@ -2439,10 +2469,20 @@ class MainWindow(QMainWindow):
     def _on_status_changed(self, source_id: str,
                            status: SourceStatus, detail: str) -> None:
         self._status_panel.update_source(source_id, status, detail)
+        if status == SourceStatus.ERROR and detail:
+            self._show_error(self.sources, "source_id", source_id, detail)
 
     def _on_output_status_changed(self, output_id: str,
                                   status: SourceStatus, detail: str) -> None:
         self._output_panel.update_source(output_id, status, detail)
+        if status == SourceStatus.ERROR and detail:
+            self._show_error(self.outputs, "output_id", output_id, detail)
+
+    def _show_error(self, items: list, attr: str, item_id: str,
+                    detail: str) -> None:
+        name = next((i.label for i in items if getattr(i, attr) == item_id),
+                    item_id)
+        self.statusBar().showMessage(f"{name}: {detail}", 15000)
 
     def _on_export_now(self) -> None:
         """Trigger write_now() on all local file outputs (Ctrl+E)."""
@@ -2457,7 +2497,7 @@ class MainWindow(QMainWindow):
                 "Exportiert: " + ", ".join(triggered), 4000)
         else:
             self.statusBar().showMessage(
-                "Keine lokalen Datei-Outputs aktiv", 3000)
+                "Keine lokalen Datei-Ausgaben aktiv", 3000)
 
     def _on_clear(self) -> None:
         self._table.setRowCount(0)
@@ -2854,12 +2894,32 @@ class MainWindow(QMainWindow):
         from .config_dialog import ConfigDialog
         dlg = ConfigDialog(self._config, parent=self)
         if dlg.exec():
+            old = self._config
             self._config = dlg.get_config()
+            self._enable_new_sources(old, self._config)
             self._save_config()
             # Apply new log level immediately (no restart needed)
             from main import setup_logging
             setup_logging(self._config)
             self._apply_config(self._config)
+
+    @staticmethod
+    def _enable_new_sources(old: dict, new: dict) -> None:
+        """Switch on the sources that were just activated in the dialog.
+
+        Outputs stay off: switching one on may start uploading right away.
+        """
+        def activated(cfg: dict) -> set[str]:
+            sources = cfg.get("sources") or {}
+            ids = {name for name, value in sources.items()
+                   if isinstance(value, dict) and value.get("enabled")}
+            ids |= {f"adif:{Path(e['path']).name}"
+                    for e in sources.get("adif_files") or []
+                    if e.get("enabled", True) and e.get("path")}
+            return ids
+
+        enabled = new.setdefault("ui", {}).setdefault("enabled_sources", [])
+        enabled.extend(sorted(activated(new) - activated(old) - set(enabled)))
 
     def _on_start_all_sources(self) -> None:
         for src in self.sources:
@@ -2873,9 +2933,6 @@ class MainWindow(QMainWindow):
 
     def _on_export_all_to_qlog_backup(self) -> None:
         self._export_all_to_qlog(do_backup=True)
-
-    def _on_export_all_to_qlog(self) -> None:
-        self._export_all_to_qlog(do_backup=False)
 
     def _export_all_to_qlog(self, do_backup: bool) -> None:
         """Write all QSOs from the hub store to QLog with optional backup."""
@@ -2894,8 +2951,10 @@ class MainWindow(QMainWindow):
 
         confirm = QMessageBox.question(
             self, "Alle QSOs → QLog",
-            f"{n} QSO(s) in\n{db_path}\nschreiben ({label})?",
+            f"{n} QSO(s) in\n{db_path}\nschreiben ({label})?\n\n"
+            "Bitte QLog vorher beenden.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         )
         if confirm != QMessageBox.StandardButton.Yes:
             return
@@ -3063,9 +3122,11 @@ class MainWindow(QMainWindow):
         QMessageBox.about(
             self, "ADIF Hub",
             f"<b>ADIF Hub</b> v{__version__}<br>"
-            "Central aggregator for amateur radio logging sources.<br><br>"
-            "Sources: WSJT-X · FLdigi · CQRLOG · QLog · ADIF files · LoTW · eQSL<br>"
-            "Outputs: ADIF file · UDP feed · UAAC export · LoTW upload",
+            "Sammelt Funkkontakte aus Logprogrammen und Online-Diensten.<br><br>"
+            "Quellen: WSJT-X · MSHV · FLdigi · QLog · Log4OM · CQRLOG · ADIF-Dateien "
+            "· LoTW · eQSL · QRZ.com · Wavelog<br>"
+            "Ausgaben: ADIF-Datei · UDP · UAAC · LoTW · Wavelog · QRZ.com · "
+            "HamQTH · HRDLog.net",
         )
 
     def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
@@ -3086,6 +3147,8 @@ class MainWindow(QMainWindow):
         else:
             if item_id in lst:
                 lst.remove(item_id)
+        if key == "enabled_sources":
+            self._start_hint.setVisible(not lst)
         self._save_config()
 
     def _save_config(self) -> None:

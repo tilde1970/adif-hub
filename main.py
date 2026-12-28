@@ -200,6 +200,13 @@ def main() -> None:
     app.setApplicationName("ADIF Hub")
     app.setOrganizationName("Ham Radio")
 
+    # German texts for Qt's own buttons (OK, Abbrechen, Ja, Nein …)
+    from PyQt6.QtCore import QLibraryInfo, QTranslator
+    translator = QTranslator(app)
+    if translator.load("qtbase_de", QLibraryInfo.path(
+            QLibraryInfo.LibraryPath.TranslationsPath)):
+        app.installTranslator(translator)
+
     _t = _time.monotonic()
     from adif_hub.resources.icon import make_icon
     app.setWindowIcon(make_icon(256))

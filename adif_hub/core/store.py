@@ -223,6 +223,53 @@ def _is_status_field(name: str) -> bool:
     return name.endswith(("_sent", "_rcvd", "_upload_status", "_download_status"))
 
 
+def _is_downgrade(current, value: str) -> bool:
+    """True if *value* would take back a QSL/upload status.
+
+    Logbooks report "N" as their default, so it must not replace a
+    confirmation. "M" (modified) and "I" (ignore) are deliberate settings.
+    """
+    old = _STATUS_RANK.get(str(current or "").upper())
+    new = _STATUS_RANK.get(value.upper())
+    if old is None or new is None or value.upper() in ("M", "I"):
+        return False
+    return new < old
+
+
+def _separate_contacts(a: dict, b: dict) -> bool:
+    """True if two rows were clearly made under different circumstances.
+
+    A different own callsign, own locator (4 characters), satellite or
+    propagation mode means two contacts, even at the same time. A value
+    missing on one side says nothing.
+    """
+    for name, length in (("station_callsign", None), ("my_gridsquare", 4),
+                         ("sat_name", None), ("prop_mode", None)):
+        one = str(a.get(name) or "").upper()[:length]
+        two = str(b.get(name) or "").upper()[:length]
+        if one and two and one != two:
+            return True
+    return False
+
+
+def _seconds_apart(a: dict, b: dict) -> float:
+    """Time between two rows; rows without a time sort last."""
+    try:
+        one, two = (datetime.strptime(
+            r["qso_date"] + r["time_on"].ljust(6, "0"), "%Y%m%d%H%M%S")
+            for r in (a, b))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return float("inf")
+    return abs((one - two).total_seconds())
+
+
+def _closest_match(rows, qso: "QSO") -> dict | None:
+    """The row nearest in time that can be the same contact as *qso*."""
+    wanted = _qso_to_row(qso)
+    matches = [dict(r) for r in rows if not _separate_contacts(dict(r), wanted)]
+    return min(matches, key=lambda r: _seconds_apart(r, wanted), default=None)
+
+
 def _fill_from_catchup(existing: dict, incoming: QSO) -> bool:
     """Take over what a re-read source log adds to a known record.
 
@@ -257,8 +304,8 @@ def _merge_into(existing: dict, incoming: QSO,
     """Merge incoming QSO fields into existing row dict.
 
     Rules (evaluated in order for each field):
-      1. _ALWAYS_UPDATE    → latest non-empty value always wins
-      2. _LONGER_WINS      → longer string wins (6-char grid > 4-char)
+      1. _ALWAYS_UPDATE    → latest non-empty value wins, status is never taken back
+      2. _LONGER_WINS      → a more precise locator of the same place wins
       3. _PRIORITY_FIELDS  → higher-tier source overwrites; same/lower fills empty
                              (mode also upgrades generic → specific regardless of tier)
       4. Identity fields   → never overwritten (call, band, dates)
@@ -295,12 +342,18 @@ def _merge_into(existing: dict, incoming: QSO,
         current = existing.get(name)
 
         if name in _ALWAYS_UPDATE:
-            if current != str_val:
+            if current != str_val and not (
+                    _is_status_field(name) and _is_downgrade(current, str_val)):
                 existing[name] = str_val
                 changed = True
 
         elif name in _LONGER_WINS:
-            if not current or len(str_val) > len(str(current)):
+            old, new = str(current or "").upper(), str_val.upper()
+            # A longer locator only refines the same place. A different one
+            # needs a better source or a user edit.
+            if (not old or (new.startswith(old) and new != old)
+                    or ((higher_priority or is_update)
+                        and not old.startswith(new))):
                 existing[name] = str_val
                 changed = True
 
@@ -317,8 +370,8 @@ def _merge_into(existing: dict, incoming: QSO,
                 changed = True
 
         elif name in _PRIORITY_FIELDS:
-            if higher_priority:
-                # More authoritative source: overwrite even non-empty values.
+            if higher_priority or is_update:
+                # More authoritative source or a user edit: overwrite even non-empty values.
                 if current != str_val:
                     existing[name] = str_val
                     changed = True
@@ -536,6 +589,12 @@ class QsoStore:
         self._migrate_source_names()
         self._migrate_priorities()
         self._migrate_mfsk16()
+        self._migrate_qsl_dates()
+        with self._lock:
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS deleted "
+                "(call TEXT, band TEXT, mode TEXT, qso_date TEXT, minute TEXT)")
+            self._conn.commit()
 
     # ------------------------------------------------------------------
     # Public API
@@ -556,8 +615,12 @@ class QsoStore:
         incoming_tier = _source_tier(qso._source or "")
 
         with self._lock:
+            if qso._previous is not None:
+                self._follow_edit(qso._previous, qso)
             duplicate = self._find_duplicate(qso)
             if duplicate is None:
+                if self._was_deleted(qso):
+                    return qso, "skipped"
                 self._insert(qso, tier=incoming_tier)
                 return qso, "inserted"
 
@@ -587,6 +650,69 @@ class QsoStore:
                     "SELECT * FROM qsos WHERE id=?", (row_id,)
                 ).fetchone()
             ), "duplicate"
+
+    def _follow_edit(self, previous: QSO, qso: QSO) -> None:
+        """Move the record along when call, band or time were corrected.
+
+        Caller holds _lock.
+        """
+        old, new = _qso_to_row(previous), _qso_to_row(qso)
+        names = ("call", "band", "qso_date", "time_on")
+        changes = {n: new.get(n) for n in names
+                   if new.get(n) and new.get(n) != old.get(n)}
+        if not changes:
+            return
+        found = self._find_duplicate(previous)
+        if found is None:
+            return
+        self._remember_deleted(found[1])   # the wrong entry must not return
+        self._write_columns(found[0], changes)
+
+    def _remember_deleted(self, row: dict) -> None:
+        """Note a removed contact so a re-read log does not bring it back."""
+        self._conn.execute(
+            "INSERT INTO deleted (call, band, mode, qso_date, minute) "
+            "VALUES (?,?,?,?,?)", self._deleted_key(row))
+
+    @staticmethod
+    def _deleted_key(row: dict) -> tuple:
+        return ((row.get("call") or "").upper(), (row.get("band") or "").lower(),
+                _mode_key(row.get("mode")), row.get("qso_date") or "",
+                (row.get("time_on") or "")[:4])
+
+    def _was_deleted(self, qso: QSO) -> bool:
+        key = self._deleted_key(_qso_to_row(qso))
+        where = "call=? AND band=? AND mode=? AND qso_date=? AND minute=?"
+        if not self._conn.execute(
+                f"SELECT 1 FROM deleted WHERE {where}", key).fetchone():
+            return False
+        # A contact logged right now by the radio software is a new one.
+        if qso._live and (qso._source or "").lower() in ("wsjtx", "wsjt-x", "mshv"):
+            self._conn.execute(f"DELETE FROM deleted WHERE {where}", key)
+            self._conn.commit()
+            return False
+        return True
+
+    def merge_records(self, keeper: QSO, dropped: QSO) -> QSO:
+        """Store the user's merge result in *keeper*'s row and remove *dropped*."""
+        with self._lock:
+            old = self._conn.execute(
+                "SELECT * FROM qsos WHERE id=?", (keeper._db_id,)).fetchone()
+            if old is None:
+                raise LookupError(f"QSO nicht mehr in der Datenbank: {keeper}")
+            columns = {k: v for k, v in _qso_to_row(keeper).items()
+                       if not k.startswith("_") or k == "_extra"}
+            sources = [p for q in (old["_source"], dropped._source)
+                       for p in (q or "").split("+") if p]
+            columns["_source"] = "+".join(dict.fromkeys(sources))
+            columns["_merged"] = int(old["_merged"] or 0) + 1
+            self._write_columns(keeper._db_id, columns)
+            result = _row_to_qso(self._conn.execute(
+                "SELECT * FROM qsos WHERE id=?", (keeper._db_id,)).fetchone())
+        # outside the lock: delete() takes it itself
+        if dropped._db_id is not None and dropped._db_id != keeper._db_id:
+            self.delete([dropped._db_id])
+        return result
 
     def _write_columns(self, row_id: int, columns: dict) -> None:
         """Update columns without counting it as a merge (caller holds _lock)."""
@@ -687,7 +813,8 @@ class QsoStore:
                 self._read_cache_inflight.pop(cache_key, None)
             event.set()
 
-    def find_existing(self, qso: QSO) -> QSO | None:
+    def find_existing(self, qso: QSO,
+                      window_s: int | None = None) -> QSO | None:
         """Return the stored QSO matching *qso* by the dedup key, or None.
 
         Uses the read connection — never blocks writers.
@@ -695,6 +822,7 @@ class QsoStore:
         """
         if not qso.call or not qso.qso_date:
             return None
+        window = window_s or self.time_window_s
         date_val = qso.qso_date
         date_str = date_val.strftime("%Y%m%d") if hasattr(date_val, "strftime") else str(date_val)[:8]
         generic_list = ",".join(f"'{m}'" for m in _GENERIC_MODES)
@@ -708,8 +836,8 @@ class QsoStore:
             else:
                 from datetime import datetime as _dt
                 dt = _dt.strptime(f"{date_str}{str(time_val).replace(':','')[:6]:0<6}", "%Y%m%d%H%M%S")
-            lo = (dt - timedelta(seconds=self.time_window_s)).strftime("%Y%m%d%H%M%S")
-            hi = (dt + timedelta(seconds=self.time_window_s)).strftime("%Y%m%d%H%M%S")
+            lo = (dt - timedelta(seconds=window)).strftime("%Y%m%d%H%M%S")
+            hi = (dt + timedelta(seconds=window)).strftime("%Y%m%d%H%M%S")
             time_clause = "(time_on IS NOT NULL AND (qso_date || time_on) BETWEEN ? AND ?) OR (time_on IS NULL AND qso_date = ?)"
             time_params = (lo, hi, date_str)
         else:
@@ -729,7 +857,8 @@ class QsoStore:
                 """,
                 (qso.call,) + band_params + (_mode_key(qso.mode), qso.mode) + time_params,
             ).fetchall()
-        return _row_to_qso(rows[0]) if rows else None
+        match = _closest_match(rows, qso)
+        return _row_to_qso(match) if match else None
 
     def get_by_ids(self, db_ids: list[int]) -> list[QSO]:
         """Return fresh QSO objects for the given primary keys (preserves order)."""
@@ -749,6 +878,10 @@ class QsoStore:
             return 0
         placeholders = ",".join("?" * len(db_ids))
         with self._lock:
+            for row in self._conn.execute(
+                    f"SELECT * FROM qsos WHERE id IN ({placeholders})",
+                    db_ids).fetchall():
+                self._remember_deleted(dict(row))
             cur = self._conn.execute(
                 f"DELETE FROM qsos WHERE id IN ({placeholders})", db_ids
             )
@@ -802,6 +935,7 @@ class QsoStore:
         """Delete all QSOs from the store (irreversible)."""
         with self._lock:
             self._conn.execute("DELETE FROM qsos")
+            self._conn.execute("DELETE FROM deleted")
             self._conn.execute("DELETE FROM sqlite_sequence WHERE name='qsos'")
             self._conn.commit()
             self._invalidate_read_cache()
@@ -877,7 +1011,8 @@ class QsoStore:
                     # Rows are sorted: once call/band/mode/date differ we stop.
                     if not self._same_identity(keep_row, dict(raw_b)):
                         break
-                    if not self._within_window(keep_row, dict(raw_b)):
+                    if (not self._within_window(keep_row, dict(raw_b))
+                            or _separate_contacts(keep_row, dict(raw_b))):
                         continue
                     # Merge raw_b into keep_row
                     dup_qso = _row_to_qso(raw_b)
@@ -962,7 +1097,8 @@ class QsoStore:
                         "AND UPPER(call)=UPPER(?) AND UPPER(band)=UPPER(?) "
                         "AND qso_date=?",
                         (row["call"], row["band"], row["qso_date"])).fetchall():
-                    if not self._within_window(dict(twin), dict(row)):
+                    if (not self._within_window(dict(twin), dict(row))
+                            or _separate_contacts(dict(twin), dict(row))):
                         continue
                     merged, _ = _merge_into(dict(twin), _row_to_qso(row))
                     merged["mode"] = "FT4"
@@ -976,6 +1112,34 @@ class QsoStore:
             if removed:
                 log.info("Store: %d doppelte MFSK16-Zeile(n) mit FT4 zusammengeführt",
                          removed)
+
+    def _migrate_qsl_dates(self) -> None:
+        """One-time: QSLRDATE/QSLSDATE used to end up in the unknown fields."""
+        with self._lock:
+            if self._conn.execute("PRAGMA user_version").fetchone()[0] >= 3:
+                return
+            for row in self._conn.execute(
+                    "SELECT * FROM qsos WHERE _extra LIKE '%qsl_date=%' "
+                    "OR _extra LIKE '%qslrdate=%' "
+                    "OR _extra LIKE '%qslsdate=%'").fetchall():
+                qso = _row_to_qso(row)
+                received = qso.extra.pop("qslrdate", "")
+                sent = qso.extra.pop("qslsdate", "")
+                if not received and not sent:
+                    continue
+                changes = {"_extra": "|".join(
+                    f"{k}={v}" for k, v in qso.extra.items()) or None}
+                # Without paper-QSL status the dates belong to LoTW.
+                if received:
+                    if qso.qsl_rcvd.upper() == "Y":
+                        changes["qsl_rdate"] = qso.qsl_rdate or received
+                    elif qso.lotw_qsl_rcvd.upper() in ("Y", "V"):
+                        changes["lotw_qslrdate"] = qso.lotw_qslrdate or received
+                if sent and qso.qsl_sent.upper() == "Y":
+                    changes["qsl_sdate"] = qso.qsl_sdate or sent
+                self._write_columns(row["id"], changes)
+            self._conn.execute("PRAGMA user_version = 3")
+            self._conn.commit()
 
     def _migrate_source_names(self) -> None:
         """Normalise legacy filename-based _source values to proper labels.
@@ -1088,21 +1252,20 @@ class QsoStore:
             (qso.call,) + band_params + (_mode_key(qso.mode), qso.mode) + time_params,
         ).fetchall()
 
-        if rows:
-            r = rows[0]
-            return r["id"], dict(r)
-        return None
+        match = _closest_match(rows, qso)
+        return (match["id"], match) if match else None
 
     def _insert(self, qso: QSO, tier: int = _DEFAULT_TIER) -> None:
         row = _qso_to_row(qso)
         row["_priority"] = tier
         cols = ", ".join(f'"{k}"' for k in row.keys())
         placeholders = ", ".join("?" for _ in row)
-        self._conn.execute(
+        cur = self._conn.execute(
             f"INSERT INTO qsos ({cols}) VALUES ({placeholders})",
             list(row.values()),
         )
         self._conn.commit()
+        qso._db_id = cur.lastrowid
         self._invalidate_read_cache()
 
     def _update(self, row_id: int, row: dict) -> None:

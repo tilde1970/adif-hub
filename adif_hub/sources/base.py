@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import threading
 import time
@@ -58,7 +59,11 @@ class BaseSource(ABC):
         except Exception as exc:
             if self.loads_history:
                 self._end_loading()
-            self._set_status(SourceStatus.ERROR, str(exc))
+            detail = str(exc)
+            if isinstance(exc, OSError) and exc.errno == errno.EADDRINUSE:
+                detail = ("Port ist belegt. Läuft ein anderes Programm darauf "
+                          "(z. B. GridTracker oder JTAlert)?")
+            self._set_status(SourceStatus.ERROR, detail)
             log.exception("Failed to start source %s", self.source_id)
 
     def stop(self) -> None:

@@ -46,7 +46,7 @@ Das Hauptfenster ist in drei Bereiche aufgeteilt:
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│  Menüleiste  (Datei | Werkzeuge | Sync | Hilfe)         │
+│  Menüleiste  (Datei | Ansicht | Quellen | … | Hilfe)    │
 ├──────────────┬──────────────────────────────────────────┤
 │ Quellen      │                                          │
 │ (Sources)    │         QSO-Tabelle                      │
@@ -66,13 +66,19 @@ Das Splitter-Trennstück zwischen Panel und Tabelle ist mit der Maus verschiebba
 |------|---------|---------|
 | Datei | Konfigurieren… | Konfigurationsdialog öffnen |
 | Datei | Beenden | Programm beenden |
-| Werkzeuge | Spalten… | Tabellenspalten auswählen und anordnen |
-| Werkzeuge | Lokale Outputs jetzt schreiben | ADIF/UAAC sofort schreiben (`Strg+E`) |
-| Werkzeuge | Alle Quellen starten | Alle Quellen aktivieren |
-| Werkzeuge | Alle Quellen stoppen | Alle Quellen deaktivieren |
+| Ansicht | Spalten auswählen… | Tabellenspalten auswählen und anordnen |
+| Ansicht | Suchen… | In das Suchfeld springen |
+| Ansicht | Seitenleiste anzeigen | Quellen und Ausgaben ein-/ausblenden |
+| Quellen | Alle Quellen starten / stoppen | Alle Quellen ein- oder ausschalten |
+| Werkzeuge | Lokale Ausgaben jetzt schreiben | ADIF/UAAC sofort schreiben (`Strg+E`) |
+| Werkzeuge | Datenbank neu aufbauen… | Siehe unten |
+| Werkzeuge | Wartende Uploads… | Siehe unten |
+| Werkzeuge | Alle QSOs → QLog schreiben (mit Backup)… | Ganzen Bestand nach QLog übertragen |
 | Sync | Jetzt synchronisieren | Peer-Sync auslösen (`Strg+Shift+S`) |
+| Hilfe | Bedienungsanleitung… | Diese Hilfe (`F1`) |
 | Hilfe | Log anzeigen… | Log-Viewer öffnen (`Strg+L`) |
-| Hilfe | Über… | Versionsinformation |
+| Hilfe | Nach Updates suchen… | Neue Version suchen |
+| Hilfe | Über ADIF Hub | Versionsinformation |
 
 ---
 
@@ -104,7 +110,7 @@ Das linke Panel zeigt alle konfigurierten Quellen und Ausgaben als kompakte Zeil
 
 ### Quelle ein- und ausschalten
 
-Klick auf die Namens-Schaltfläche schaltet die Quelle ein oder aus. Der Zustand wird beim Beenden gespeichert und beim nächsten Start wiederhergestellt.
+Klick auf den Namen schaltet die Quelle ein (☑) oder aus (☐). Wer eine Quelle im Konfigurationsdialog neu aktiviert, hat sie damit auch eingeschaltet; Ausgaben werden immer von Hand eingeschaltet. Der Zustand wird beim Beenden gespeichert und beim nächsten Start wiederhergestellt.
 
 ### Zeitstempel
 
@@ -132,7 +138,7 @@ Online-Quellen werden nach dem ersten Abruf **gedrosselt**: nach einem erfolgrei
 
 Kürzel der schmalen Spalten (S = gesendet, R = empfangen): `CQ` CQ-Zone, `ITU` ITU-Zone, `QSS`/`QSR` QSL, `LoS`/`LoR` LoTW, `eQS`/`eQR` eQSL, `DCS`/`DCR` DCL, `CL` ClubLog, `HRD` HRDLog, `QRZ` QRZ.com Upload, `QRZd` QRZ.com Download, `HQTH` HamQTH, `WL` Wavelog. Der volle Name erscheint beim Überfahren mit der Maus. Ebenso zeigen abgeschnittene Zellen in Name, QTH, Country und Comment ihren ganzen Inhalt.
 
-Welche Spalten angezeigt werden, ist über **Werkzeuge → Spalten…** (`Strg+Shift+C`) einstellbar. Standardmäßig sichtbar sind: Datum, Zeit, Rufzeichen, Band, Mode, Name, QTH, Grid, Source.
+Welche Spalten angezeigt werden, ist über **Ansicht → Spalten auswählen…** (`Strg+Shift+C`) einstellbar. Standardmäßig sichtbar sind: Datum, Zeit, Rufzeichen, Band, Mode, Name, QTH, Grid, Source.
 
 Spalten sind per Drag & Drop im Tabellenkopf umsortierbar. Breiten werden automatisch gespeichert; schmaler als ihre Überschrift lässt sich eine Spalte nicht ziehen.
 
@@ -210,11 +216,13 @@ Rechtsklick auf eine oder mehrere markierte Tabellenzeilen öffnet das Kontextme
 
 | Eintrag | Funktion |
 |---------|---------|
+| Via UDP senden | QSO erneut an den UDP-Feed schicken |
 | Felder löschen… | Dialog zum Leeren einzelner Felder |
 | In QLog schreiben | QSO direkt in QLog-Datenbank exportieren |
 | Rufzeichen nachschlagen → QRZ.com | Fehlende Felder aus QRZ.com-XML-API befüllen |
 | Rufzeichen nachschlagen → HamQTH | Fehlende Felder aus HamQTH-XML-API befüllen |
-| QSO löschen | QSO aus der Datenbank entfernen (nicht rückgängig machbar) |
+| Rufzeichen nachschlagen → QRZ.ru | Ohne Zugangsdaten nachschlagen |
+| Löschen | QSO aus der Datenbank entfernen (nicht rückgängig machbar) |
 
 ### Zwei QSOs ausgewählt
 
@@ -240,6 +248,18 @@ Wenn genau zwei Zeilen ausgewählt sind, öffnet „Zeilen zusammenführen…" e
 - **Felder**: Für jeden unterschiedlichen Feldwert können Radio-Buttons zwischen QSO A und QSO B wählen
 - Nach Bestätigung wird das nicht-gewählte QSO gelöscht
 
+Haben die beiden QSOs verschiedene Rufzeichen, warnt der Dialog.
+
+### Wann gelten zwei QSOs als dasselbe?
+
+Gleiches Rufzeichen, Band und Mode innerhalb von zwei Minuten. Unterscheiden sich eigenes Rufzeichen, eigener Locator (erste 4 Zeichen), Satellit oder Ausbreitungsart, bleiben es zwei Kontakte.
+
+Korrekturen in QLog (auch Rapport, Frequenz, Locator, und bei laufendem Hub das Rufzeichen) übernimmt der Hub. Ein Status wie LoTW `Y` wird dabei nie auf `N` zurückgesetzt.
+
+### Gelöschte QSOs
+
+Gelöschte Kontakte übernimmt der Hub beim erneuten Einlesen der Logs nicht wieder. „Datenbank leeren“ vergisst diese Merkliste. Wird derselbe Kontakt in WSJT-X oder MSHV neu geloggt, ist er wieder da.
+
 ### Rufzeichen-Lookup
 
 Für den QRZ.com-Lookup werden **Benutzername und Passwort** (nicht der Logbuch-API-Key!) benötigt — unter *Konfigurieren → QRZ.com Logbook → Benutzername/Passwort*.
@@ -258,10 +278,13 @@ Der Lookup befüllt **nur leere Felder** — bestehende Werte werden nicht über
 | `Strg+L` | Log-Viewer öffnen |
 | `Strg+Shift+C` | Spalten-Auswahldialog öffnen |
 | `F9` | Seitenleiste (Inputs/Outputs) ein-/ausblenden |
+| `Strg+Shift+S` | Peer-Sync jetzt auslösen |
+| `Strg+A` | Alle Tabellenzeilen auswählen |
+| `Entf` | Ausgewählte QSOs löschen (mit Bestätigung) |
 
 ### Falsch kodierte Einträge in QLog reparieren
 
-**Tools → QLog: falsch kodierte Einträge suchen** zeigt falsch dargestellte Umlaute und Sonderzeichen mit Vorher und Nachher. Geändert wird nur, was angehakt ist; vorher legt der Hub eine Sicherung neben der `qlog.db` an. Bitte QLog dafür beenden. QLog markiert geänderte QSOs bei manchen Online-Diensten als „geändert“.
+**Werkzeuge → QLog: falsch kodierte Einträge suchen** zeigt falsch dargestellte Umlaute und Sonderzeichen mit Vorher und Nachher. Geändert wird nur, was angehakt ist; vorher legt der Hub eine Sicherung neben der `qlog.db` an. Bitte QLog dafür beenden. QLog markiert geänderte QSOs bei manchen Online-Diensten als „geändert“.
 
 **Abgeschnittene Werte** in diesen Listen lassen sich per Doppelklick auf „Nachher“ von Hand ändern oder per Rechtsklick online nachschlagen (Name, QTH, Grid; auch für mehrere markierte Zeilen). Die Dienste liefern die heutigen Angaben.
 
@@ -270,13 +293,13 @@ Der Lookup befüllt **nur leere Felder** — bestehende Werte werden nicht über
 Dafür braucht es ein **v2-Token** (beginnt mit `wl2_`, Rechte `qso:read` und `qso:write`), einzutragen unter *Konfiguration → Wavelog → v2-Token*. Upload und Abruf nutzen weiter den normalen API-Key.
 
 - Rechtsklick → **In Wavelog aktualisieren**: überträgt Name, QTH und Grid der markierten QSOs.
-- **Tools → Wavelog: falsch kodierte Einträge suchen**: repariert falsch dargestellte Umlaute und Sonderzeichen.
+- **Werkzeuge → Wavelog: falsch kodierte Einträge suchen**: repariert falsch dargestellte Umlaute und Sonderzeichen.
 
 Geändert wird nur, was in der Vorher-Nachher-Liste angehakt ist. Die alten Werte stehen danach in `~/.local/share/adif_hub/backups/wavelog_vorher_….json`. Wavelog markiert geänderte QSOs für ClubLog und HRDLog als geändert, wie bei einer Bearbeitung in der Weboberfläche.
 
 ### Wartende Uploads
 
-**Tools → Wartende Uploads** zeigt, was noch nicht übertragen wurde, mit dem Grund. *Erneut versuchen* gilt für die markierten Zeilen, ohne Markierung für alle. LoTW, QRZ.com und HamQTH merken sich offene Uploads über den Neustart hinaus; bei Wavelog und HRDLog erscheinen nur Fehlschläge seit dem Programmstart. Von einem Dienst endgültig abgelehnte QSOs werden nicht erneut versucht und erscheinen nicht.
+**Werkzeuge → Wartende Uploads** zeigt, was noch nicht übertragen wurde, mit dem Grund. *Erneut versuchen* gilt für die markierten Zeilen, ohne Markierung für alle. LoTW, QRZ.com und HamQTH merken sich offene Uploads über den Neustart hinaus; bei Wavelog und HRDLog erscheinen nur Fehlschläge seit dem Programmstart. Von einem Dienst endgültig abgelehnte QSOs werden nicht erneut versucht und erscheinen nicht.
 
 ### Sicherung und Neuaufbau
 
@@ -284,10 +307,7 @@ Der Hub sichert die Datenbank einmal täglich beim Start und vor „Datenbank le
 
 **Sicherung zurückspielen:** Hub beenden, die Sicherung als `~/.local/share/adif_hub/qsos.db` kopieren und die Dateien `qsos.db-wal` und `qsos.db-shm` löschen.
 
-**Tools → Datenbank neu aufbauen** sichert, leert und liest beim nächsten Start alle aktiven Quellen vollständig neu ein. Nichts wird erneut hochgeladen. Änderungen, die nur im Hub stehen, gehen verloren.
-| `Strg+Shift+S` | Peer-Sync jetzt auslösen |
-| `Strg+A` | Alle Tabellenzeilen auswählen |
-| `Entf` | Ausgewählte QSOs löschen (mit Bestätigung) |
+**Werkzeuge → Datenbank neu aufbauen** sichert, leert und liest beim nächsten Start alle aktiven Quellen vollständig neu ein. Nichts wird erneut hochgeladen. Änderungen, die nur im Hub stehen, gehen verloren.
 
 ---
 
@@ -297,31 +317,26 @@ Der Hub sichert die Datenbank einmal täglich beim Start und vor „Datenbank le
 
 ### Tabs Übersicht
 
-| Tab | Inhalt |
-|-----|--------|
-| Allgemein | Log-Level, Datenbank-Pfad, Deduplizierungsfenster |
-| WSJT-X | Host und Port für UDP-Empfang |
-| WSJT-X ADIF | Pfad zur `wsjtx_log.adi`, aktivieren |
-| MSHV | Host und Port |
-| MSHV ADIF | Pfad zur `mshvlog.adi` |
-| FLdigi | Pfad zur FLdigi-ADIF-Datei |
-| QLog | Pfad zur QLog-SQLite-Datenbankdatei |
-| Log4OM | Pfad zur Log4OM-SQLite-Datenbankdatei |
-| CQRLOG | MySQL-Verbindungsdaten |
-| ADIF-Datei-Ausgabe | Ausgabepfad, manueller Modus |
-| UAAC | UAAC-Ausgabepfad, Mindestquellen, manueller Modus |
-| LoTW | Benutzername, Passwort, Abrufintervall |
-| eQSL | Benutzername, Passwort, Abrufintervall |
-| QRZ.com Logbook | API-Key, Abrufintervall, Benutzername/Passwort für Lookup |
-| HamQTH | Benutzername, Passwort, Rufzeichen |
-| Wavelog | URL, API-Key, Station Profile ID |
-| LoTW Upload | tqsl-Pfad, Station Location, Batch-Größe |
-| QRZ.com Upload | Logbuch-API-Key |
-| Peer Sync | Sync-Server, Peer-Host/-Port |
+Die Seiten stehen links in drei Gruppen.
+
+| Gruppe | Seite | Inhalt |
+|--------|-------|--------|
+| Quellen | WSJT-X | UDP-Empfang und `wsjtx_log.adi` |
+| Quellen | MSHV | UDP-Empfang und `mshvlog.adi` |
+| Quellen | FLdigi | Pfad zur FLdigi-ADIF-Datei |
+| Quellen | ADIF-Dateien | Weitere Dateien importieren oder beobachten |
+| Quellen | CQRLOG, QLog, Log4OM | Datenbankzugang |
+| Online-Dienste | LoTW, eQSL | Zugangsdaten und Abrufintervall |
+| Online-Dienste | QRZ.com | API-Key, Lookup-Zugang, Upload |
+| Online-Dienste | HamQTH, HRDLog.net | Zugangsdaten und Upload |
+| Online-Dienste | Wavelog | URL, API-Key, v2-Token, Station |
+| Allgemein | Ausgaben | ADIF-Datei, UDP, UAAC, LoTW-Upload |
+| Allgemein | Peer Sync | Sync-Server, Peer-Host und -Port |
+| Allgemein | Logging | Log-Level und Log-Datei |
 
 ### Log-Level
 
-Unter *Allgemein → Log-Level* kann der Detailgrad der Logmeldungen geändert werden:
+Unter *Logging* kann der Detailgrad der Logmeldungen geändert werden:
 - `INFO` (Standard) — normale Betriebsmeldungen
 - `DEBUG` — ausführliche Diagnosemeldungen (für Fehlersuche)
 - `WARNING` / `ERROR` — nur Warnungen oder Fehler
@@ -347,9 +362,14 @@ Der Log-Viewer zeigt:
 | Gelb | WARNING |
 | Rot | ERROR / CRITICAL |
 
-Das Fenster kann minimiert werden (Titelleisten-Schaltfläche) und bleibt im Hintergrund aktiv. Das Schließen über das **X** beendet ADIF Hub.
+Das Fenster kann minimiert werden (Titelleisten-Schaltfläche) und bleibt im Hintergrund aktiv. 
+---
 
-**Updates:** Beim Start fragt ADIF Hub bei GitHub nach einer neueren Version und zeigt sie unten rechts an (abschaltbar unter *Help → Beim Start nach Updates suchen*). Das Linux-AppImage kann außerdem von Gear Lever oder AppImageUpdate aktualisiert werden.
+## Start, Updates und Beenden
+
+Das Schließen des Hauptfensters über das **X** beendet ADIF Hub.
+
+**Updates:** Beim Start fragt ADIF Hub bei GitHub nach einer neueren Version und zeigt sie unten rechts an (abschaltbar unter *Hilfe → Beim Start nach Updates suchen*). Das Linux-AppImage kann außerdem von Gear Lever oder AppImageUpdate aktualisiert werden.
 
 Beim Start liest ADIF Hub die lokalen Logs vollständig ein und ergänzt fehlende QSOs, auch solche, die bei geschlossenem Programm geloggt wurden; diese werden an die aktiven Ausgaben (außer UDP-Feed) weitergegeben. Bei vorhandenen Einträgen werden nur leere Felder gefüllt und neue QSL-Bestätigungen übernommen.
 
@@ -408,7 +428,7 @@ rm ~/.config/adif_hub/config.yaml
 ### QSL-Status fehlt nach LoTW-Import
 
 - LoTW setzt `lotw_qsl_rcvd`, nicht `qsl_rcvd` — die Spalten „LoTW Rcvd" und „QSL Rcvd" sind getrennte Felder
-- Spalten „LoTW Sent" und „LoTW Rcvd" in *Werkzeuge → Spalten…* aktivieren
+- Spalten „LoTW Sent" und „LoTW Rcvd" in *Ansicht → Spalten auswählen…* aktivieren
 
 ### Source-Spalte zeigt „wsjtx_log.adi" statt „WSJT-X ADIF"
 

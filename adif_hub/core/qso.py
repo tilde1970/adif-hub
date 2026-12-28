@@ -10,6 +10,13 @@ from dataclasses import dataclass, field, fields
 from datetime import date, time, datetime
 
 
+# Attribute name (same as QLog's column) → official ADIF field name
+ADIF_NAMES = {"qsl_rdate": "qslrdate", "qsl_sdate": "qslsdate"}
+
+# ADIF knows these as submodes of MFSK; the hub keeps them as the mode.
+MFSK_SUBMODES = frozenset({"FT4", "Q65", "FST4", "FST4W", "JS8"})
+
+
 @dataclass
 class QSO:
     """Single amateur radio contact, ADIF 3.1.4 field names (lower-case)."""
@@ -207,6 +214,8 @@ class QSO:
     _from_update: bool = field(default=False, repr=False, compare=False)
     # Primary key of the corresponding row in QsoStore (None for unsaved QSOs)
     _db_id: int | None = field(default=None, repr=False, compare=False)
+    # The record as the logbook had it before an edit (to follow a changed call)
+    _previous: "QSO | None" = field(default=None, repr=False, compare=False)
     # Number of times this record was merged from additional sources (0 = seen once)
     _merged: int = field(default=0, repr=False, compare=False)
 
@@ -238,10 +247,16 @@ class QSO:
             elif isinstance(val, time):
                 result[adif_name] = val.strftime("%H%M%S")
             elif isinstance(val, float):
-                result[adif_name] = f"{val:.6g}"
+                result[adif_name] = f"{val:.6f}".rstrip("0").rstrip(".")
             else:
                 result[adif_name] = str(val)
         result.update(self.extra)
+        for internal, official in ADIF_NAMES.items():
+            if internal in result:
+                result[official] = result.pop(internal)
+        if result.get("mode", "").upper() in MFSK_SUBMODES:
+            result["submode"] = result["mode"].upper()
+            result["mode"] = "MFSK"
         return result
 
     def __str__(self) -> str:

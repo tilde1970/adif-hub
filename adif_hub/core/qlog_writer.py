@@ -13,7 +13,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from .mojibake import repair
-from .qso import QSO
+from .qso import MFSK_SUBMODES, QSO
+from .store import _STATUS_RANK
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +31,19 @@ def _qsl_rcvd(val: str) -> str:
 
 def _qsl_sent(val: str) -> str:
     return val if val.upper() in _QSL_SENT else "N"
+
+
+def _is_status_upgrade(column: str, old, new) -> bool:
+    """True if *new* is a higher QSL/upload status than QLog's *old* one.
+
+    "M" (modified) and "I" (ignore) in QLog are left alone.
+    """
+    if not column.endswith(("_sent", "_rcvd", "_upload_status")):
+        return False
+    old, new = str(old).upper(), str(new).upper()
+    if old in ("M", "I"):
+        return False
+    return _STATUS_RANK.get(new, -1) > _STATUS_RANK.get(old, 99)
 
 
 def _int_or_none(val: str) -> int | None:
@@ -75,13 +89,17 @@ def qso_to_contacts_row(qso: QSO) -> dict:
         "eqsl_qsl_sent": _qsl_sent(qso.eqsl_qsl_sent),
     }
 
+    mode, submode = _f(qso, "mode"), _f(qso, "submode")
+    if mode and mode.upper() in MFSK_SUBMODES:
+        mode, submode = "MFSK", mode.upper()
+
     # Nullable columns — only set when we have a value
     optional: dict = {
         "start_time":       _ts(qso.qso_date, qso.time_on),
         "end_time":         _ts(qso.qso_date_off or qso.qso_date, qso.time_off),
         "band":             _f(qso, "band"),
-        "mode":             _f(qso, "mode"),
-        "submode":          _f(qso, "submode"),
+        "mode":             mode,
+        "submode":          submode,
         "freq":             _float_or_none(qso.freq),
         "freq_rx":          _float_or_none(qso.freq_rx),
         "band_rx":          _f(qso, "band_rx"),
@@ -362,7 +380,8 @@ def write_qsos_to_qlog(qsos: list[QSO],
                        ) -> tuple[int, int, int, int, Path | None]:
     """Insert QSOs into a QLog SQLite database.
 
-    Existing contacts (see _find_contact) only get their empty fields filled.
+    Existing contacts (see _find_contact) only get their empty fields filled
+    and their QSL/upload status raised.
 
     Args:
         qsos:    QSO objects to write.
@@ -453,6 +472,8 @@ def write_qsos_to_qlog(qsos: list[QSO],
                         continue
                     existing_val = existing[col] if col in existing.keys() else None
                     if existing_val is None or existing_val == "":
+                        updates[col] = val
+                    elif _is_status_upgrade(col, existing_val, val):
                         updates[col] = val
 
                 # Backfill _intl columns from the existing non-intl values when

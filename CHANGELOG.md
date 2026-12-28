@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.9.5 — 2026-12-28
+
+### Fixes
+- Frisch empfangene QSOs lassen sich wieder löschen und zusammenführen.
+- „OK“ im Konfigurationsdialog verwirft keine Einstellungen mehr.
+- QSL- und Upload-Status werden nicht mehr von `Y`/`V` auf `N` zurückgesetzt; QLog erhält Bestätigungen auch für vorhandene Kontakte.
+- Verschiedenes eigenes Rufzeichen, Standort oder Satellit ergibt wieder getrennte QSOs.
+- Korrekturen aus QLog und dem Zusammenführen-Dialog werden übernommen.
+- ADIF: `QSLRDATE`/`QSLSDATE`, FT4/Q65 als Submode von MFSK, volle Frequenzgenauigkeit, alle Bänder.
+- eQSL-Daten der Gegenstation landen nicht mehr in den eigenen Feldern.
+- Ein längerer Locator eines anderen Orts ersetzt den vorhandenen nicht mehr.
+
+### Geändert
+- Gelöschte QSOs kommen beim erneuten Einlesen der Logs nicht wieder.
+- Oberfläche durchgehend deutsch, Konfigurationsdialog mit Seitenliste, Quellen als erkennbare Schalter, Fehler in der Statusleiste, Entf-Taste zum Löschen.
+- „Alle QSOs → QLog schreiben (ohne Backup)“ entfällt.
+
+---
+
 ## v0.9.4 — 2026-12-27
 
 ### Neu

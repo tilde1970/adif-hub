@@ -153,6 +153,7 @@ class QlogSource(BaseSource):
         self._last_id: int = 0
         # contact_id → MD5 hash of all columns
         self._hashes: dict[int, str] = {}
+        self._known: dict = {}     # contact_id → QSO as last read
         self._poll_count: int = 0
 
     @property
@@ -203,6 +204,7 @@ class QlogSource(BaseSource):
             if old_hash is None:
                 # First time seeing this contact — just record, don't post
                 self._hashes[cid] = new_hash
+                self._known[cid] = _row_to_qso(row)
                 continue
 
             if old_hash == new_hash:
@@ -213,6 +215,8 @@ class QlogSource(BaseSource):
             qso = _row_to_qso(row)
             qso._live = False
             qso._from_update = True
+            qso._previous = self._known.get(cid)
+            self._known[cid] = _row_to_qso(row)
             log.info("QLog Feldaktualisierung: %s", qso)
             self.hub.post(qso)
             updates += 1
@@ -228,7 +232,7 @@ class QlogSource(BaseSource):
                 if not self.db_path.exists():
                     self._end_loading()
                     self._set_status(SourceStatus.CONNECTING,
-                                     "Waiting for database…")
+                                     f"Warte auf Datenbank: {self.db_path}")
                     time.sleep(self.poll_interval)
                     continue
 
@@ -262,6 +266,7 @@ class QlogSource(BaseSource):
                                 cid = row["id"]
                                 self._last_id = max(self._last_id, cid)
                                 self._hashes[cid] = _row_hash(row)
+                                self._known[cid] = _row_to_qso(row)
                                 qso = _row_to_qso(row)
                                 qso._live = False
                                 qso._catchup = known
@@ -283,6 +288,7 @@ class QlogSource(BaseSource):
                             cid = row["id"]
                             self._last_id = max(self._last_id, cid)
                             self._hashes[cid] = _row_hash(row)
+                            self._known[cid] = _row_to_qso(row)
                             qso = _row_to_qso(row)
                             log.info("QLog QSO (live): %s", qso)
                             self.hub.post(qso)
