@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.9 — 2026-12-28
+
+### Fixes
+- Die Spalte „HamQTH“ wird nach einem erfolgreichen Upload gesetzt (auch wenn HamQTH das QSO schon hatte).
+
 ## v0.9.8 — 2026-12-28
 
 ### Fixes

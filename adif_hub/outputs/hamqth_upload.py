@@ -22,6 +22,7 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import date
 
 from ..core.adif_parser import AdifWriter
 from ..core.hub import AdifHub, SourceStatus
@@ -65,6 +66,12 @@ class HamqthUploadOutput(UploadOutput):
     def _worker(self) -> None:
         self._run_single(self._post)
 
+    def _mark_uploaded(self, qso: QSO) -> None:
+        self.hub.post_status(qso, {
+            "hamqth_qso_upload_status": "Y",
+            "hamqth_qso_upload_date": date.today().strftime("%Y%m%d"),
+        })
+
     def _post(self, qso: QSO) -> bool:
         self._set_status(SourceStatus.CONNECTING, "Sende…")
         adif_record = AdifWriter.record(qso).strip()
@@ -100,6 +107,7 @@ class HamqthUploadOutput(UploadOutput):
         if http_status == 200:
             self._uploaded += 1
             log.info("HamQTH: logged %s", qso)
+            self._mark_uploaded(qso)
             self._set_active(f"{self._uploaded} hochgeladen")
         elif http_status == 403:
             log.error("HamQTH: Authentifizierungsfehler: %s", body)
@@ -107,6 +115,7 @@ class HamqthUploadOutput(UploadOutput):
         elif http_status == 400:
             if "duplicate" in body.lower() or "already exist" in body.lower():
                 log.debug("HamQTH: duplicate skipped: %s", qso)
+                self._mark_uploaded(qso)
                 self._set_active(f"{self._uploaded} hochgeladen")
             else:
                 log.warning("HamQTH: QSO abgelehnt: %s", body)
