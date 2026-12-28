@@ -1800,7 +1800,10 @@ class MainWindow(QMainWindow):
         if not self._pending:
             return
         batch, self._pending = self._pending, []
-        self._insert_rows(batch)
+        # A record updated before its row exists is buffered twice; keep the
+        # latest state only.
+        latest = {q._db_id or self._qso_key(q): q for q in batch}
+        self._insert_rows(list(latest.values()))
         self.statusBar().showMessage(f"Lade… {self._qso_count} QSOs", 1500)
 
     def _cell_text(self, qso: QSO, attr: str) -> str:

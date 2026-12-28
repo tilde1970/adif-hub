@@ -32,6 +32,11 @@ def _normalize_mode(qso: QSO) -> None:
         qso.mode = qso.submode
         qso.submode = ""
 
+    # LSB/USB are submodes of SSB; some services send them as the mode.
+    if qso.mode.upper() in ("LSB", "USB"):
+        qso.submode = qso.mode.upper()
+        qso.mode = "SSB"
+
     canonical = _MODE_ALIASES.get(qso.mode.upper())
     if canonical:
         qso.mode = canonical

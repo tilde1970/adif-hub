@@ -321,6 +321,11 @@ def _merge_into(existing: dict, incoming: QSO,
     })
 
     old_mode = existing.get("mode")
+    # An online service never replaces what a logbook program says about the
+    # other station: services often deliver mis-encoded or cut-off text.
+    keep_logbook = incoming_tier == 3 and any(
+        _source_tier(part) == 2
+        for part in (existing.get("_source") or "").split("+") if part)
     is_update = getattr(incoming, "_from_update", False)
     higher_priority = incoming_tier < existing_tier   # strictly better source
 
@@ -361,8 +366,9 @@ def _merge_into(existing: dict, incoming: QSO,
             # Lookup sources (tier 2: logbook programs, tier 3: online services)
             # are more authoritative for contact data than raw radio logs (tier 1).
             # Between equals the first value stays, unless it is a user edit.
-            if ((is_update or (incoming_tier > 1 and existing_tier == 1))
-                    and current != str_val):
+            lookup_wins = (incoming_tier > 1 and existing_tier == 1
+                           and not (keep_logbook and current))
+            if (is_update or lookup_wins) and current != str_val:
                 existing[name] = str_val
                 changed = True
             elif not current:

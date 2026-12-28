@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.8 — 2026-12-28
+
+### Fixes
+- QRZ.com und andere Online-Dienste überschreiben Name, QTH und Adresse aus dem Logbuch nicht mehr (dort kamen falsch kodierte Texte an).
+- `LSB`/`USB` als Mode (QRZ.com) wird als `SSB` mit Submode erkannt und nicht mehr doppelt angelegt.
+- Die Tabelle zeigt ein QSO nicht mehr doppelt, wenn es während des Ladens aktualisiert wird.
+
 ## v0.9.7 — 2026-12-28
 
 ### Fixes
