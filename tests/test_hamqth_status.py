@@ -23,3 +23,45 @@ def test_accepted_qso_gets_upload_status(monkeypatch, hub, status, body):
     out = hamqth_upload.HamqthUploadOutput(hub, "user", "pw", "DL4YM")
     assert out._post(_qso("DL1AAA"))
     assert _wait(lambda: hub.store.get_all()[0].hamqth_qso_upload_status == "Y")
+
+
+def test_sync_marks_found_and_queues_missing(monkeypatch, hub):
+    monkeypatch.setattr(hamqth_upload, "_DELAY_S", 0)
+    for call in ("DL1HAS", "DL2NOT"):
+        hub.store.insert_or_merge(_qso(call, _source="QLog"))
+    hub.store.insert_or_merge(_qso("DL3OTHER", station_callsign="DL0CLUB"))
+    out = hamqth_upload.HamqthUploadOutput(hub, "user", "pw", "DL4YM")
+    asked, queued = [], []
+
+    def verify(qso, with_mode):
+        asked.append(qso.call)
+        return {"log": True, "found": qso.call == "DL1HAS"}
+
+    out._verify, out._enqueue = verify, lambda q: queued.append(q.call)
+
+    def rows():
+        return {q.call: (q.hamqth_qso_upload_status, q._source)
+                for q in hub.store.get_all()}
+
+    out._sync()
+    assert _wait(lambda: rows()["DL1HAS"] == ("Y", "QLog+HamQTH"))
+    assert queued == ["DL2NOT"] and sorted(asked) == ["DL1HAS", "DL2NOT"]
+
+    # after a rebuild the stored answer is used, without asking again
+    hub.store.clear()
+    hub.store.insert_or_merge(_qso("DL1HAS", _source="QLog"))
+    asked.clear()
+    out._sync()
+    assert _wait(lambda: rows()["DL1HAS"] == ("Y", "QLog+HamQTH"))
+    assert asked == []
+
+
+def test_sync_uploads_nothing_without_a_log(monkeypatch, hub):
+    monkeypatch.setattr(hamqth_upload, "_DELAY_S", 0)
+    hub.store.insert_or_merge(_qso("DL1AAA"))
+    out = hamqth_upload.HamqthUploadOutput(hub, "user", "pw", "DL4YM")
+    queued = []
+    out._verify = lambda qso, with_mode: {"log": False, "found": False}
+    out._enqueue = queued.append
+    out._sync()
+    assert queued == []

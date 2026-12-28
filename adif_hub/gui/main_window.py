@@ -73,6 +73,7 @@ _SOURCE_BADGE_MAP: dict[str, tuple[str, str]] = {
     "eQSL":        ("EQ", "#7a6a1a"),
     "QRZ.com":     ("QR", "#7a1a4a"),
     "Wavelog":     ("WL", "#1a6a7a"),
+    "HamQTH":      ("HQ", "#4a3a7a"),
 }
 _BADGE_H        = 14   # badge height in pixels
 _BADGE_PAD_X    = 4    # horizontal text padding inside badge

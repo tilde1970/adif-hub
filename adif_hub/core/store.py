@@ -69,7 +69,7 @@ _SOURCE_TIER: dict[str, int] = {
     "qlog": 2, "log4om": 2, "cqrlog": 2,
     # Tier 3 — online services
     "lotw": 3, "eqsl": 3, "clublog_source": 3,
-    "qrz_logbook": 3, "qrz.com": 3, "wavelog": 3,
+    "qrz_logbook": 3, "qrz.com": 3, "wavelog": 3, "hamqth": 3,
 }
 _DEFAULT_TIER = 2   # fallback for unknown source IDs
 
@@ -728,7 +728,8 @@ class QsoStore:
         self._conn.commit()
         self._invalidate_read_cache()
 
-    def set_fields(self, qso: QSO, fields: dict[str, str]) -> QSO | None:
+    def set_fields(self, qso: QSO, fields: dict[str, str],
+                   source: str = "") -> QSO | None:
         """Set (or clear, with "") *fields* on the stored record matching *qso*.
 
         Returns the updated record, or None if nothing matched or changed.
@@ -749,6 +750,9 @@ class QsoStore:
             row = dict(row)
             changes = {k: v or None for k, v in fields.items()
                        if row.get(k) != (v or None)}
+            sources = [s for s in (row.get("_source") or "").split("+") if s]
+            if source and source not in sources:
+                changes["_source"] = "+".join(sources + [source])
             if not changes:
                 return None
             self._write_columns(row["id"], changes)

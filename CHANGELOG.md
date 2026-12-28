@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.11 — 2026-12-28
+
+### Neu
+- HamQTH-Abgleich: Nach dem Laden der Logs fragt der Hub für jedes QSO ohne Status bei HamQTH nach. Vorhandene bekommen die Quelle „HamQTH“ und „Y“, fehlende werden hochgeladen. Die Ergebnisse bleiben bei „Datenbank neu aufbauen“ erhalten.
+
 ## v0.9.10 — 2026-12-28
 
 ### Fixes

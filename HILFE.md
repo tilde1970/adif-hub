@@ -266,6 +266,8 @@ Für den QRZ.com-Lookup werden **Benutzername und Passwort** (nicht der Logbuch-
 
 Für HamQTH werden Benutzername und Passwort unter *Konfigurieren → HamQTH* eingetragen.
 
+**HamQTH-Abgleich:** Ist der HamQTH-Ausgang an, fragt der Hub nach dem Laden der Logs für jedes QSO ohne Status bei HamQTH nach, eines pro Sekunde (bei einem großen Log dauert das Stunden). Vorhandene QSOs bekommen die Quelle „HamQTH“ und „Y“, fehlende werden hochgeladen. QSOs mit einem anderen eigenen Rufzeichen bleiben außen vor. Die Ergebnisse bleiben bei „Datenbank neu aufbauen“ erhalten.
+
 Der Lookup befüllt **nur leere Felder** — bestehende Werte werden nicht überschrieben. Befüllte Felder: Name, QTH, Grid, Country, DXCC, CQ/ITU-Zone, State, Continent, IOTA, Lat/Lon, E-Mail, Web.
 
 ---

@@ -298,16 +298,19 @@ class AdifHub:
             except Exception:
                 log.exception("Hub worker: error processing %r", item)
 
-    def post_status(self, qso: QSO, fields: dict[str, str]) -> None:
+    def post_status(self, qso: QSO, fields: dict[str, str],
+                    source: str = "") -> None:
         """Thread-safe: set only *fields* on the stored record matching *qso*.
 
         Used for upload feedback: unlike post() it never re-applies the rest of
         a (possibly outdated) snapshot, can clear values and never inserts.
+        *source* adds a label to the record's sources.
         """
-        self._queue.put(functools.partial(self._apply_status, qso, fields))
+        self._queue.put(functools.partial(self._apply_status, qso, fields, source))
 
-    def _apply_status(self, qso: QSO, fields: dict[str, str]) -> None:
-        updated = self.store.set_fields(qso, fields)
+    def _apply_status(self, qso: QSO, fields: dict[str, str],
+                      source: str = "") -> None:
+        updated = self.store.set_fields(qso, fields, source=source)
         if updated is None:
             return
         updated._live = False
