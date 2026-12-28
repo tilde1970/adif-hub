@@ -1194,7 +1194,8 @@ class MainWindow(QMainWindow):
             (qso.band or "").upper(),
             (qso.mode or "").upper(),
             str(qso.qso_date),
-            str(qso.time_on),
+            # The store keeps whole seconds, so fractions must not count.
+            str(qso.time_on)[:8],
         )
 
     @staticmethod

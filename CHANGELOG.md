@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.10 — 2026-12-28
+
+### Fixes
+- Die Tabelle zeigt ein QSO nicht mehr doppelt, wenn QLog seine Uhrzeit mit Sekundenbruchteilen speichert.
+
 ## v0.9.9 — 2026-12-28
 
 ### Fixes
