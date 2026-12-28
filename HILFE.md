@@ -258,7 +258,7 @@ Korrekturen in QLog (auch Rapport, Frequenz, Locator, und bei laufendem Hub das 
 
 ### Gelöschte QSOs
 
-Gelöschte Kontakte übernimmt der Hub beim erneuten Einlesen der Logs nicht wieder. „Datenbank leeren“ vergisst diese Merkliste. Wird derselbe Kontakt in WSJT-X oder MSHV neu geloggt, ist er wieder da.
+Gelöschte Kontakte übernimmt der Hub beim erneuten Einlesen der Logs nicht wieder. „Datenbank neu aufbauen“ vergisst diese Merkliste. Wird derselbe Kontakt in WSJT-X oder MSHV neu geloggt, ist er wieder da.
 
 ### Rufzeichen-Lookup
 
@@ -303,11 +303,11 @@ Geändert wird nur, was in der Vorher-Nachher-Liste angehakt ist. Die alten Wert
 
 ### Sicherung und Neuaufbau
 
-Der Hub sichert die Datenbank einmal täglich beim Start und vor „Datenbank leeren“ nach `~/.local/share/adif_hub/backups/` (die letzten 7).
+Der Hub sichert die Datenbank einmal täglich beim Start und vor „Datenbank neu aufbauen“ nach `~/.local/share/adif_hub/backups/` (die letzten 7).
 
 **Sicherung zurückspielen:** Hub beenden, die Sicherung als `~/.local/share/adif_hub/qsos.db` kopieren und die Dateien `qsos.db-wal` und `qsos.db-shm` löschen.
 
-**Werkzeuge → Datenbank neu aufbauen** sichert, leert und liest beim nächsten Start alle aktiven Quellen vollständig neu ein. Nichts wird erneut hochgeladen. Änderungen, die nur im Hub stehen, gehen verloren.
+**Werkzeuge → Datenbank neu aufbauen** sichert, leert und liest beim nächsten Start alle aktiven Quellen vollständig neu ein. LoTW und eQSL werden dabei seit dem 01.01.1970 abgerufen. Nichts wird erneut hochgeladen. Änderungen, die nur im Hub stehen, gehen verloren.
 
 ---
 

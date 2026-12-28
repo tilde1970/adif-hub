@@ -48,7 +48,9 @@ def test_rebuild_only_on_request_and_keeps_upload_tracking(tmp_path):
     backup.request_rebuild(db)
     assert backup.run_requested_rebuild(db, tmp_path)
     assert not db.exists()
-    assert not any((tmp_path / n).exists() for n in backup.FETCH_MARKERS)
+    left = {n: (tmp_path / n).read_text() for n in backup.FETCH_MARKERS
+            if (tmp_path / n).exists()}
+    assert left == {"lotw_since.txt": "1970-01-01", "eqsl_since.txt": "1970-01-01"}
     assert (tmp_path / "wavelog_uploaded.db").exists()
     assert (tmp_path / "pending_uploads.db").exists()
     assert _count(backup._backups(db)[-1]) == 1

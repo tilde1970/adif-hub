@@ -8,7 +8,9 @@ Requires a QRZ.com logbook API key (QRZ.com account → Logbook → API Key).
 
 from __future__ import annotations
 
+import html
 import logging
+import re
 import threading
 import time as _time
 import urllib.error
@@ -48,13 +50,19 @@ def _save_poll_time(poll_file: Path) -> None:
 
 
 def _parse_response(body: str) -> dict[str, str]:
-    """Parse QRZ API response (URL-encoded name=value pairs)."""
+    """Parse QRZ API response (name=value pairs joined by "&").
+
+    ADIF arrives with "&lt;"/"&gt;" instead of angle brackets, so only an "&"
+    in front of the next upper-case name separates two pairs.  The ADIF is not
+    URL-encoded: decoding it would turn a report like "+03" into " 03".
+    """
     result: dict[str, str] = {}
-    for part in body.strip().split("&"):
+    for part in re.split(r"&(?=[A-Z_]+=)", body.strip()):
         if "=" in part:
             k, _, v = part.partition("=")
-            result[urllib.parse.unquote_plus(k).strip()] = \
-                urllib.parse.unquote_plus(v).strip()
+            k = k.strip()
+            v = html.unescape(v) if k == "ADIF" else urllib.parse.unquote_plus(v)
+            result[k] = v.strip()
     return result
 
 
@@ -62,7 +70,7 @@ class QrzLogbookSource(BaseSource):
     """Polls the QRZ.com logbook API for new/confirmed QSOs.
 
     On first run all QSOs are imported as history (``_live=False``).
-    Subsequent polls only fetch records with LOGID > last seen.
+    Subsequent polls only fetch records behind the highest LOGID seen.
     """
 
     remote = True
@@ -143,8 +151,10 @@ class QrzLogbookSource(BaseSource):
         )
         with urllib.request.urlopen(req, timeout=30) as resp:
             raw = resp.read()
-            charset = resp.headers.get_content_charset() or "latin-1"
-            body = raw.decode(charset, errors="replace")
+        try:
+            body = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            body = raw.decode("latin-1")
 
         result = _parse_response(body)
         status = result.get("RESULT", "").upper()
@@ -155,33 +165,27 @@ class QrzLogbookSource(BaseSource):
         if status == "FAIL":
             reason = result.get("REASON", "")
             # "no records found" is a normal end-of-pages indicator
-            if "no record" in reason.lower() or "no match" in reason.lower():
-                return 0, after_logid
-            log.debug("QRZ FETCH FAIL: %s", reason)
-            return 0, after_logid
-
-        adif_data = result.get("ADIF", "")
-        logids_str = result.get("LOGIDS", "")
-
-        if not adif_data:
+            if reason and not ("no record" in reason.lower()
+                               or "no match" in reason.lower()):
+                raise RuntimeError(f"QRZ.com: {reason}")
             return 0, after_logid
 
         count = 0
-        for qso in AdifParser.stream_string(adif_data, source="QRZ.com"):
+        logids = []
+        for qso in AdifParser.stream_string(result.get("ADIF", ""),
+                                            source="QRZ.com"):
+            logid = qso.extra.get("app_qrzlog_logid", "")
+            if logid.isdigit():
+                logids.append(int(logid))
             qso._live = False
             self.hub.post(qso)
             count += 1
 
-        max_logid = after_logid
-        if logids_str:
-            try:
-                ids = [int(x.strip()) for x in logids_str.split(",") if x.strip()]
-                if ids:
-                    max_logid = max(ids)
-            except ValueError:
-                pass
+        if not count and result.get("COUNT", "0") not in ("", "0"):
+            raise RuntimeError("QRZ.com: Antwort nicht lesbar")
 
-        return count, max_logid
+        # AFTERLOGID includes the given ID, so continue behind the highest one.
+        return count, max(logids) + 1 if logids else after_logid
 
     def _fetch_all_new(self) -> int:
         """Page through all new records; return total fetched."""
@@ -195,6 +199,8 @@ class QrzLogbookSource(BaseSource):
                 self._save_state()
             if n < _MAX_PER_PAGE:
                 break   # last page
+            if new_cursor <= cursor:
+                break   # no IDs to continue from
             cursor = new_cursor
         return total
 

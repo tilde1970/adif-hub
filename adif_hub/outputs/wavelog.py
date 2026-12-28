@@ -274,7 +274,13 @@ class WavelogOutput(BaseOutput):
                 return
 
             all_qsos = self.hub.store.get_all()
-            pending = [q for q in all_qsos if not self._is_uploaded(q)]
+            pending = []
+            for qso in all_qsos:
+                if not self._is_uploaded(qso):
+                    pending.append(qso)
+                elif qso.wavelog_qso_upload_status != "Y":
+                    # Known to be in Wavelog, but the store does not say so yet.
+                    self.hub.post_status(qso, {"wavelog_qso_upload_status": "Y"})
             if not pending:
                 log.info("Wavelog initial sync: alle QSOs bereits hochgeladen")
                 self._set_active(f"{self._uploaded} hochgeladen")

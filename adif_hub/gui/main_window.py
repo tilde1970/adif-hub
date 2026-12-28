@@ -1341,9 +1341,6 @@ class MainWindow(QMainWindow):
         self._clear_btn = QPushButton("Anzeige leeren")
         self._clear_btn.clicked.connect(self._on_clear)
         toolbar.addWidget(self._clear_btn)
-        self._clear_db_btn = QPushButton("Datenbank leeren…")
-        self._clear_db_btn.clicked.connect(self._on_clear_db)
-        toolbar.addWidget(self._clear_db_btn)
         self._cols_btn = QPushButton("Spalten…")
         self._cols_btn.clicked.connect(self._on_select_columns)
         toolbar.addWidget(self._cols_btn)
@@ -2506,30 +2503,6 @@ class MainWindow(QMainWindow):
         self._all_qsos.clear()
         self._row_by_key.clear()
 
-    def _on_clear_db(self) -> None:
-        from PyQt6.QtWidgets import QMessageBox
-        reply = QMessageBox.warning(
-            self, "Datenbank leeren",
-            "Alle QSOs aus der Datenbank löschen?\n"
-            "Vorher wird eine Sicherung angelegt.\n\n"
-            "Die Anzeige wird ebenfalls geleert. "
-            "Quellen-Dateien und ADIF-Exporte bleiben unberührt.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
-            return
-        try:
-            backup.backup_database(self.hub.store.db_path)
-        except Exception as exc:
-            QMessageBox.critical(
-                self, "Datenbank leeren",
-                f"Sicherung fehlgeschlagen, es wurde nichts gelöscht:\n{exc}")
-            return
-        self.hub.store.clear()
-        self._on_clear()
-        log.info("Datenbank geleert")
-
     def _on_rebuild_db(self) -> None:
         """Request a rebuild and quit; it happens at the next start."""
         from PyQt6.QtWidgets import QMessageBox
@@ -2539,8 +2512,8 @@ class MainWindow(QMainWindow):
             "Der Hub sichert die Datenbank, leert sie und liest beim nächsten "
             "Start alle aktiven Quellen vollständig neu ein.\n\n"
             "Änderungen, die nur im Hub stehen (Lookups, zusammengeführte oder "
-            "gelöschte Zeilen), gehen dabei verloren. LoTW und eQSL liefern nur "
-            "den eingestellten Zeitraum. Nichts wird erneut hochgeladen.\n\n"
+            "gelöschte Zeilen), gehen dabei verloren. LoTW und eQSL werden seit "
+            "dem 01.01.1970 abgerufen. Nichts wird erneut hochgeladen.\n\n"
             f"Sicherungen: {folder}\n\n"
             "ADIF Hub wird jetzt beendet. Bitte danach neu starten.",
             QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,

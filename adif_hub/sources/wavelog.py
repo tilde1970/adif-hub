@@ -180,6 +180,7 @@ class WavelogSource(BaseSource):
         count = 0
         for qso in AdifParser.stream_string(adif_data, source="Wavelog"):
             qso._live = False
+            qso.wavelog_qso_upload_status = "Y"   # it came from there
             self.hub.post(qso)
             count += 1
         return count, new_last

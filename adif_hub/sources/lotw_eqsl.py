@@ -171,7 +171,7 @@ class LotwSource(BaseSource):
         }
         url = _LOTW_URL + "?" + urllib.parse.urlencode(params)
         try:
-            with urllib.request.urlopen(url, timeout=30) as resp:
+            with urllib.request.urlopen(url, timeout=180) as resp:
                 data = resp.read().decode("utf-8", errors="replace")
             count = 0
             for qso in AdifParser.stream_string(data, source="LoTW"):

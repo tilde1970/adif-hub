@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.6 — 2026-12-28
+
+### Fixes
+- Die Spalte „Wavelog“ zeigt wieder an, welche QSOs in Wavelog sind: Der Abruf setzt den Status, und beim Start wird er für bereits gemerkte Uploads nachgetragen.
+- Der QRZ.com-Abruf liest die Antwort wieder; bisher kamen keine QSOs an. Fehlermeldungen von QRZ.com werden angezeigt.
+
+### Geändert
+- Der Button „Datenbank leeren“ entfällt; dafür gibt es Werkzeuge → Datenbank neu aufbauen.
+- „Datenbank neu aufbauen“ ruft LoTW und eQSL seit dem 01.01.1970 ab statt nur den eingestellten Zeitraum.
+
 ## v0.9.5 — 2026-12-28
 
 ### Fixes

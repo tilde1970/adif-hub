@@ -24,6 +24,10 @@ FETCH_MARKERS = (
     "qrz_last_logid.txt", "qrz_logbook_last_poll.txt",
     "wavelog_last_fetchid.txt", "wavelog_source_last_poll.txt",
 )
+# Fetch LoTW and eQSL from the very beginning; without a date they would only
+# go back "since_days".
+_SINCE_FILES = ("lotw_since.txt", "eqsl_since.txt")
+_EPOCH_DATE = "1970-01-01"
 
 
 def backup_database(db_path: Path) -> Path | None:
@@ -95,5 +99,7 @@ def run_requested_rebuild(db_path: Path, state_dir: Path | None = None) -> bool:
     for path in [db_path.with_name(db_path.name + s) for s in ("", "-wal", "-shm")] \
             + [state_dir / name for name in FETCH_MARKERS]:
         path.unlink(missing_ok=True)
+    for name in _SINCE_FILES:
+        (state_dir / name).write_text(_EPOCH_DATE)
     log.info("Datenbank wird neu aufgebaut")
     return True
