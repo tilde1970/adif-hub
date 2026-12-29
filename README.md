@@ -1,16 +1,41 @@
 # ADIF Hub
 
-Zentraler ADIF-Aggregator für Amateur-Funk-Logging unter Linux und Windows, geschrieben in Python mit einer PyQt6-GUI.
+**Ein Hilfsprogramm, das deine Logbücher und Datenquellen harmonisiert.** Für Funkamateure unter Linux und Windows.
 
-![ADIF Hub Screenshot](docs/screenshot.png)
+![ADIF Hub mit Testdaten](docs/screenshot.png)
 
-Sammelt QSOs aus mehreren Quellen gleichzeitig (Radio-Software, Logbuch-Programme, Online-Dienste), normalisiert sie in ein gemeinsames Datenmodell, führt Duplikate zusammen und leitet sie an mehrere Ausgaben weiter. Alle QSOs werden in einer lokalen SQLite-Datenbank gespeichert.
+*Die gezeigten QSOs sind erfunden.*
 
-Eine vollständige Bedienungsanleitung steht in **[HILFE.md](HILFE.md)**.
+## Wozu das Ganze?
+
+Wer digital und klassisch funkt, hat dasselbe QSO schnell an fünf Stellen: in WSJT-X, im Logbuchprogramm, bei LoTW, bei QRZ.com, bei Wavelog. Überall ist es ein bisschen anders. Hier fehlt der Name, dort die Bestätigung, anderswo wurde es nie hochgeladen.
+
+ADIF Hub ist **kein Logbuch** und will keines ersetzen. Geloggt wird weiter in WSJT-X, QLog, Log4OM und Co. Der Hub sitzt dazwischen: Er liest alle Quellen, gleicht ihre Angaben ab, führt sie zu **einem** Datensatz je QSO zusammen und bringt das Ergebnis dorthin, wo es noch fehlt.
+
+Damit beantwortet er vor allem drei Fragen:
+
+- **Ist alles überall angekommen?** Upload-Status je Dienst, fehlgeschlagene Uploads werden wiederholt.
+- **Wer hat bestätigt?** LoTW, eQSL und QRZ.com nebeneinander in einer Tabelle.
+- **Woher stammt dieser Eintrag?** Farbige Kennzeichen zeigen jede Quelle.
+
+## Grundsätze
+
+- **Die Daten bleiben bei dir.** Alles liegt in einer lokalen SQLite-Datenbank. Online-Dienste werden nur angesprochen, wenn du sie einrichtest (dazu die abschaltbare Update-Prüfung).
+- **Nichts läuft ungefragt.** Alle Quellen und Ausgaben sind anfangs aus; du schaltest sie einzeln ein.
+- **Zusammenführen statt überschreiben.** Die Radio-Software gilt für Mode, Frequenz und Rapport, das Logbuch ergänzt Name und QTH, die Online-Dienste liefern Bestätigungen.
+- **Gelöscht wird nur auf deinen Befehl.** Auf Wunsch auch beim Online-Dienst, mit Sicherungskopie vorher.
+
+## Schnellstart
+
+1. Paket von den [Releases](https://github.com/tilde1970/adif-hub/releases/latest) laden und starten (siehe [Installation](#installation)).
+2. **Datei → Konfigurieren…**: Quellen und Zugangsdaten eintragen.
+3. In der Seitenleiste einschalten: lokale Quellen per Klick auf den Namen, Online-Dienste mit **↓** (abrufen) und **↑** (hochladen).
+
+Alles Weitere steht in der **[Bedienungsanleitung (HILFE.md)](HILFE.md)**.
 
 ---
 
-## Quellen (Sources)
+## Quellen
 
 | Quelle | Transport | Tier | Hinweise |
 |--------|-----------|------|---------|
@@ -31,7 +56,7 @@ Eine vollständige Bedienungsanleitung steht in **[HILFE.md](HILFE.md)**.
 Tier 1 = höchste Daten-Autorität (Radio-Software), Tier 3 = niedrigste (Online-Dienste).
 Online-Quellen (Tier 3) werden nach dem ersten Abruf gedrosselt: nach einem erfolgreichen Abruf wartet die Quelle mindestens `poll_hours` Stunden — auch nach einem Neustart.
 
-## Ausgaben (Outputs)
+## Ausgaben
 
 | Ausgabe | Beschreibung |
 |---------|--------------|
@@ -46,38 +71,14 @@ Online-Quellen (Tier 3) werden nach dem ersten Abruf gedrosselt: nach einem erfo
 
 ---
 
-## GUI-Funktionen
+## Funktionen
 
-### QSO-Tabelle
-- Alle ADIF-Felder als wählbare Spalten (Werkzeuge → Spalten…)
-- Drag & Drop Spaltenreihenfolge, persistente Spaltenbreiten
-- **Farbige Source-Badges** in der Source-Spalte: `WX` `WA` `QL` `LT` `EQ` … mit Tier-Farbcodierung und Hover-Tooltip
-- **QSL-Status-Farben**: Grün=Y, Amber=R, Grau=N, Rot=I für alle QSL-Statusfelder
-- Volltextsuche / Filter
-- Sortierung nach beliebiger Spalte
-
-### Rechtsklick-Menü
-- **Felder löschen** — einzelne Felder eines QSOs leeren
-- **Zeilen zusammenführen** (bei genau 2 ausgewählten QSOs) — Keeper wählen, Felder einzeln entscheiden
-- **In QLog schreiben** — direkt in QLog-SQLite exportieren (optional mit DB-Backup)
-- **Rufzeichen nachschlagen** — fehlende Felder aus QRZ.com XML-API oder HamQTH befüllen
-- **QSO löschen** — lokal, auf Wunsch auch bei QRZ.com, Wavelog, HamQTH und HRDLog
-
-### Quellen-Panel
-- Online-Dienste: eine Zeile je Dienst mit getrennten Schaltern für ↓ Abrufen und ↑ Hochladen
-- Farbige Status-Punkte (grün=aktiv, amber=verbindet, grau=inaktiv, blau=gedrosselt, rot=Fehler)
-- Klick auf Schaltfläche: Quelle ein-/ausschalten (Zustand wird gespeichert)
-- Relativer Zeitstempel des letzten Empfangs, bei gedrosselten Online-Quellen stattdessen Countdown bis zum nächsten Abruf (⏳Nm)
-- ▶-Schaltfläche bei Datei-Ausgaben: sofort schreiben
-
-### Log-Viewer
-- **Hilfe → Log anzeigen…** (`Strg+L`)
-- Zeigt alle Meldungen seit Programmstart + neue Meldungen live
-- Farbcodierung nach Level: DEBUG=grau, INFO=weiß, WARNING=gelb, ERROR=rot
-
-### Manueller Export
-- ADIF und UAAC können auf `manual: true` gesetzt werden
-- `Strg+E` — alle manuellen Outputs sofort schreiben (vollständiger Store-Snapshot)
+- **Tabelle** mit frei wählbaren ADIF-Spalten (**Ansicht → Spalten auswählen…**), Rufzeichensuche, Sortierung und farbigem QSL-Status
+- **Zusammenführen** von Dubletten, automatisch und von Hand
+- **Rufzeichen nachschlagen** bei QRZ.com, HamQTH oder QRZ.ru, um fehlende Angaben zu ergänzen
+- **Löschen** im Hub, auf Wunsch auch bei QRZ.com, Wavelog, HamQTH und HRDLog; gelöschte QSOs lassen sich im Hub wiederherstellen
+- **Manueller Export** für ADIF und UAAC (`manual: true`, Schreiben mit `Strg+E`)
+- **Log-Ansicht** (`Strg+L`), Tray-Symbol und Betrieb ohne Oberfläche (`--no-gui`)
 
 ---
 
@@ -99,6 +100,15 @@ Standardpfad: `~/.local/share/hamradio/QLog/qlog.db` — unter *Konfigurieren �
 
 ## Installation
 
+### Fertige Pakete (GitHub Releases)
+
+| Plattform | Datei |
+|-----------|-------|
+| Linux x86_64 | `ADIF-Hub-x86_64.AppImage` |
+| Windows | `ADIF-Hub.exe` |
+
+Unter Linux die Datei vor dem ersten Start ausführbar machen: `chmod +x ADIF-Hub-x86_64.AppImage`.
+
 ### Aus Quellcode
 
 ```bash
@@ -117,20 +127,16 @@ pip install -e ".[cqrlog]"
 python main.py
 ```
 
-### Fertige Pakete (GitHub Releases)
-
-| Plattform | Datei |
-|-----------|-------|
-| Linux x86_64 | `ADIF-Hub-x86_64.AppImage` |
-| Windows | `ADIF-Hub-Windows.zip` (entpacken, `ADIF-Hub.exe` starten) |
-
 ---
 
 ## Anforderungen
 
+Für den Start aus dem Quellcode (die fertigen Pakete bringen Python und Qt mit):
+
 - Python 3.11+
 - PyQt6 ≥ 6.4
 - PyYAML ≥ 6.0
+- keyring ≥ 24.0
 - `pymysql` *(optional, nur für CQRLOG)*
 - `tqsl` Binary *(optional, nur für LoTW-Upload)*
 
@@ -172,43 +178,16 @@ Zwei ADIF-Hub-Instanzen im LAN synchronisieren:
 
 ```
 adif_hub/
-├── core/
-│   ├── qso.py              # Typisierter QSO-Datentyp (ADIF 3.x Felder)
-│   ├── adif_parser.py      # Streaming ADIF Parser + Writer
-│   ├── store.py            # SQLite-Schicht (Deduplizierung, Merge, Migration)
-│   ├── hub.py              # Thread-sicherer Event-Bus
-│   └── qlog_writer.py      # QLog-Datenbank-Exporter
-├── sources/
-│   ├── base.py             # Abstrakte BaseSource (start/stop/status/throttle)
-│   ├── wsjtx.py            # WSJT-X UDP Listener
-│   ├── mshv.py             # MSHV UDP Listener
-│   ├── fldigi.py           # FLdigi Datei-Tail
-│   ├── cqrlog.py           # CQRLOG MySQL Poller
-│   ├── qlog.py             # QLog SQLite Poller
-│   ├── adif_file.py        # ADIF-Datei Import/Watch
-│   ├── lotw_eqsl.py        # LoTW + eQSL API Poller (mit Throttling)
-│   ├── qrz_logbook.py      # QRZ.com Logbuch Poller (mit Throttling)
-│   └── log4om.py           # Log4OM 2 SQLite Poller
-├── outputs/
-│   ├── adif_writer.py      # ADIF-Datei Ausgabe (auto/manuell)
-│   ├── udp_feed.py         # Echtzeit UDP Broadcast
-│   ├── uaac.py             # UAAC ADIF Export (auto/manuell, Debounce)
-│   ├── lotw_upload.py      # LoTW Upload via tqsl
-│   ├── wavelog.py          # Wavelog REST API Upload
-│   ├── qrz_upload.py       # QRZ.com Logbuch Upload
-│   └── hamqth_upload.py    # HamQTH Echtzeit-Upload
-├── sync/
-│   └── peer.py             # Peer-to-Peer LAN Sync (HTTP + HMAC)
-├── utils/
-│   └── callsign_lookup.py  # QRZ.com + HamQTH XML-API Lookup
-├── gui/
-│   ├── main_window.py      # Hauptfenster, Tray-Icon, Menü, Log-Viewer
-│   ├── status_widget.py    # Status-Punkte + Quellen-Panel
-│   └── config_dialog.py    # Konfigurationsdialog
-├── resources/
-│   └── icon.py             # Programmatisch erzeugtes App-Icon
-└── builder.py              # Baut Sources/Outputs aus Konfiguration
+├── core/       # QSO-Datentyp, ADIF-Parser, Datenbank mit Merge-Logik, Hub
+├── sources/    # je Quelle ein Modul
+├── outputs/    # je Ausgabe ein Modul
+├── gui/        # PyQt6-Oberfläche
+├── sync/       # Peer-to-Peer-Sync im LAN
+├── utils/      # Rufzeichen-Abfrage
+└── builder.py  # baut Quellen und Ausgaben aus der Konfiguration
 ```
+
+Datenfluss: **Quelle → Hub → Datenbank → Ausgaben**.
 
 ---
 
