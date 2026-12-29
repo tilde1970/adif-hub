@@ -1,7 +1,8 @@
 """Change existing QSOs in Wavelog through its REST API v2.
 
 Needs its own token ("wl2_…", scopes qso:read and qso:write); the v1 API key
-used for uploading is not accepted.  Nothing here creates or deletes QSOs.
+used for uploading is not accepted.  Deleting needs the scope qso:delete on top.
+Nothing here creates QSOs.
 """
 
 from __future__ import annotations
@@ -46,7 +47,7 @@ class WavelogV2:
                 with urllib.request.urlopen(
                         request, timeout=self._timeout,
                         context=_make_ssl_context(self._verify_ssl)) as resp:
-                    return json.load(resp)
+                    return {} if resp.status == 204 else json.load(resp)
             except urllib.error.HTTPError as exc:
                 if exc.code == 429 and attempt < 4:
                     time.sleep(min(int(exc.headers.get("Retry-After") or 30), 120))
@@ -69,6 +70,9 @@ class WavelogV2:
             if not answer["meta"].get("has_more"):
                 break
         return rows
+
+    def delete(self, qso_id: int) -> None:
+        self._request("DELETE", f"/{int(qso_id)}")
 
     def update(self, qso_id: int, fields: dict[str, str]) -> None:
         self._request("PATCH", f"/{int(qso_id)}", fields)

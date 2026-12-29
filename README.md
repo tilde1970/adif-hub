@@ -59,7 +59,7 @@ Online-Quellen (Tier 3) werden nach dem ersten Abruf gedrosselt: nach einem erfo
 - **Zeilen zusammenführen** (bei genau 2 ausgewählten QSOs) — Keeper wählen, Felder einzeln entscheiden
 - **In QLog schreiben** — direkt in QLog-SQLite exportieren (optional mit DB-Backup)
 - **Rufzeichen nachschlagen** — fehlende Felder aus QRZ.com XML-API oder HamQTH befüllen
-- **QSO löschen**
+- **QSO löschen** — lokal, auf Wunsch auch bei QRZ.com, Wavelog, HamQTH und HRDLog
 
 ### Quellen-Panel
 - Farbige Status-Punkte (grün=aktiv, amber=verbindet, grau=inaktiv, blau=gedrosselt, rot=Fehler)

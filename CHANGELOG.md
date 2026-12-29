@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.13 — 2026-12-29
+
+### Fixes
+- Ein Eintrag, der nur aus Online-Diensten stammt und sich allein im Mode unterscheidet (z. B. FSQ statt FT2), wird mit dem Logbuch-QSO zusammengeführt. Bedingung: gleiche Rapporte, Frequenz (±1 kHz) und Zeit (±2 Minuten).
+
+### Neu
+- „Löschen (auch online)…“ im Kontextmenü: löscht QSOs lokal und bei QRZ.com, Wavelog, HamQTH und HRDLog. Vor dem Löschen zeigt ein Dialog die Treffer; eine ADIF-Kopie landet im Ordner `backups`.
+
 ## v0.9.12 — 2026-12-28
 
 ### Fixes

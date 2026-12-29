@@ -594,7 +594,8 @@ class ConfigDialog(QDialog):
         self._out_wl_v2 = QLineEdit()
         self._out_wl_v2.setPlaceholderText("wl2_…  (optional: vorhandene QSOs ändern)")
         self._out_wl_v2.setToolTip(
-            "Token für die Wavelog-API v2 mit den Rechten qso:read und qso:write.")
+            "Token für die Wavelog-API v2 mit den Rechten qso:read und qso:write "
+            "(zum Online-Löschen zusätzlich qso:delete).")
         _add_reveal_toggle(self._out_wl_v2)
         wl.addRow("v2-Token:", self._out_wl_v2)
         self._out_wl_station = QSpinBox()

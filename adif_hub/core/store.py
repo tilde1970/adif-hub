@@ -263,6 +263,30 @@ def _seconds_apart(a: dict, b: dict) -> float:
     return abs((one - two).total_seconds())
 
 
+def _online_only(source: str | None) -> bool:
+    return _source_tier(source or "") == 3
+
+
+def _same_exchange(a: dict, b: dict) -> bool:
+    """One contact with a wrong mode at an online service.
+
+    Holds if exactly one side is known only to online services, and time,
+    both reports and frequency agree.  Call and band are the caller's job.
+    The frequency keeps e.g. a real FT8 and FT4 contact apart.
+    """
+    if _online_only(a.get("_source")) == _online_only(b.get("_source")):
+        return False
+    for name in ("rst_sent", "rst_rcvd"):
+        if not a.get(name) or str(a[name]).upper() != str(b.get(name) or "").upper():
+            return False
+    try:
+        if abs(float(a["freq"]) - float(b["freq"])) > 0.001:
+            return False
+    except (KeyError, TypeError, ValueError):
+        return False
+    return not _separate_contacts(a, b)
+
+
 def _closest_match(rows, qso: "QSO") -> dict | None:
     """The row nearest in time that can be the same contact as *qso*."""
     wanted = _qso_to_row(qso)
@@ -278,6 +302,11 @@ def _fill_from_catchup(existing: dict, incoming: QSO) -> bool:
     Returns True if *existing* was changed.
     """
     changed = _prefer_ft4(existing, existing.get("mode"), incoming.mode)
+    # the log knows the mode better than the service the record came from
+    if (_online_only(existing.get("_source")) and not _online_only(incoming._source)
+            and incoming.mode and _mode_key(incoming.mode) != _mode_key(existing.get("mode"))):
+        existing["mode"], existing["submode"] = incoming.mode, incoming.submode or None
+        changed = True
     for name, value in _qso_to_row(incoming).items():
         if name.startswith("_") or name in (
                 "call", "band", "mode", "submode", "qso_date", "time_on",
@@ -321,6 +350,13 @@ def _merge_into(existing: dict, incoming: QSO,
     })
 
     old_mode = existing.get("mode")
+    # A submode belongs to its mode: don't mix those of two different modes.
+    other_mode = bool(incoming.mode and old_mode
+                      and _mode_key(incoming.mode) != _mode_key(old_mode))
+    if (other_mode and _online_only(existing.get("_source"))
+            and not _online_only(incoming._source) and existing.get("submode")):
+        existing["submode"] = None
+        changed = True
     # An online service never replaces what a logbook program says about the
     # other station: services often deliver mis-encoded or cut-off text.
     keep_logbook = incoming_tier == 3 and any(
@@ -345,6 +381,10 @@ def _merge_into(existing: dict, incoming: QSO,
             continue
 
         current = existing.get(name)
+
+        if (name == "submode" and other_mode and _online_only(incoming._source)
+                and not _online_only(existing.get("_source"))):
+            continue
 
         if name in _ALWAYS_UPDATE:
             if current != str_val and not (
@@ -1038,11 +1078,41 @@ class QsoStore:
                 self._conn.execute("DELETE FROM qsos WHERE id=?", (row_id,))
             for row_id, row in to_update.items():
                 self._update(row_id, row)
+            removed += self._merge_wrong_modes()
 
             self._conn.commit()
             self._invalidate_read_cache()
             log.info("Deduplicate: %d row(s) removed", removed)
             return removed
+
+    def _merge_wrong_modes(self) -> int:
+        """Merge online-only rows that differ from a logged contact in mode only.
+
+        Caller holds _lock.
+        """
+        removed = 0
+        rows = self._conn.execute(
+            "SELECT id, _source FROM qsos WHERE time_on IS NOT NULL").fetchall()
+        for row_id in [r["id"] for r in rows if _online_only(r["_source"])]:
+            stray = dict(self._conn.execute(
+                "SELECT * FROM qsos WHERE id=?", (row_id,)).fetchone())
+            candidates = self._conn.execute(
+                """SELECT * FROM qsos WHERE id != ? AND UPPER(call) = UPPER(?)
+                   AND UPPER(band) = UPPER(?) AND qso_date = ?
+                   AND time_on IS NOT NULL""",
+                (row_id, stray["call"], stray["band"], stray["qso_date"])).fetchall()
+            matches = [dict(r) for r in candidates
+                       if self._within_window(dict(r), stray)
+                       and _same_exchange(dict(r), stray)]
+            if not matches:
+                continue
+            keep = min(matches, key=lambda r: _seconds_apart(r, stray))
+            merged, _ = _merge_into(keep, _row_to_qso(stray), 3,
+                                    int(keep.get("_priority") or _DEFAULT_TIER))
+            self._conn.execute("DELETE FROM qsos WHERE id=?", (row_id,))
+            self._update(keep["id"], merged)
+            removed += 1
+        return removed
 
     # ------------------------------------------------------------------
     # Duplicate-detection helpers (shared by insert_or_merge + deduplicate)
@@ -1263,6 +1333,15 @@ class QsoStore:
         ).fetchall()
 
         match = _closest_match(rows, qso)
+        if match is None and qso.time_on and qso.band:
+            wanted = _qso_to_row(qso)
+            wanted["_source"] = qso._source
+            others = self._conn.execute(
+                f"""SELECT * FROM qsos WHERE UPPER(call) = UPPER(?)
+                    {band_clause} AND ({time_clause})""",
+                (qso.call,) + band_params + time_params).fetchall()
+            match = _closest_match(
+                [r for r in others if _same_exchange(dict(r), wanted)], qso)
         return (match["id"], match) if match else None
 
     def _insert(self, qso: QSO, tier: int = _DEFAULT_TIER) -> None:

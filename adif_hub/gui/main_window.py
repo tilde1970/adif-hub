@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
     QStyledItemDelegate, QStyleOptionViewItem, QStyle, QToolButton, QToolTip,
 )
 
-from ..core import backup, wavelog_v2
+from ..core import backup, online_delete, wavelog_v2
 from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO
 from .file_dialog import ask_path
@@ -1100,6 +1100,9 @@ class _HubSignalBridge(QObject):
     wavelog_planned        = pyqtSignal(object, str)        # (changes, error)
     wavelog_progress       = pyqtSignal(int, int)           # (done, total)
     wavelog_applied        = pyqtSignal(int, object, str)   # (done, errors, file)
+    delete_progress        = pyqtSignal(str, int, int)      # (verb, done, total)
+    delete_planned         = pyqtSignal(object, object, object)  # (qsos, services, items)
+    delete_done            = pyqtSignal(object, int, object, str)  # (qsos, done, errors, file)
 
 
 # ---------------------------------------------------------------------------
@@ -1669,6 +1672,10 @@ class MainWindow(QMainWindow):
         self._bridge.wavelog_planned.connect(self._on_wavelog_planned)
         self._bridge.wavelog_progress.connect(self._on_wavelog_progress)
         self._bridge.wavelog_applied.connect(self._on_wavelog_applied)
+        self._delete_busy = False
+        self._bridge.delete_progress.connect(self._on_delete_progress)
+        self._bridge.delete_planned.connect(self._on_delete_planned)
+        self._bridge.delete_done.connect(self._on_delete_done)
 
     def _register_with_hub(self) -> None:
         # Keep the object: every `.emit` access creates a new, unequal one,
@@ -1948,6 +1955,7 @@ class MainWindow(QMainWindow):
 
         clear_fields_action = menu.addAction("Felder löschen…" + suffix)
         delete_action = menu.addAction("Löschen" + suffix)
+        online_delete_action = menu.addAction("Löschen (auch online)…" + suffix)
 
         chosen = menu.exec(self._table.viewport().mapToGlobal(pos))
         if chosen is None:
@@ -1995,6 +2003,9 @@ class MainWindow(QMainWindow):
 
         elif chosen == delete_action:
             self._delete_qsos(rows, [q for _, q in qsos])
+
+        elif chosen == online_delete_action:
+            self._delete_online([q for _, q in qsos])
 
     def _upload_to_lotw(self, lotw, qsos: list) -> None:
         """Manual LoTW upload of the selected rows, after confirmation."""
@@ -2255,6 +2266,13 @@ class MainWindow(QMainWindow):
         if answer != QMessageBox.StandardButton.Yes:
             return
 
+        self._remove_qsos(qsos)
+        self.statusBar().showMessage(
+            f"{n} QSO{'s' if n != 1 else ''} gelöscht", 4000)
+
+    def _remove_qsos(self, qsos: list[QSO]) -> None:
+        """Delete from the store, the internal buffers and the table."""
+        online_delete.drop_pending(Path(self.hub.store.db_path).parent, qsos)
         # Delete from DB (only QSOs that have a known db_id)
         db_ids = [q._db_id for q in qsos if q._db_id is not None]
         if db_ids:
@@ -2264,13 +2282,15 @@ class MainWindow(QMainWindow):
         keys_to_remove = {self._qso_key(q) for q in qsos}
         self._all_qsos = [q for q in self._all_qsos
                          if self._qso_key(q) not in keys_to_remove]
-        for key in keys_to_remove:
-            self._row_by_key.pop(key, None)
 
-        # Remove rows from table (highest index first to keep indices stable)
+        # Remove rows from table (highest index first to keep indices stable).
+        # Rows are looked up by key: they may have moved in the meantime.
         self._table.setSortingEnabled(False)
-        for row in sorted(rows, reverse=True):
-            self._table.removeRow(row)
+        for row in reversed(range(self._table.rowCount())):
+            item = self._table.item(row, 0)
+            qso = item.data(Qt.ItemDataRole.UserRole) if item else None
+            if qso and self._qso_key(qso) in keys_to_remove:
+                self._table.removeRow(row)
         self._table.setSortingEnabled(True)
 
         # Rebuild _row_by_key from current table state
@@ -2284,8 +2304,93 @@ class MainWindow(QMainWindow):
 
         self._qso_count = self._table.rowCount()
         self._count_label.setText(f"{self._qso_count} QSOs")
-        self.statusBar().showMessage(
-            f"{n} QSO{'s' if n != 1 else ''} gelöscht", 4000)
+
+    # ------------------------------------------------------------------
+    # Delete here and at the online services
+    # ------------------------------------------------------------------
+
+    def _delete_online(self, qsos: list[QSO]) -> None:
+        """Look the QSOs up online; _on_delete_planned asks what to delete."""
+        from PyQt6.QtWidgets import QMessageBox
+        services = online_delete.services_from_config(self._config)
+        if not services:
+            QMessageBox.information(
+                self, "Online löschen",
+                "Für keinen Dienst mit Lösch-Schnittstelle (QRZ.com, Wavelog, "
+                "HamQTH, HRDLog) sind Zugangsdaten eingetragen.")
+            return
+        if self._delete_busy:
+            QMessageBox.information(self, "Online löschen",
+                                    "Es läuft bereits ein Löschvorgang.")
+            return
+        self._delete_busy = True
+        self.statusBar().showMessage("Online löschen: suche QSOs…")
+
+        chosen_ids = {q._db_id for q in qsos}
+        kept = [q for q in self.hub.store.get_all() if q._db_id not in chosen_ids]
+
+        def _work() -> None:
+            items = online_delete.plan(
+                services, qsos,
+                lambda i, n: self._bridge.delete_progress.emit("gesucht", i, n),
+                kept=kept)
+            self._bridge.delete_planned.emit(qsos, services, items)
+
+        threading.Thread(target=_work, name="delete-plan", daemon=True).start()
+
+    def _on_delete_progress(self, verb: str, done: int, total: int) -> None:
+        self.statusBar().showMessage(f"Online löschen: {done} von {total} {verb}…")
+
+    def _on_delete_planned(self, qsos: list, services: list, items: list) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+        from .online_delete_dialog import OnlineDeleteDialog
+
+        self.statusBar().clearMessage()
+        dialog = OnlineDeleteDialog(qsos, items, self)
+        if not dialog.exec():
+            self._delete_busy = False
+            return
+        selected = dialog.selected()
+        try:
+            saved = online_delete.save_copy(
+                qsos, Path(self.hub.store.db_path).parent / "backups")
+            # before the slow part, so no upload puts them back meanwhile
+            online_delete.drop_pending(Path(self.hub.store.db_path).parent, qsos)
+        except Exception as exc:
+            self._delete_busy = False
+            QMessageBox.critical(
+                self, "Online löschen",
+                f"Keine Sicherung möglich, nichts gelöscht:\n{exc}")
+            return
+        # A QSO stays local if a service could not even be asked about it.
+        unclear = [(i, i.text) for i in items if i.state == "error"]
+
+        def _work() -> None:
+            done, errors = online_delete.execute(
+                services, selected,
+                lambda i, n: self._bridge.delete_progress.emit("gelöscht", i, n))
+            self._bridge.delete_done.emit(qsos, done, unclear + errors, str(saved))
+
+        threading.Thread(target=_work, name="delete-online", daemon=True).start()
+
+    def _on_delete_done(self, qsos: list, done: int, errors: list,
+                        saved: str) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+        self._delete_busy = False
+        self.statusBar().clearMessage()
+        failed = {item.qso._db_id for item, _ in errors}
+        removable = [q for q in qsos if q._db_id not in failed]
+        self._remove_qsos(removable)
+        text = (f"{done} Eintrag/Einträge online gelöscht, "
+                f"{len(removable)} QSO(s) lokal gelöscht.\nSicherung: {saved}")
+        if not errors:
+            QMessageBox.information(self, "Online löschen", text)
+            return
+        text += (f"\n\n{len(failed)} QSO(s) bleiben lokal erhalten, damit du es "
+                 "erneut versuchen kannst:\n" + "\n".join(
+                     f"{item.service}: {item.qso.call} – {error}"
+                     for item, error in errors[:8]))
+        QMessageBox.warning(self, "Online löschen", text)
 
     def _merge_two_qsos(
         self, row_a: int, qso_a: QSO, row_b: int, qso_b: QSO
@@ -2793,7 +2898,8 @@ class MainWindow(QMainWindow):
             self, "Duplikate bereinigen",
             "Doppelte QSOs in der Hub-Datenbank suchen und zusammenführen?\n\n"
             "Identische Einträge (gleicher Call + Band + Mode + Zeit) werden "
-            "zu einem einzigen Eintrag gemerged. Ältere Einträge bleiben "
+            "zu einem einzigen Eintrag gemerged; ebenso Einträge aus "
+            "Online-Diensten, die nur im Mode abweichen. Ältere Einträge bleiben "
             "erhalten, neuere werden gelöscht. Die Ansicht wird danach "
             "neu geladen.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,

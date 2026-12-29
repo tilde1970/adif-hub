@@ -234,3 +234,34 @@ def test_existing_mfsk16_twins_are_merged_once(tmp_path):
     rows = s.get_all()
     assert [(q.mode, q._source) for q in rows] == [("FT4", "QLog+Wavelog")]
     s.close()
+
+
+class TestWrongModeOnline:
+    @staticmethod
+    def _contact(source, mode, freq=14.0856):
+        return _qso(call="7Z1DJ", mode=mode, freq=freq, rst_sent="-06",
+                    rst_rcvd="-15", _source=source)
+
+    @pytest.mark.parametrize("first,second", [
+        (("QLog", "FT2"), ("QRZ.com", "FSQ")),
+        (("QRZ.com", "FSQ"), ("QLog", "FT2"))])
+    def test_merged_and_log_mode_wins(self, store, first, second):
+        store.insert_or_merge(self._contact(*first))
+        stored, action = store.insert_or_merge(self._contact(*second))
+        assert (action, stored.mode, store.count()) == ("merged", "FT2", 1)
+
+    def test_other_frequency_stays_apart(self, store):
+        store.insert_or_merge(self._contact("QLog", "FT8", 14.074))
+        store.insert_or_merge(self._contact("QRZ.com", "FT4", 14.080))
+        assert store.count() == 2
+
+    def test_two_logged_modes_stay_apart(self, store):
+        store.insert_or_merge(self._contact("QLog", "FT2"))
+        store.insert_or_merge(self._contact("WSJT-X", "FSQ"))
+        assert store.count() == 2 and store.deduplicate() == 0
+
+    def test_existing_rows_are_cleaned_up(self, store):
+        store._insert(self._contact("QLog", "FT2"), tier=2)
+        store._insert(self._contact("QRZ.com", "FSQ"), tier=3)
+        assert store.deduplicate() == 1
+        assert [q.mode for q in store.get_all()] == ["FT2"]

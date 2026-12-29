@@ -140,6 +140,17 @@ class PendingUploads:
             self._conn.execute("DELETE FROM pending WHERE output=? AND key=?",
                                (output, upload_key(qso)))
 
+    def discard(self, qso: QSO) -> None:
+        """Drop *qso* from the queues of all outputs."""
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM pending WHERE key=?", (upload_key(qso),))
+
+    def has(self, output: str, qso: QSO) -> bool:
+        with self._lock:
+            return self._conn.execute(
+                "SELECT 1 FROM pending WHERE output=? AND key=?",
+                (output, upload_key(qso))).fetchone() is not None
+
     def set_error(self, output: str, qso: QSO, error: str) -> None:
         with self._lock, self._conn:
             self._conn.execute("UPDATE pending SET error=? WHERE output=? AND key=?",
@@ -225,6 +236,9 @@ class UploadOutput(BaseOutput):
                     self._requeue_pending()
                 continue
             if not self._enabled:
+                continue
+            if not self._pending.has(self.output_id, qso):   # deleted meanwhile
+                self._queued.discard(upload_key(qso))
                 continue
             try:
                 done = post(qso)

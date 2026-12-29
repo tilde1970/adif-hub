@@ -223,6 +223,7 @@ Rechtsklick auf eine oder mehrere markierte Tabellenzeilen öffnet das Kontextme
 | Rufzeichen nachschlagen → HamQTH | Fehlende Felder aus HamQTH-XML-API befüllen |
 | Rufzeichen nachschlagen → QRZ.ru | Ohne Zugangsdaten nachschlagen |
 | Löschen | QSO aus der Datenbank entfernen (nicht rückgängig machbar) |
+| Löschen (auch online)… | QSO lokal und bei den Online-Diensten löschen, auch bei mehreren markierten Zeilen (siehe unten) |
 
 ### Zwei QSOs ausgewählt
 
@@ -240,6 +241,25 @@ Rechtsklick auf eine oder mehrere markierte Tabellenzeilen öffnet das Kontextme
 | Rufzeichen nachschlagen → … | Alle markierten Rufzeichen nachschlagen (gecacht pro Call) |
 | QSOs löschen (N) | Alle markierten QSOs löschen |
 
+### Löschen (auch online)
+
+Der Hub sucht die markierten QSOs zuerst bei den Diensten, für die Zugangsdaten eingetragen sind (auch wenn Quelle oder Ausgabe gerade ausgeschaltet ist). Ein Dialog zeigt die Treffer; erst „Endgültig löschen“ entfernt sie.
+
+| Dienst | Löschen | Hinweis |
+|--------|---------|---------|
+| QRZ.com | ja | Logbook-API-Key, QRZ-Abo nötig |
+| Wavelog | ja | v2-Token mit `qso:read` und `qso:delete` |
+| HamQTH | ja | Weichen Uhrzeit oder Mode ab, bitte dort von Hand löschen |
+| HRDLog | ja | keine Suche möglich, der Löschauftrag wird direkt gesendet |
+| LoTW | nein | LoTW bietet kein Löschen an |
+| eQSL, Club Log | nein | bitte auf der Webseite löschen |
+
+- Gelöscht wird nur, was in Rufzeichen, Band, Mode und Zeit (±2 Minuten) passt.
+- Bleibt zur selben Zeit ein zweiter Eintrag mit demselben Rufzeichen stehen (Dublette mit falschem Mode), fasst der Hub HamQTH und HRDLog nicht an: Dort ließe sich nicht sicher unterscheiden.
+- Schlägt Suche oder Löschen bei einem Dienst fehl, bleibt das QSO lokal erhalten.
+- Vorher wird eine ADIF-Kopie nach `~/.local/share/adif_hub/backups/geloescht_….adi` geschrieben (mit den lokalen Daten).
+- Logbuchprogramme (QLog, Log4OM, CQRLOG) und bereits geschriebene ADIF-Dateien bleiben unverändert.
+
 ### Zeilen zusammenführen (Merge-Dialog)
 
 Wenn genau zwei Zeilen ausgewählt sind, öffnet „Zeilen zusammenführen…" einen Dialog:
@@ -253,6 +273,8 @@ Haben die beiden QSOs verschiedene Rufzeichen, warnt der Dialog.
 ### Wann gelten zwei QSOs als dasselbe?
 
 Gleiches Rufzeichen, Band und Mode innerhalb von zwei Minuten. Unterscheiden sich eigenes Rufzeichen, eigener Locator (erste 4 Zeichen), Satellit oder Ausbreitungsart, bleiben es zwei Kontakte.
+
+Ausnahme: Stammt ein Eintrag nur aus Online-Diensten und unterscheidet sich allein im Mode, wird er zusammengeführt, wenn auch beide Rapporte und die Frequenz (±1 kHz) passen. Der Mode aus dem Logbuch gilt. Vorhandene Dubletten räumt „Duplikate bereinigen“ auf.
 
 Korrekturen in QLog (auch Rapport, Frequenz, Locator, und bei laufendem Hub das Rufzeichen) übernimmt der Hub. Ein Status wie LoTW `Y` wird dabei nie auf `N` zurückgesetzt.
 
