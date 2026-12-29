@@ -387,6 +387,8 @@ class WavelogOutput(BaseOutput):
             self._queued.discard(_qso_key(qso))
             if not self._enabled:
                 continue   # dropped — queue was drained but race; discard
+            if self._blocked(qso):
+                continue
             retries = 0
             while True:
                 result = self._post(qso)

@@ -23,9 +23,10 @@ from PyQt6.QtWidgets import (
     QStyledItemDelegate, QStyleOptionViewItem, QStyle, QToolButton, QToolTip,
 )
 
+from ..core.adif_parser import AdifParser
 from ..core import backup, online_delete, wavelog_v2
 from ..core.hub import AdifHub, SourceStatus
-from ..core.qso import QSO
+from ..core.qso import QSO, upload_key
 from .file_dialog import ask_path
 from .qlog_overwrite_dialog import QlogOverwriteDialog
 from .upload_queue_dialog import UploadQueueDialog
@@ -1560,6 +1561,9 @@ class MainWindow(QMainWindow):
 
         # Tools menu
         tools_menu = bar.addMenu("&Werkzeuge")
+        restore_action = QAction("Gelöschte QSOs &wiederherstellen…", self)
+        restore_action.triggered.connect(self._on_restore_deleted)
+        tools_menu.addAction(restore_action)
         export_now_action = QAction("Lokale Ausgaben jetzt &schreiben", self)
         export_now_action.setShortcut("Ctrl+E")
         export_now_action.setToolTip(
@@ -1689,7 +1693,8 @@ class MainWindow(QMainWindow):
         self._bridge.wavelog_planned.connect(self._on_wavelog_planned)
         self._bridge.wavelog_progress.connect(self._on_wavelog_progress)
         self._bridge.wavelog_applied.connect(self._on_wavelog_applied)
-        self._delete_busy = False
+        self._delete_busy = self._delete_running = False
+        self._delete_search = None
         self._bridge.delete_progress.connect(self._on_delete_progress)
         self._bridge.delete_planned.connect(self._on_delete_planned)
         self._bridge.delete_done.connect(self._on_delete_done)
@@ -1722,6 +1727,11 @@ class MainWindow(QMainWindow):
         enabled_outputs = set(ui_cfg.get("enabled_outputs", []))
         self._start_hint.setVisible(
             not any(s.source_id in enabled_sources for s in self.sources))
+        online = any(s.source_id in SOURCE_SERVICES for s in self.sources)
+        self._start_hint.setText(
+            "Noch keine Quelle eingeschaltet. Zum Empfangen auf den Namen einer "
+            "lokalen Quelle" + (" oder bei einem Online-Dienst auf ↓" if online else "")
+            + " klicken. Neue Quellen: Datei → Konfigurieren….")
 
         for source in self.sources:
             initially_enabled = source.source_id in enabled_sources
@@ -2307,9 +2317,15 @@ class MainWindow(QMainWindow):
             self.hub.store.delete(db_ids)
 
         # Remove from internal buffers
-        keys_to_remove = {self._qso_key(q) for q in qsos}
-        self._all_qsos = [q for q in self._all_qsos
-                         if self._qso_key(q) not in keys_to_remove]
+        ids = set(db_ids)
+        keys_without_id = {self._qso_key(q) for q in qsos if q._db_id is None}
+
+        def _removed(q: QSO) -> bool:
+            if q._db_id is not None:
+                return q._db_id in ids
+            return self._qso_key(q) in keys_without_id
+
+        self._all_qsos = [q for q in self._all_qsos if not _removed(q)]
 
         # Remove rows from table (highest index first to keep indices stable).
         # Rows are looked up by key: they may have moved in the meantime.
@@ -2317,7 +2333,7 @@ class MainWindow(QMainWindow):
         for row in reversed(range(self._table.rowCount())):
             item = self._table.item(row, 0)
             qso = item.data(Qt.ItemDataRole.UserRole) if item else None
-            if qso and self._qso_key(qso) in keys_to_remove:
+            if qso and _removed(qso):
                 self._table.removeRow(row)
         self._table.setSortingEnabled(True)
 
@@ -2332,6 +2348,25 @@ class MainWindow(QMainWindow):
 
         self._qso_count = self._table.rowCount()
         self._count_label.setText(f"{self._qso_count} QSOs")
+
+    def _on_restore_deleted(self) -> None:
+        """Read a safety copy of deleted QSOs back into the store."""
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+        folder = Path(self.hub.store.db_path).parent / "backups"
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Gelöschte QSOs wiederherstellen", str(folder),
+            "Sicherungen gelöschter QSOs (geloescht_*.adi);;ADIF (*.adi *.adif)")
+        if not path:
+            return
+        qsos = list(AdifParser.stream_file(Path(path), source="Wiederhergestellt"))
+        self.hub.store.restore(qsos)
+        for qso in qsos:
+            qso._live = False        # nothing is uploaded again
+            self.hub.post(qso)
+        QMessageBox.information(
+            self, "Wiederherstellen",
+            f"{len(qsos)} QSO(s) werden wieder in den Hub übernommen.\n\n"
+            "Bei den Online-Diensten bleiben sie gelöscht.")
 
     # ------------------------------------------------------------------
     # Delete here and at the online services
@@ -2352,40 +2387,65 @@ class MainWindow(QMainWindow):
                                     "Es läuft bereits ein Löschvorgang.")
             return
         self._delete_busy = True
+        self.hub.hold(qsos)          # no upload between search and deletion
         self.statusBar().showMessage("Online löschen: suche QSOs…")
 
         chosen_ids = {q._db_id for q in qsos}
         kept = [q for q in self.hub.store.get_all() if q._db_id not in chosen_ids]
 
+        from PyQt6.QtWidgets import QProgressDialog
+        cancelled = threading.Event()
+        search = QProgressDialog("Suche die QSOs bei den Online-Diensten…",
+                                 "Abbrechen", 0, len(qsos), self)
+        search.setWindowTitle("Online löschen")
+        search.setWindowModality(Qt.WindowModality.WindowModal)
+        search.setAutoClose(False)
+        search.setAutoReset(False)
+        search.setMinimumDuration(0)
+        search.canceled.connect(cancelled.set)
+        search.setValue(0)
+        self._delete_search = (search, cancelled)
+
         def _work() -> None:
             items = online_delete.plan(
                 services, qsos,
                 lambda i, n: self._bridge.delete_progress.emit("gesucht", i, n),
-                kept=kept)
+                kept=kept, cancelled=cancelled.is_set)
             self._bridge.delete_planned.emit(qsos, services, items)
 
         threading.Thread(target=_work, name="delete-plan", daemon=True).start()
 
     def _on_delete_progress(self, verb: str, done: int, total: int) -> None:
         self.statusBar().showMessage(f"Online löschen: {done} von {total} {verb}…")
+        if verb == "gesucht" and self._delete_search:
+            self._delete_search[0].setValue(done)
 
     def _on_delete_planned(self, qsos: list, services: list, items: list) -> None:
         from PyQt6.QtWidgets import QMessageBox
         from .online_delete_dialog import OnlineDeleteDialog
 
         self.statusBar().clearMessage()
-        dialog = OnlineDeleteDialog(qsos, items, self)
+        search, cancelled = self._delete_search
+        self._delete_search = None
+        stopped = cancelled.is_set()
+        search.canceled.disconnect()      # closing would count as cancel
+        search.close()
+        search.deleteLater()
+        if stopped:
+            self._end_delete(qsos)
+            self.statusBar().showMessage("Online löschen abgebrochen", 4000)
+            return
+        dialog = OnlineDeleteDialog(qsos, items, self,
+                                    asked=[s.name for s in services])
         if not dialog.exec():
-            self._delete_busy = False
+            self._end_delete(qsos)
             return
         selected = dialog.selected()
         try:
             saved = online_delete.save_copy(
                 qsos, Path(self.hub.store.db_path).parent / "backups")
-            # before the slow part, so no upload puts them back meanwhile
-            online_delete.drop_pending(Path(self.hub.store.db_path).parent, qsos)
         except Exception as exc:
-            self._delete_busy = False
+            self._end_delete(qsos)
             QMessageBox.critical(
                 self, "Online löschen",
                 f"Keine Sicherung möglich, nichts gelöscht:\n{exc}")
@@ -2399,16 +2459,27 @@ class MainWindow(QMainWindow):
                 lambda i, n: self._bridge.delete_progress.emit("gelöscht", i, n))
             self._bridge.delete_done.emit(qsos, done, unclear + errors, str(saved))
 
+        self._delete_running = True
         threading.Thread(target=_work, name="delete-online", daemon=True).start()
+
+    def _end_delete(self, kept: list) -> None:
+        """Let the uploads of the QSOs that stay go on."""
+        self._delete_busy = self._delete_running = False
+        self.hub.release(kept)
+        keys = {upload_key(q) for q in kept}
+        for output in self.outputs:
+            if hasattr(output, "retry"):
+                output.retry(keys)
 
     def _on_delete_done(self, qsos: list, done: int, errors: list,
                         saved: str) -> None:
         from PyQt6.QtWidgets import QMessageBox
-        self._delete_busy = False
         self.statusBar().clearMessage()
         failed = {item.qso._db_id for item, _ in errors}
         removable = [q for q in qsos if q._db_id not in failed]
         self._remove_qsos(removable)
+        self.hub.release(removable)
+        self._end_delete([q for q in qsos if q._db_id in failed])
         text = (f"{done} Eintrag/Einträge online gelöscht, "
                 f"{len(removable)} QSO(s) lokal gelöscht.\nSicherung: {saved}")
         if not errors:
@@ -2418,6 +2489,10 @@ class MainWindow(QMainWindow):
                  "erneut versuchen kannst:\n" + "\n".join(
                      f"{item.service}: {item.qso.call} – {error}"
                      for item, error in errors[:8]))
+        if len(errors) > 8:
+            text += f"\n… und {len(errors) - 8} weitere"
+        text += ("\n\nSoll ein QSO nur aus dem Hub verschwinden: Rechtsklick → "
+                 "Löschen.")
         QMessageBox.warning(self, "Online löschen", text)
 
     def _merge_two_qsos(
@@ -2936,11 +3011,11 @@ class MainWindow(QMainWindow):
         reply = QMessageBox.question(
             self, "Duplikate bereinigen",
             "Doppelte QSOs in der Hub-Datenbank suchen und zusammenführen?\n\n"
-            "Identische Einträge (gleicher Call + Band + Mode + Zeit) werden "
-            "zu einem einzigen Eintrag gemerged; ebenso Einträge aus "
-            "Online-Diensten, die nur im Mode abweichen. Ältere Einträge bleiben "
-            "erhalten, neuere werden gelöscht. Die Ansicht wird danach "
-            "neu geladen.",
+            "Einträge mit gleichem Rufzeichen, Band und Mode innerhalb von zwei "
+            "Minuten werden zusammengeführt; der ältere Eintrag bleibt.\n"
+            "Ebenso Einträge aus Online-Diensten, die nur im Mode abweichen "
+            "(Rapporte und Frequenz passen); hier bleibt der Eintrag aus dem "
+            "Logbuch.\n\nVorher wird die Datenbank gesichert.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
@@ -2948,6 +3023,13 @@ class MainWindow(QMainWindow):
             return
 
         before = self.hub.store.count()
+        try:
+            copy = backup.backup_database(Path(self.hub.store.db_path))
+        except Exception as exc:
+            QMessageBox.critical(
+                self, "Duplikate bereinigen",
+                f"Keine Sicherung möglich, nichts geändert:\n{exc}")
+            return
         removed = self.hub.store.deduplicate()
         after = self.hub.store.count()
 
@@ -2962,7 +3044,8 @@ class MainWindow(QMainWindow):
 
         if removed:
             msg = (f"{removed} Duplikat(e) entfernt und zusammengeführt.\n"
-                   f"Vorher: {before}  →  Nachher: {after} QSO(s).")
+                   f"Vorher: {before}  →  Nachher: {after} QSO(s).\n"
+                   f"Sicherung: {copy}")
         else:
             msg = f"Keine Duplikate gefunden.\n{after} QSO(s) in der Datenbank."
         QMessageBox.information(self, "Bereinigung abgeschlossen", msg)
@@ -3323,6 +3406,16 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         """Closing the window quits the application."""
+        if getattr(self, "_delete_running", False):
+            from PyQt6.QtWidgets import QMessageBox
+            if QMessageBox.question(
+                    self, "Online löschen läuft",
+                    "Es wird gerade gelöscht. Beim Beenden bleibt ein Teil online "
+                    "gelöscht und alles lokal stehen.\n\nTrotzdem beenden?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
         self._shutdown()
         event.accept()
 

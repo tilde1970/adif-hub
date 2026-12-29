@@ -5,9 +5,9 @@
 1. [Was ist ADIF Hub?](#was-ist-adif-hub)
 2. [Schnellstart](#schnellstart)
 3. [Hauptfenster](#hauptfenster)
-4. [Quellen-Panel (Sources)](#quellen-panel-sources)
+4. [Quellen-Panel](#quellen-panel)
 5. [QSO-Tabelle](#qso-tabelle)
-6. [Ausgaben-Panel (Outputs)](#ausgaben-panel-outputs)
+6. [Ausgaben-Panel](#ausgaben-panel)
 7. [Rechtsklick-Menü](#rechtsklick-menü)
 8. [Tastenkürzel](#tastenkürzel)
 9. [Konfigurationsdialog](#konfigurationsdialog)
@@ -22,7 +22,7 @@
 ADIF Hub ist ein zentraler ADIF-Aggregator für Amateurfunk unter Linux und Windows. Er sammelt QSOs gleichzeitig aus mehreren Logging-Programmen, Logbüchern und Online-Diensten, normalisiert sie in ein gemeinsames Datenmodell und leitet sie weiter an ADIF-Dateien, UDP-Feeds, Online-Logbücher und andere Ausgaben.
 
 **Kernprinzipien:**
-- QSOs werden **niemals gelöscht oder überschrieben** — eingehende Daten werden mit bestehenden QSOs zusammengeführt (Merge-Logik)
+- Eingehende Daten **löschen keine QSOs**: Sie werden mit bestehenden zusammengeführt (Merge-Logik). Gelöscht wird nur auf deinen Befehl.
 - Felder mit höherer Quellenpriorität (Tier 1: Radio-Software) überschreiben Felder niedrigerer Priorität (Tier 3: Online-Dienste)
 - Bestehende Felder werden **nur dann überschrieben**, wenn die neue Quelle höhere Autorität hat
 - Alle QSOs werden lokal in einer SQLite-Datenbank gespeichert
@@ -71,6 +71,7 @@ Das Splitter-Trennstück zwischen Panel und Tabelle ist mit der Maus verschiebba
 | Ansicht | Suchen… | In das Suchfeld springen |
 | Ansicht | Seitenleiste anzeigen | Quellen und Ausgaben ein-/ausblenden |
 | Quellen | Alle Quellen starten / stoppen | Alle Quellen ein- oder ausschalten |
+| Werkzeuge | Gelöschte QSOs wiederherstellen… | Sicherung `geloescht_….adi` wieder einlesen |
 | Werkzeuge | Lokale Ausgaben jetzt schreiben | ADIF/UAAC sofort schreiben (`Strg+E`) |
 | Werkzeuge | Datenbank neu aufbauen… | Siehe unten |
 | Werkzeuge | Wartende Uploads… | Siehe unten |
@@ -83,7 +84,7 @@ Das Splitter-Trennstück zwischen Panel und Tabelle ist mit der Maus verschiebba
 
 ---
 
-## Quellen-Panel (Sources)
+## Quellen-Panel
 
 Das linke Panel hat drei Kästen: **Online-Dienste**, **Lokale Quellen** und **Lokale Ausgaben**.
 
@@ -107,13 +108,13 @@ HamQTH         –            ● [↑] 2 Std.
 - Maus über dem Pfeil zeigt Status oder Fehlermeldung.
 - Ein Dienst erscheint, sobald mindestens eine Richtung eingerichtet ist.
 
-### Aufbau einer Quellenzeile
+### Aufbau einer Zeile (lokal)
 
 ```
-● WSJT-X ADIF     [↓]  eben
+● ADIF → log.adi  [▶]  eben
 ▲   ▲              ▲    ▲
 │   │              │    └── Zeitstempel (letzter Empfang)
-│   │              └─────── Export-Schaltfläche (nur bei Datei-Ausgaben)
+│   │              └─────── Export-Schaltfläche (nur bei Datei-Ausgaben: sofort schreiben)
 │   └────────────────────── Name der Quelle (Klick = Ein/Aus)
 └────────────────────────── Farbiger Status-Punkt
 ```
@@ -157,7 +158,7 @@ Online-Quellen werden nach dem ersten Abruf **gedrosselt**: nach einem erfolgrei
 
 Kürzel der schmalen Spalten (S = gesendet, R = empfangen): `CQ` CQ-Zone, `ITU` ITU-Zone, `QSS`/`QSR` QSL, `LoS`/`LoR` LoTW, `eQS`/`eQR` eQSL, `DCS`/`DCR` DCL, `CL` ClubLog, `HRD` HRDLog, `QRZS` bei QRZ.com im Log, `QRZR` von QRZ.com bestätigt, `QRZd` von QRZ.com heruntergeladen (standardmäßig ausgeblendet), `HQTH` HamQTH, `WL` Wavelog. Der volle Name erscheint beim Überfahren mit der Maus. Ebenso zeigen abgeschnittene Zellen in Name, QTH, Country und Comment ihren ganzen Inhalt.
 
-Welche Spalten angezeigt werden, ist über **Ansicht → Spalten auswählen…** (`Strg+Shift+C`) einstellbar. Standardmäßig sichtbar sind: Datum, Zeit, Rufzeichen, Band, Mode, Name, QTH, Grid, Source.
+Welche Spalten angezeigt werden, ist über **Ansicht → Spalten auswählen…** (`Strg+Shift+C`) einstellbar. Standardmäßig sichtbar sind: Datum, Zeit, Rufzeichen, Band, Mode, Frequenz, Rapporte, Grid, Name, Land, DXCC, CQ- und ITU-Zone, State, QTH, IOTA, SOTA, WWFF, POTA, Comment, Source. Die QSL- und Upload-Spalten (auch `QRZS`/`QRZR`) schaltest du hier ein; `QRZR` füllt sich erst durch den QRZ.com-Abruf (↓).
 
 Spalten sind per Drag & Drop im Tabellenkopf umsortierbar. Breiten werden automatisch gespeichert; schmaler als ihre Überschrift lässt sich eine Spalte nicht ziehen.
 
@@ -212,7 +213,7 @@ QSL-Statusfelder (QSL Sent/Rcvd, LoTW, eQSL, Wavelog, ClubLog …) werden farbig
 
 ---
 
-## Ausgaben-Panel (Outputs)
+## Ausgaben-Panel
 
 Lokale Ausgaben funktionieren wie Quellen: Schaltfläche klicken zum Ein-/Ausschalten. Uploads zu Online-Diensten schaltet der ↑-Pfeil bei den Online-Diensten.
 
@@ -220,7 +221,7 @@ Lokale Ausgaben funktionieren wie Quellen: Schaltfläche klicken zum Ein-/Aussch
 
 ADIF- und UAAC-Ausgaben können auf manuellen Export umgeschaltet werden (`manual: true` in der Konfiguration). In diesem Modus wird die Datei **nicht automatisch bei jedem QSO** geschrieben. Stattdessen gibt es zwei Wege zum manuellen Schreiben:
 
-1. **↓-Schaltfläche** neben der Ausgabe im Panel — schreibt nur diese Ausgabe
+1. **▶-Schaltfläche** neben der Ausgabe im Panel — schreibt nur diese Ausgabe
 2. **Strg+E** — schreibt alle aktivierten manuellen Ausgaben gleichzeitig
 
 `write_now()` erstellt immer einen **vollständigen Snapshot** aller QSOs aus der Datenbank, unabhängig vom Modus.
@@ -250,7 +251,8 @@ Rechtsklick auf eine oder mehrere markierte Tabellenzeilen öffnet das Kontextme
 |---------|---------|
 | Zeilen zusammenführen… | Merge-Dialog: Keeper wählen + Felder einzeln auswählen |
 | In QLog schreiben | Beide QSOs in QLog exportieren |
-| QSOs löschen | Beide QSOs löschen |
+| Löschen (2 QSOs) | Beide QSOs nur im Hub löschen |
+| Löschen (auch online)… (2 QSOs) | Beide auch bei den Diensten löschen |
 
 ### Mehrere QSOs ausgewählt
 
@@ -258,7 +260,8 @@ Rechtsklick auf eine oder mehrere markierte Tabellenzeilen öffnet das Kontextme
 |---------|---------|
 | In QLog schreiben (N QSOs) | Markierte QSOs nach QLog; vorhandene werden ergänzt, abweichende Werte für Name, QTH und Grid nach Rückfrage überschrieben |
 | Rufzeichen nachschlagen → … | Alle markierten Rufzeichen nachschlagen (gecacht pro Call) |
-| QSOs löschen (N) | Alle markierten QSOs löschen |
+| Löschen (N QSOs) | Alle markierten QSOs nur im Hub löschen |
+| Löschen (auch online)… (N QSOs) | Auch bei den Diensten löschen |
 
 ### Löschen (auch online)
 
@@ -275,7 +278,10 @@ Der Hub sucht die markierten QSOs zuerst bei den Diensten, für die Zugangsdaten
 
 - Gelöscht wird nur, was in Rufzeichen, Band, Mode und Zeit (±2 Minuten) passt.
 - Bleibt zur selben Zeit ein zweiter Eintrag mit demselben Rufzeichen stehen (Dublette mit falschem Mode), fasst der Hub HamQTH und HRDLog nicht an: Dort ließe sich nicht sicher unterscheiden.
-- Schlägt Suche oder Löschen bei einem Dienst fehl, bleibt das QSO lokal erhalten.
+- Schlägt Suche oder Löschen bei einem Dienst fehl, bleibt das QSO lokal erhalten, samt seinen wartenden Uploads.
+- **behalten?** (ohne Haken): Der Online-Eintrag passt auch zu einem QSO, das du nicht löschst. Haken nur setzen, wenn er wirklich weg soll.
+- Enter bricht den Dialog ab; gelöscht wird nur mit Klick auf „… endgültig löschen“.
+- Versehentlich gelöscht: **Werkzeuge → Gelöschte QSOs wiederherstellen…** holt die QSOs in den Hub zurück. Bei den Online-Diensten bleiben sie gelöscht.
 - Vorher wird eine ADIF-Kopie nach `~/.local/share/adif_hub/backups/geloescht_….adi` geschrieben (mit den lokalen Daten).
 - Logbuchprogramme (QLog, Log4OM, CQRLOG) und bereits geschriebene ADIF-Dateien bleiben unverändert.
 
@@ -293,7 +299,7 @@ Haben die beiden QSOs verschiedene Rufzeichen, warnt der Dialog.
 
 Gleiches Rufzeichen, Band und Mode innerhalb von zwei Minuten. Unterscheiden sich eigenes Rufzeichen, eigener Locator (erste 4 Zeichen), Satellit oder Ausbreitungsart, bleiben es zwei Kontakte.
 
-Ausnahme: Stammt ein Eintrag nur aus Online-Diensten und unterscheidet sich allein im Mode, wird er zusammengeführt, wenn auch beide Rapporte und die Frequenz (±1 kHz) passen. Der Mode aus dem Logbuch gilt. Vorhandene Dubletten räumt „Duplikate bereinigen“ auf.
+Ausnahme: Stammt ein Eintrag nur aus Online-Diensten und unterscheidet sich allein im Mode, wird er zusammengeführt, wenn auch beide Rapporte und die Frequenz (±1 kHz) passen. Der Mode aus dem Logbuch gilt. Vorhandene Dubletten räumt die Schaltfläche **Duplikate bereinigen** unter der Tabelle auf; vorher sichert sie die Datenbank.
 
 Korrekturen in QLog (auch Rapport, Frequenz, Locator, und bei laufendem Hub das Rufzeichen) übernimmt der Hub. Ein Status wie LoTW `Y` wird dabei nie auf `N` zurückgesetzt.
 
@@ -320,7 +326,7 @@ Der Lookup befüllt **nur leere Felder** — bestehende Werte werden nicht über
 | `Strg+E` | Alle manuellen Outputs jetzt schreiben |
 | `Strg+L` | Log-Viewer öffnen |
 | `Strg+Shift+C` | Spalten-Auswahldialog öffnen |
-| `F9` | Seitenleiste (Inputs/Outputs) ein-/ausblenden |
+| `F9` | Seitenleiste ein-/ausblenden |
 | `Strg+Shift+S` | Peer-Sync jetzt auslösen |
 | `Strg+A` | Alle Tabellenzeilen auswählen |
 | `Entf` | Ausgewählte QSOs löschen (mit Bestätigung) |

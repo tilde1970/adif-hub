@@ -155,7 +155,8 @@ class LotwUploadOutput(UploadOutput):
                         idle_since = time.monotonic()
                         self._requeue_pending()
                     continue
-            if self._enabled:
+            batch = [item for item in batch if not self._blocked(item)]
+            if self._enabled and batch:
                 done = self._upload(batch)
                 for item in batch:
                     self._done(item) if done else self._failed(item)

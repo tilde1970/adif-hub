@@ -289,7 +289,7 @@ class Log4omSource(BaseSource):
                     # Startup: always read the history to catch up on QSOs
                     # logged while the Hub was closed.
                     if self._last_id == 0:
-                        known = self.hub.store.has_source("Log4OM")
+                        known = self.hub.store.history_known("Log4OM")
                         self._set_status(SourceStatus.CONNECTING,
                                          "Lade History…")
                         self._begin_loading()
@@ -310,6 +310,8 @@ class Log4omSource(BaseSource):
                                     qso._catchup = known
                                     self.hub.post(qso)
                                     count += 1
+                            if self._active:
+                                self.hub.history_read("Log4OM")
                             log.info("Log4OM: %d historische QSOs gelesen",
                                      count)
                         finally:

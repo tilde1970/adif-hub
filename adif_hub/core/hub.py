@@ -7,6 +7,7 @@ on that same worker thread.
 
 from __future__ import annotations
 
+import copy
 import functools
 import logging
 import queue
@@ -16,7 +17,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import mojibake
-from .qso import QSO
+from .qso import QSO, upload_key
 from .store import _GENERIC_MODES, _MODE_ALIASES
 
 log = logging.getLogger(__name__)
@@ -84,6 +85,7 @@ class AdifHub:
         self._worker: threading.Thread | None = None
         self._running = False
         self._stopping = False
+        self._held: set[str] = set()     # upload keys, see hold()
         self._lock = threading.Lock()
         # Loading barrier — tracks sources that are still bulk-importing history.
         # Outputs can register a callback via on_loading_complete() to be notified
@@ -312,6 +314,32 @@ class AdifHub:
         *source* adds a label to the record's sources.
         """
         self._queue.put(functools.partial(self._apply_status, qso, fields, source))
+
+    def hold(self, qsos: list[QSO]) -> None:
+        """Do not upload *qsos* for now (they are about to be deleted)."""
+        self._held = self._held | {upload_key(q) for q in qsos}
+
+    def release(self, qsos: list[QSO]) -> None:
+        self._held = self._held - {upload_key(q) for q in qsos}
+
+    def upload_state(self, qso: QSO) -> str:
+        """"ok", "held" or "deleted": outputs ask right before sending."""
+        if upload_key(qso) in self._held:
+            return "held"
+        probe = copy.copy(qso)
+        _normalize_mode(probe)
+        return "deleted" if self.store.is_deleted(probe) else "ok"
+
+    def history_read(self, source: str) -> None:
+        """A local log was read completely.
+
+        Noted only after the QSOs queued before have been stored.
+        """
+        done = functools.partial(self.store.history_done, source)
+        if self._running:
+            self._queue.put(done)
+        else:
+            done()
 
     def post_qrz_confirmation(self, qso: QSO) -> None:
         """Thread-safe: mark the stored record matching *qso* as confirmed."""

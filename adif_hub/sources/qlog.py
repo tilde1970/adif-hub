@@ -254,7 +254,7 @@ class QlogSource(BaseSource):
                     if self._last_id == 0:
                         # Always read the full history so that contacts logged
                         # while the Hub was closed are picked up.
-                        known = self.hub.store.has_source("QLog")
+                        known = self.hub.store.history_known("QLog")
                         self._set_status(SourceStatus.CONNECTING,
                                          "Lade History…")
                         self._begin_loading()
@@ -274,6 +274,8 @@ class QlogSource(BaseSource):
                                 qso._catchup = known
                                 self.hub.post(qso)
                                 count += 1
+                            if self._active:
+                                self.hub.history_read("QLog")
                             log.info("QLog: %d historische QSOs gelesen", count)
                         finally:
                             self._end_loading()

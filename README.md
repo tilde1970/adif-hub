@@ -25,7 +25,8 @@ Eine vollständige Bedienungsanleitung steht in **[HILFE.md](HILFE.md)**.
 | **ADIF-Dateien** | Import/Watch | 1 | Einmaliger Bulk-Import oder kontinuierliches Mitlesen |
 | **LoTW** | HTTPS API | 3 | Ruft bestätigte QSLs periodisch ab (gedrosselt) |
 | **eQSL** | HTTPS API | 3 | Ruft eingehende QSLs periodisch ab (gedrosselt) |
-| **QRZ.com Logbook** | HTTPS API | 3 | Ruft das QRZ.com-Logbuch periodisch ab (gedrosselt) |
+| **QRZ.com Logbook** | HTTPS API | 3 | Ruft das QRZ.com-Logbuch und die Bestätigungen periodisch ab (gedrosselt) |
+| **Wavelog** | HTTPS API | 3 | Ruft QSOs und Upload-Status periodisch ab (gedrosselt) |
 
 Tier 1 = höchste Daten-Autorität (Radio-Software), Tier 3 = niedrigste (Online-Dienste).
 Online-Quellen (Tier 3) werden nach dem ersten Abruf gedrosselt: nach einem erfolgreichen Abruf wartet die Quelle mindestens `poll_hours` Stunden — auch nach einem Neustart.
@@ -40,6 +41,7 @@ Online-Quellen (Tier 3) werden nach dem ersten Abruf gedrosselt: nach einem erfo
 | **LoTW Upload** | Batch-Upload via `tqsl` (Linux & Windows) |
 | **Wavelog** | Echtzeit-Upload via REST-API |
 | **QRZ.com Upload** | Echtzeit-Upload ins QRZ.com-Logbuch |
+| **HRDLog Upload** | Echtzeit-Upload ins HRDLog.net-Logbuch |
 | **HamQTH Upload** | Echtzeit-Upload via HamQTH |
 
 ---
@@ -66,7 +68,7 @@ Online-Quellen (Tier 3) werden nach dem ersten Abruf gedrosselt: nach einem erfo
 - Farbige Status-Punkte (grün=aktiv, amber=verbindet, grau=inaktiv, blau=gedrosselt, rot=Fehler)
 - Klick auf Schaltfläche: Quelle ein-/ausschalten (Zustand wird gespeichert)
 - Relativer Zeitstempel des letzten Empfangs, bei gedrosselten Online-Quellen stattdessen Countdown bis zum nächsten Abruf (⏳Nm)
-- ↓-Schaltfläche bei Datei-Ausgaben: sofort schreiben
+- ▶-Schaltfläche bei Datei-Ausgaben: sofort schreiben
 
 ### Log-Viewer
 - **Hilfe → Log anzeigen…** (`Strg+L`)

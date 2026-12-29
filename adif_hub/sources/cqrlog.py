@@ -163,7 +163,7 @@ class CqrlogSource(BaseSource):
                 # On first connect: always read the history to catch up on
                 # QSOs logged while the Hub was closed.
                 if self._last_id == 0:
-                    known = self.hub.store.has_source("CQRLOG")
+                    known = self.hub.store.history_known("CQRLOG")
                     self._set_status(SourceStatus.CONNECTING, "Lade History...")
                     self._begin_loading()
                     try:
@@ -181,9 +181,13 @@ class CqrlogSource(BaseSource):
                             self._last_id = max(self._last_id, int(row.get("id", 0)))
                             self.hub.post(qso)
                             count += 1
+                        if self._active:
+                            self.hub.history_read("CQRLOG")
                         log.info("CQRLOG: %d historische QSOs gelesen", count)
                     finally:
                         self._end_loading()
+                    if not self._active:
+                        break       # or the query below posts the log as new QSOs
                     self._set_active()
 
                 with conn.cursor() as cur:

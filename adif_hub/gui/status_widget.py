@@ -25,6 +25,14 @@ _STATUS_DOT: dict[SourceStatus, str] = {
 
 _DISABLED_DOT_COLOR = "#444444"
 
+_STATUS_TEXT: dict[SourceStatus, str] = {
+    SourceStatus.INACTIVE:   "Aus",
+    SourceStatus.CONNECTING: "Arbeitet…",
+    SourceStatus.ACTIVE:     "Aktiv",
+    SourceStatus.ERROR:      "Fehler",
+    SourceStatus.THROTTLED:  "Wartet bis zum nächsten Abruf",
+}
+
 # Extracts the minute count from detail strings like "Nächster Abruf in 12 Min."
 _THROTTLE_MINS_RE = re.compile(r"(\d+)\s*Min")
 
@@ -77,7 +85,7 @@ class SourceButton(QPushButton):
     def set_status(self, status: SourceStatus, detail: str = "") -> None:
         self._status = status
         self._apply_style()
-        self.setToolTip(detail if detail else status.name)
+        self.setToolTip(detail or _STATUS_TEXT[status])
 
     # ------------------------------------------------------------------
 
@@ -178,7 +186,7 @@ class _SourceRow(_StatusView, QWidget):
     def __init__(self, source_id: str, label: str, remote: bool = False,
                  on_toggle: Callable[[bool], None] | None = None,
                  on_export: Callable[[], None] | None = None,
-                 export_icon: str = "↓",
+                 export_icon: str = "▶",
                  export_tooltip: str = "Jetzt in Datei schreiben",
                  initially_enabled: bool = True,
                  parent: QWidget | None = None) -> None:
@@ -251,7 +259,7 @@ class SourceStatusPanel(QWidget):
     def add_source(self, source_id: str, label: str, remote: bool = False,
                    on_toggle: Callable[[bool], None] | None = None,
                    on_export: Callable[[], None] | None = None,
-                   export_icon: str = "↓",
+                   export_icon: str = "▶",
                    export_tooltip: str = "Jetzt in Datei schreiben",
                    initially_enabled: bool = True) -> None:
         row = _SourceRow(source_id, label, remote=remote, on_toggle=on_toggle,
@@ -319,8 +327,11 @@ class _Cell(_StatusView):
             initially_enabled=initially_enabled)
         self.button.setMinimumWidth(0)
         self.button.setFixedSize(28, 22)
-        self.button.setToolTip(label)
         self._label = label
+        self._what = "Abrufen" if arrow == "↓" else "Hochladen"
+        self._detail = ""
+        self._describe()
+        self.button.clicked.connect(lambda _on: self._describe())
         self._sync_label = QLabel()
         self._sync_label.setFixedWidth(34)
         font = self._sync_label.font()
@@ -330,14 +341,21 @@ class _Cell(_StatusView):
 
     def set_status(self, status: SourceStatus, detail: str = "") -> None:
         super().set_status(status, detail)
-        self.button.setToolTip(f"{self._label}\n{detail or status.name}")
+        self._detail = detail or _STATUS_TEXT[status]
+        self._describe()
+
+    def _describe(self) -> None:
+        state = ("ein – Klick schaltet aus" if self.button.isChecked()
+                 else "aus – Klick schaltet ein")
+        lines = (self._label, f"{self._what} ist {state}", self._detail)
+        self.button.setToolTip("\n".join(filter(None, lines)))
 
 
 class OnlinePanel(QWidget):
     """One row per online service, with a switch for ↓ fetch and ↑ upload."""
 
     # grid columns of a direction: dot, switch, time
-    _COLUMNS = {"down": (1, 2, 3), "up": (5, 6, 7)}
+    _COLUMNS = {"down": (1, 2, 3), "up": (6, 7, 8)}
     _FETCH_COLUMN = 4
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -347,9 +365,15 @@ class OnlinePanel(QWidget):
         self._grid.setHorizontalSpacing(3)
         self._grid.setVerticalSpacing(3)
         self._grid.setColumnStretch(0, 1)
+        self._grid.setColumnMinimumWidth(5, 6)
         self._cells: dict[tuple[str, str], _Cell] = {}
         self._placeholders: dict[tuple[str, str], QWidget] = {}
         self._names: dict[str, QLabel] = {}
+        self._empty = QLabel("Noch kein Dienst eingerichtet "
+                             "(Datei → Konfigurieren…).")
+        self._empty.setWordWrap(True)
+        self._empty.setStyleSheet("color:#888;")
+        self._grid.addWidget(self._empty, len(_SERVICES), 0, 1, 9)
 
         self._timer = QTimer(self)
         self._timer.setInterval(60_000)
@@ -366,6 +390,7 @@ class OnlinePanel(QWidget):
             if name == service)
         if service in self._names:
             return row
+        self._empty.hide()
         self._names[service] = QLabel(service)
         self._grid.addWidget(self._names[service], row, 0)
         for direction, possible in (("down", can_down), ("up", can_up)):

@@ -87,7 +87,7 @@ class AdifFileSource(BaseSource):
         # Always read the existing content: the file may be new, or QSOs may have
         # been logged while the Hub was not running.
         if self.file_path.exists():
-            known = self.hub.store.has_source(source_name)
+            known = self.hub.store.history_known(source_name)
             self._set_status(SourceStatus.CONNECTING, "Lade History...")
             self._begin_loading()
             try:
@@ -102,6 +102,8 @@ class AdifFileSource(BaseSource):
                     qso._catchup = known
                     self.hub.post(qso)
                     count += 1
+                if self._active:
+                    self.hub.history_read(source_name)
                 log.info("ADIF watch: %d historische QSOs aus %s gelesen",
                          count, self.file_path)
             except Exception:

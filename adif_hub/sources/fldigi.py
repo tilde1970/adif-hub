@@ -95,7 +95,7 @@ class FldigiSource(BaseSource):
         if not self.log_path.exists():
             self._end_loading()
             return
-        known = self.hub.store.has_source("FLdigi")
+        known = self.hub.store.history_known("FLdigi")
         self._set_status(SourceStatus.CONNECTING, "Lade History…")
         self._begin_loading()
         try:
@@ -107,6 +107,8 @@ class FldigiSource(BaseSource):
                 qso._live = False
                 qso._catchup = known
                 self.hub.post(qso)
+            if self._active:
+                self.hub.history_read("FLdigi")
         except Exception:
             log.exception("FLdigi: History-Import fehlgeschlagen")
         finally:

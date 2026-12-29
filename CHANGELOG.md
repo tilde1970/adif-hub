@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.9.15 — 2026-12-29
+
+### Fixes
+- Fehlgeschlagene Uploads von FT4, Q65, FST4, JS8 und QLog-Zeiten mit Sekundenbruchteilen werden wieder wiederholt.
+- Wird das erste Einlesen eines Logs abgebrochen, gilt der Rest beim nächsten Start nicht mehr als neu geloggt (kein Massen-Upload).
+- CQRLOG: Stoppen während des Einlesens reicht das Log nicht mehr als neue Kontakte weiter.
+- Online-Löschen: Enter löscht nicht mehr. Einträge, die auch zu einem behaltenen QSO gehören, sind nicht angehakt. Wartende Uploads entfallen nur für wirklich gelöschte QSOs, gelöschte werden nicht wieder hochgeladen.
+- Beim Beenden während des Löschens fragt das Programm nach.
+- Der Löschdialog nennt die nicht eingerichteten Dienste, Fehlermeldungen sind verständlich.
+- Leerer Kasten „Online-Dienste“ beim ersten Start ist beschriftet.
+
+- Ein `DATA`/`MFSK` aus dem Logbuch ersetzt keinen genauen Mode mehr.
+- QRZ.com-Bestätigungen werden auch bei leicht abweichender Uhrzeit zugeordnet.
+- Löschen entfernt nicht mehr zwei Tabellenzeilen, die sich nur im eigenen Rufzeichen unterscheiden.
+- „Duplikate bereinigen“ sichert vorher die Datenbank.
+- Online-Suche mit Fortschrittsfenster und „Abbrechen“; Tooltips der Seitenleiste auf Deutsch; Datei-Ausgaben haben ▶ statt ↓.
+
+### Neu
+- „Werkzeuge → Gelöschte QSOs wiederherstellen…“ liest die Sicherung gelöschter QSOs wieder ein.
+
 ## v0.9.14 — 2026-12-29
 
 ### Neu

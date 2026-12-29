@@ -17,6 +17,19 @@ ADIF_NAMES = {"qsl_rdate": "qslrdate", "qsl_sdate": "qslsdate"}
 MFSK_SUBMODES = frozenset({"FT4", "Q65", "FST4", "FST4W", "JS8"})
 
 
+def upload_key(qso: "QSO") -> str:
+    """Identifies a QSO in upload queues.
+
+    Must be the same before and after the QSO was stored as ADIF, which
+    writes FT4 & Co. as MFSK + submode and drops fractions of a second.
+    """
+    mode, submode = (qso.mode or "").upper(), (qso.submode or "").upper()
+    if mode == "MFSK" and submode in MFSK_SUBMODES:
+        mode = submode
+    return "|".join((str(qso.call or "").upper(), str(qso.qso_date or ""),
+                     str(qso.time_on or "")[:8], str(qso.band or "").upper(), mode))
+
+
 @dataclass
 class QSO:
     """Single amateur radio contact, ADIF 3.1.4 field names (lower-case)."""

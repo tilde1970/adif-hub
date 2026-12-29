@@ -293,6 +293,8 @@ class HrdlogUploadOutput(BaseOutput):
             self._queued.discard(_qso_key(qso))
             if not self._enabled:
                 continue
+            if self._blocked(qso):
+                continue
 
             # Per-QSO retry loop for transient network errors.
             result = "timeout"

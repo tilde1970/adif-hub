@@ -198,7 +198,7 @@ class HamqthUploadOutput(UploadOutput):
                 # Only known to online services (band or call may be wrong):
                 # not ours to copy.  Drop what an earlier version queued.
                 self._pending.remove(self.output_id, qso)
-            else:
+            elif self.hub.upload_state(qso) != "deleted":
                 self._pending.add(self.output_id, qso)
                 self._enqueue(qso)
             if number % 25 == 0:

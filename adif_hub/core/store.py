@@ -304,8 +304,11 @@ def _fill_from_catchup(existing: dict, incoming: QSO) -> bool:
     changed = _prefer_ft4(existing, existing.get("mode"), incoming.mode)
     # the log knows the mode better than the service the record came from
     if (_online_only(existing.get("_source")) and not _online_only(incoming._source)
-            and incoming.mode and _mode_key(incoming.mode) != _mode_key(existing.get("mode"))):
+            and incoming.mode and incoming.mode.upper() not in _GENERIC_MODES
+            and _mode_key(incoming.mode) != _mode_key(existing.get("mode"))):
         existing["mode"], existing["submode"] = incoming.mode, incoming.submode or None
+        existing["_source"] = "+".join(filter(None, (
+            existing.get("_source"), incoming._source)))
         changed = True
     for name, value in _qso_to_row(incoming).items():
         if name.startswith("_") or name in (
@@ -353,7 +356,10 @@ def _merge_into(existing: dict, incoming: QSO,
     # A submode belongs to its mode: don't mix those of two different modes.
     other_mode = bool(incoming.mode and old_mode
                       and _mode_key(incoming.mode) != _mode_key(old_mode))
-    if (other_mode and _online_only(existing.get("_source"))
+    # "DATA" or "MFSK" says less than the mode already stored
+    vaguer = (other_mode and incoming.mode.upper() in _GENERIC_MODES
+              and old_mode.upper() not in _GENERIC_MODES)
+    if (other_mode and not vaguer and _online_only(existing.get("_source"))
             and not _online_only(incoming._source) and existing.get("submode")):
         existing["submode"] = None
         changed = True
@@ -381,6 +387,9 @@ def _merge_into(existing: dict, incoming: QSO,
             continue
 
         current = existing.get(name)
+
+        if vaguer and name in ("mode", "submode"):
+            continue
 
         if (name == "submode" and other_mode and _online_only(incoming._source)
                 and not _online_only(existing.get("_source"))):
@@ -641,6 +650,10 @@ class QsoStore:
             self._conn.execute(
                 "CREATE TABLE IF NOT EXISTS deleted "
                 "(call TEXT, band TEXT, mode TEXT, qso_date TEXT, minute TEXT)")
+            # local logs: was their history read completely at least once?
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS history "
+                "(source TEXT PRIMARY KEY, complete INTEGER)")
             self._conn.commit()
 
     # ------------------------------------------------------------------
@@ -740,6 +753,51 @@ class QsoStore:
             return False
         return True
 
+    def history_known(self, source: str) -> bool:
+        """True if the history of log *source* has been read completely before.
+
+        Only then is a record unknown to the store a QSO logged while the Hub
+        was closed; otherwise it is old history that must not be uploaded.
+        """
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT complete FROM history WHERE source=?", (source,)).fetchone()
+            if row is not None:
+                return bool(row[0])
+        known = self.has_source(source)     # databases of older versions
+        with self._lock:
+            self._conn.execute("INSERT OR IGNORE INTO history VALUES (?,?)",
+                               (source, int(known)))
+            self._conn.commit()
+        return known
+
+    def history_done(self, source: str) -> None:
+        with self._lock:
+            self._conn.execute("INSERT OR REPLACE INTO history VALUES (?,1)", (source,))
+            self._conn.commit()
+
+    def is_deleted(self, qso: QSO) -> bool:
+        """True if *qso* was deleted and no such record exists any more."""
+        key = self._deleted_key(_qso_to_row(qso))
+        with self._lock:
+            if not self._conn.execute(
+                    "SELECT 1 FROM deleted WHERE call=? AND band=? AND mode=? "
+                    "AND qso_date=? AND minute=?", key).fetchone():
+                return False
+            rows = self._conn.execute(
+                "SELECT * FROM qsos WHERE UPPER(call)=? AND qso_date=?",
+                (key[0], key[3])).fetchall()
+        return not any(self._deleted_key(dict(r)) == key for r in rows)
+
+    def restore(self, qsos: list[QSO]) -> None:
+        """Forget that these contacts were deleted, so they can come back."""
+        with self._lock:
+            for qso in qsos:
+                self._conn.execute(
+                    "DELETE FROM deleted WHERE call=? AND band=? AND mode=? "
+                    "AND qso_date=? AND minute=?", self._deleted_key(_qso_to_row(qso)))
+            self._conn.commit()
+
     def merge_records(self, keeper: QSO, dropped: QSO) -> QSO:
         """Store the user's merge result in *keeper*'s row and remove *dropped*."""
         with self._lock:
@@ -808,6 +866,7 @@ class QsoStore:
         with self._lock:
             found = self._find_duplicate(qso)
             if found is None:
+                log.debug("QRZ-Bestätigung ohne passendes QSO: %s", qso)
                 return None
             row_id, row = found
             record = _row_to_qso(row)
@@ -1007,6 +1066,7 @@ class QsoStore:
         with self._lock:
             self._conn.execute("DELETE FROM qsos")
             self._conn.execute("DELETE FROM deleted")
+            self._conn.execute("DELETE FROM history")
             self._conn.execute("DELETE FROM sqlite_sequence WHERE name='qsos'")
             self._conn.commit()
             self._invalidate_read_cache()

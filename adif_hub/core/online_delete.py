@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -47,9 +48,10 @@ class Item:
     """One thing to delete (or to report) for one QSO at one service."""
     qso: QSO
     service: str
-    state: str                 # found | unchecked | manual | error
+    state: str                 # found | shared | unchecked | manual | error
     text: str = ""             # what was found, or why not
     ref: object = None         # service specific key for delete()
+    other: QSO | None = None   # the record at the service
 
 
 def _open(request: urllib.request.Request, **kwargs) -> bytes:
@@ -116,7 +118,7 @@ class Qrz:
             if logid.isdigit() and _same_contact(qso, other):
                 when = datetime.combine(other.qso_date, other.time_on)
                 items.append(Item(qso, self.name, "found", _describe(
-                    other.call, when, other.band, other.mode), logid))
+                    other.call, when, other.band, other.mode), logid, other))
         return items
 
     def delete(self, item: Item) -> None:
@@ -146,7 +148,7 @@ class Wavelog:
                         station_callsign=row.get("station_callsign") or "")
             if _same_contact(qso, other):
                 items.append(Item(qso, self.name, "found", _describe(
-                    other.call, when, other.band, other.mode), row["id"]))
+                    other.call, when, other.band, other.mode), row["id"], other))
         return items
 
     def delete(self, item: Item) -> None:
@@ -179,7 +181,8 @@ class HamQth:
             return []
         when = datetime.combine(qso.qso_date, qso.time_on)
         return [Item(qso, self.name, "found",
-                     _describe(qso.call, when, qso.band, qso.mode))]
+                     f"am {when:%d.%m.%Y} auf {qso.band} vorhanden "
+                     "(Uhrzeit und Mode nicht geprüft)")]
 
     def _login(self) -> str:
         if not self._token:
@@ -297,12 +300,50 @@ def _has_twin(qso: QSO, others: list[QSO]) -> bool:
         for o in others)
 
 
+def _apart(a: QSO, b: QSO) -> float:
+    return abs((datetime.combine(a.qso_date, a.time_on)
+                - datetime.combine(b.qso_date, b.time_on)).total_seconds())
+
+
+def _protect(items: list[Item], kept: list[QSO]) -> list[Item]:
+    """Don't pre-select online records that belong to a QSO that stays."""
+    for item in items:
+        if item.other is not None and any(
+                _same_contact(k, item.other)
+                and _apart(k, item.other) <= _apart(item.qso, item.other)
+                for k in kept):
+            item.state = "shared"
+            item.text += " – gehört auch zu einem QSO, das bleibt"
+    return items
+
+
+def friendly(exc: Exception) -> str:
+    """An error message a user can act on."""
+    text = str(exc)
+    code = getattr(exc, "code", None)
+    match = re.search(r"Wavelog HTTP (\d{3})", text)
+    if match:
+        code = int(match[1])
+    if code == 401:
+        return "Anmeldung abgelehnt, bitte Zugangsdaten prüfen"
+    if code == 403:
+        return ("Keine Berechtigung (das Wavelog-Token braucht qso:delete)"
+                if match else "Keine Berechtigung, bitte Zugangsdaten prüfen")
+    if isinstance(code, int):
+        return f"Der Dienst meldet Fehler {code}"
+    if isinstance(exc, urllib.error.URLError) or isinstance(exc, TimeoutError):
+        return "Keine Verbindung zum Dienst"
+    return text
+
+
 def plan(services: list, qsos: list[QSO], progress=None,
-         kept: list[QSO] | None = None) -> list[Item]:
+         kept: list[QSO] | None = None, cancelled=lambda: False) -> list[Item]:
     """Look up every QSO at every service.  *kept*: the records that stay."""
     items: list[Item] = []
     failures = {s.name: 0 for s in services}
     for number, qso in enumerate(qsos, 1):
+        if cancelled():
+            break
         items += _manual(qso, services)
         for service in services:
             if not (qso.qso_date and qso.time_on and qso.band):
@@ -318,13 +359,13 @@ def plan(services: list, qsos: list[QSO], progress=None,
                     "zweiter Eintrag zur selben Zeit, bitte dort von Hand prüfen"))
                 continue
             try:
-                items += service.find(qso)
+                items += _protect(service.find(qso), kept or [])
                 failures[service.name] = 0
             except Exception as exc:
                 log.warning("%s: Suche nach %s fehlgeschlagen: %s",
                             service.name, qso.call, exc)
                 failures[service.name] += 1
-                items.append(Item(qso, service.name, "error", str(exc)))
+                items.append(Item(qso, service.name, "error", friendly(exc)))
         if progress:
             progress(number, len(qsos))
     return items
@@ -353,7 +394,7 @@ def execute(services: list, items: list[Item],
             log.info("%s: nicht vorhanden: %s", item.service, item.qso)
         except Exception as exc:
             log.warning("%s: %s nicht gelöscht: %s", item.service, item.qso, exc)
-            errors.append((item, str(exc)))
+            errors.append((item, friendly(exc)))
         if progress:
             progress(number, len(items))
     return done, errors

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from ..core.adif_parser import AdifParser, AdifWriter
 from ..core.hub import AdifHub, SourceStatus
-from ..core.qso import QSO
+from ..core.qso import QSO, upload_key
 
 log = logging.getLogger(__name__)
 
@@ -69,6 +69,15 @@ class BaseOutput(ABC):
     def _note_success(self, qso: QSO) -> None:
         self._errors.pop(upload_key(qso), None)
 
+    def _blocked(self, qso: QSO) -> bool:
+        """True if *qso* must not be sent (now): check right before sending."""
+        state = self.hub.upload_state(qso)
+        if state == "deleted":
+            self._note_success(qso)     # nothing left to do
+        elif state == "held":
+            self._note_failure(qso)     # waits until released
+        return state != "ok"
+
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
@@ -110,11 +119,6 @@ class BaseOutput(ABC):
 RETRY_INTERVAL_S = 900
 
 
-def upload_key(qso: QSO) -> str:
-    return "|".join(str(v or "").upper() for v in (
-        qso.call, qso.qso_date, qso.time_on, qso.band, qso.mode))
-
-
 class PendingUploads:
     """QSOs not yet accepted by a service — survives restarts."""
 
@@ -128,6 +132,14 @@ class PendingUploads:
             columns = [r[1] for r in self._conn.execute("PRAGMA table_info(pending)")]
             if "error" not in columns:      # databases of older versions
                 self._conn.execute("ALTER TABLE pending ADD COLUMN error TEXT")
+            # keys of older versions could not be found again after a restart
+            for output, key, adif in self._conn.execute(
+                    "SELECT output, key, adif FROM pending").fetchall():
+                for qso in AdifParser.stream_string(adif):
+                    if upload_key(qso) != key:
+                        self._conn.execute(
+                            "UPDATE OR REPLACE pending SET key=? "
+                            "WHERE output=? AND key=?", (upload_key(qso), output, key))
 
     def add(self, output: str, qso: QSO) -> None:
         with self._lock, self._conn:
@@ -144,12 +156,6 @@ class PendingUploads:
         """Drop *qso* from the queues of all outputs."""
         with self._lock, self._conn:
             self._conn.execute("DELETE FROM pending WHERE key=?", (upload_key(qso),))
-
-    def has(self, output: str, qso: QSO) -> bool:
-        with self._lock:
-            return self._conn.execute(
-                "SELECT 1 FROM pending WHERE output=? AND key=?",
-                (output, upload_key(qso))).fetchone() is not None
 
     def set_error(self, output: str, qso: QSO, error: str) -> None:
         with self._lock, self._conn:
@@ -226,6 +232,14 @@ class UploadOutput(BaseOutput):
         self._pending.set_error(
             self.output_id, qso, self.hub.get_output_status(self.output_id)[1])
 
+    def _blocked(self, qso: QSO) -> bool:
+        state = self.hub.upload_state(qso)
+        if state == "deleted":
+            self._done(qso)
+        elif state == "held":
+            self._queued.discard(upload_key(qso))   # stays pending
+        return state != "ok"
+
     def _run_single(self, post) -> None:
         """Worker loop: *post(qso)* returns True once nothing is left to do."""
         while True:
@@ -237,8 +251,7 @@ class UploadOutput(BaseOutput):
                 continue
             if not self._enabled:
                 continue
-            if not self._pending.has(self.output_id, qso):   # deleted meanwhile
-                self._queued.discard(upload_key(qso))
+            if self._blocked(qso):
                 continue
             try:
                 done = post(qso)

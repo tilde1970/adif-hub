@@ -9,12 +9,14 @@ from PyQt6.QtWidgets import (
 
 from ..core.online_delete import Item
 
-_STATES = {"found": "gefunden", "unchecked": "ungeprüft",
+_STATES = {"found": "gefunden", "shared": "behalten?", "unchecked": "ungeprüft",
            "manual": "nicht per Hub", "error": "Fehler"}
+_DELETABLE = ("QRZ.com", "Wavelog", "HamQTH", "HRDLog")
 
 
 class OnlineDeleteDialog(QDialog):
-    def __init__(self, qsos: list, items: list[Item], parent=None) -> None:
+    def __init__(self, qsos: list, items: list[Item], parent=None,
+                 asked: list[str] | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("QSOs löschen – lokal und online")
         self.resize(760, 420)
@@ -29,6 +31,16 @@ class OnlineDeleteDialog(QDialog):
         label.setWordWrap(True)
         layout.addWidget(label)
 
+        if asked is not None:
+            missing = [s for s in _DELETABLE if s not in asked]
+            text = "Abgefragt: " + (", ".join(asked) or "–")
+            if missing:
+                text += (". <b>Nicht eingerichtet, dort bleibt alles stehen:</b> "
+                         + ", ".join(missing))
+            note = QLabel(text)
+            note.setWordWrap(True)
+            layout.addWidget(note)
+
         self._tree = QTreeWidget()
         self._tree.setHeaderLabels(["QSO / Dienst", "Status", "Details"])
         self._boxes: list[tuple[QTreeWidgetItem, Item]] = []
@@ -39,12 +51,14 @@ class OnlineDeleteDialog(QDialog):
             self._tree.addTopLevelItem(top)
             own = [i for i in items if i.qso is qso]
             if not own:
-                top.addChild(QTreeWidgetItem(["–", "", "online nicht gefunden"]))
+                top.addChild(QTreeWidgetItem(["–", "", "bei den abgefragten Diensten nicht gefunden"]))
             for item in own:
                 row = QTreeWidgetItem(
                     [item.service, _STATES[item.state], item.text])
-                if item.state in ("found", "unchecked"):
-                    row.setCheckState(0, Qt.CheckState.Checked)
+                if item.state in ("found", "unchecked", "shared"):
+                    row.setCheckState(0, Qt.CheckState.Unchecked
+                                      if item.state == "shared"
+                                      else Qt.CheckState.Checked)
                     self._boxes.append((row, item))
                 top.addChild(row)
             top.setExpanded(True)
@@ -52,15 +66,19 @@ class OnlineDeleteDialog(QDialog):
         self._tree.setColumnWidth(1, 100)
         layout.addWidget(self._tree)
 
+        # Enter must never delete: the dialog appears unannounced after the
+        # search, so "Abbrechen" is the only default button.
         buttons = QDialogButtonBox()
-        buttons.addButton("Endgültig löschen",
-                          QDialogButtonBox.ButtonRole.AcceptRole)
+        confirm = buttons.addButton(f"{len(qsos)} QSO(s) endgültig löschen",
+                                    QDialogButtonBox.ButtonRole.DestructiveRole)
+        confirm.setAutoDefault(False)
+        confirm.clicked.connect(self.accept)
         cancel = buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
         cancel.setText("Abbrechen")
         cancel.setDefault(True)
-        buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        self.confirm_button = confirm
 
     def selected(self) -> list[Item]:
         return [item for row, item in self._boxes

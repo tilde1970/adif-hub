@@ -205,6 +205,7 @@ class QrzLogbookSource(BaseSource):
             qsos, new_cursor = self._request_page(cursor, ",STATUS:CONFIRMED")
             for qso in qsos:
                 if qso.qrz_qsl_rcvd == "Y":
+                    self._align_to_known(qso)    # times may differ a bit
                     self.hub.post_qrz_confirmation(qso)
                     total += 1
             if len(qsos) < _MAX_PER_PAGE or new_cursor <= cursor:
