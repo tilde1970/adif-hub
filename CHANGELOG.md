@@ -1,12 +1,13 @@
 # Changelog
 
-## Unveröffentlicht
+## v0.9.16 — 2026-12-29
 
 ### Neu
 - „Ansicht → Design“: System, Hell oder Dunkel.
 
 ### Fixes
 - Bei hellem System-Theme waren die Namen eingeschalteter lokaler Quellen und Ausgaben kaum lesbar.
+- Die QSL-Spalten haben im hellen Design eigene Farben.
 
 ## v0.9.15 — 2026-12-29
 
