@@ -265,3 +265,24 @@ class TestWrongModeOnline:
         store._insert(self._contact("QRZ.com", "FSQ"), tier=3)
         assert store.deduplicate() == 1
         assert [q.mode for q in store.get_all()] == ["FT2"]
+
+
+class TestQrzConfirmation:
+    @staticmethod
+    def _qrz(status, **kw):
+        return _qso(_source="QRZ.com", extra={"app_qrzlog_status": status}, **kw)
+
+    def test_confirmation_is_set_and_never_taken_back(self, store):
+        store.insert_or_merge(self._qrz("N"))
+        stored, action = store.insert_or_merge(self._qrz("C"))
+        assert (action, stored.qrz_qsl_rcvd) == ("merged", "Y")
+        stored, _ = store.insert_or_merge(self._qrz("N"))
+        assert stored.qrz_qsl_rcvd == "Y"
+
+    def test_confirm_never_inserts(self, store):
+        assert store.confirm_qrz(self._qrz("C")) is None
+        assert store.count() == 0
+        store.insert_or_merge(self._qrz("N"))
+        assert store.confirm_qrz(self._qrz("C")).qrz_qsl_rcvd == "Y"
+        assert store.confirm_qrz(self._qrz("C")) is None
+        assert [q.qrz_qsl_rcvd for q in store.get_all()] == ["Y"]

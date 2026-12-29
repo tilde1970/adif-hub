@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
 from pathlib import Path
 
 from ..core.adif_parser import AdifParser
@@ -61,7 +60,7 @@ class FldigiSource(BaseSource):
                         self._set_status(SourceStatus.CONNECTING,
                                          "Waiting for log file…")
                     consecutive_errors += 1
-                    time.sleep(self.poll_interval)
+                    self._stop_event.wait(self.poll_interval)
                     continue
 
                 size = self.log_path.stat().st_size
@@ -83,13 +82,13 @@ class FldigiSource(BaseSource):
                         self._set_active()
                     consecutive_errors = 0
 
-                time.sleep(self.poll_interval)
+                self._stop_event.wait(self.poll_interval)
 
             except Exception as exc:
                 consecutive_errors += 1
                 log.exception("FLdigi watcher error")
                 self._set_error(str(exc))
-                time.sleep(self.poll_interval * 2)
+                self._stop_event.wait(self.poll_interval * 2)
 
     def _load_history(self) -> None:
         """Import existing records, e.g. QSOs logged while the Hub was closed."""
@@ -103,6 +102,8 @@ class FldigiSource(BaseSource):
             # Size taken before reading, so later appends are tailed.
             self._last_pos = self.log_path.stat().st_size
             for qso in AdifParser.stream_file(self.log_path, source="FLdigi"):
+                if not self._active:
+                    break
                 qso._live = False
                 qso._catchup = known
                 self.hub.post(qso)

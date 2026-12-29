@@ -462,8 +462,9 @@ def _merge_into(existing: dict, incoming: QSO,
                 # Promote to proper column — visible to all consumers
                 existing[k] = v
                 changed = True
-            elif k not in existing_extra or not existing_extra[k]:
-                existing_extra[k] = v
+            elif (k not in existing_extra or not existing_extra[k]
+                  or (k == "app_qrzlog_status" and v.upper() == "C")):
+                existing_extra[k] = v   # a confirmation is never taken back
         if existing_extra != before:
             existing["_extra"] = "|".join(
                 f"{k}={v}" for k, v in existing_extra.items()
@@ -798,6 +799,26 @@ class QsoStore:
             self._write_columns(row["id"], changes)
             row.update(changes)
             return _row_to_qso(row)
+
+    def confirm_qrz(self, qso: QSO) -> QSO | None:
+        """Note that QRZ.com reports the stored record matching *qso* confirmed.
+
+        Never inserts.  Returns the updated record, or None if nothing changed.
+        """
+        with self._lock:
+            found = self._find_duplicate(qso)
+            if found is None:
+                return None
+            row_id, row = found
+            record = _row_to_qso(row)
+            if record.qrz_qsl_rcvd == "Y":
+                return None
+            record.extra["app_qrzlog_status"] = "C"
+            date_ = qso.extra.get("app_qrzlog_qsldate")
+            if date_:
+                record.extra["app_qrzlog_qsldate"] = date_
+            self._write_columns(row_id, {"_extra": _qso_to_row(record)["_extra"]})
+            return record
 
     def _invalidate_read_cache(self) -> None:
         with self._read_cache_lock:

@@ -53,3 +53,23 @@ def test_qrz_problems_are_not_silent(monkeypatch, body):
                         lambda *a, **kw: io.BytesIO(body))
     with pytest.raises(RuntimeError):
         qrz_logbook.QrzLogbookSource(_Hub(), "key")._fetch_page(0)
+
+
+def test_confirmations_are_posted_without_inserting(monkeypatch, tmp_path):
+    from adif_hub.core.hub import AdifHub
+    from adif_hub.core.qso import QSO
+    from adif_hub.sources.qrz_logbook import QrzLogbookSource
+
+    source = QrzLogbookSource(AdifHub(tmp_path / "q.db"), api_key="k")
+    source._active = True
+    posted, options = [], []
+    monkeypatch.setattr(source.hub, "post_qrz_confirmation", posted.append)
+
+    def page(after, extra=""):
+        options.append(extra)
+        return [QSO(call="DL1ABC", extra={"app_qrzlog_status": s})
+                for s in ("C", "N")], after
+
+    monkeypatch.setattr(source, "_request_page", page)
+    assert source._fetch_confirmations() == 1 and len(posted) == 1
+    assert options == [",STATUS:CONFIRMED"]

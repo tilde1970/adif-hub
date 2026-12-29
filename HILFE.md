@@ -33,7 +33,7 @@ ADIF Hub ist ein zentraler ADIF-Aggregator für Amateurfunk unter Linux und Wind
 
 1. **Programm starten** — `./run.sh` (Linux) oder `ADIF-Hub.exe` (Windows)
 2. **WSJT-X konfigurieren** — in WSJT-X unter *Datei → Einstellungen → Meldung*: UDP-Serveradresse `127.0.0.1`, Port `2237`
-3. **Quellen aktivieren** — im linken Panel auf die gewünschten Quellen-Schaltflächen klicken (grün = aktiv)
+3. **Quellen aktivieren** — im linken Panel auf den Namen einer lokalen Quelle oder bei einem Online-Dienst auf ↓ klicken (grüner Punkt = aktiv)
 4. **Erste QSO erscheint** — sobald WSJT-X ein QSO loggt, taucht es in der Tabelle auf
 
 Für weitere Dienste (LoTW, eQSL, Logbuch-Programme): *Datei → Konfigurieren…* öffnen.
@@ -48,11 +48,12 @@ Das Hauptfenster ist in drei Bereiche aufgeteilt:
 ┌─────────────────────────────────────────────────────────┐
 │  Menüleiste  (Datei | Ansicht | Quellen | … | Hilfe)    │
 ├──────────────┬──────────────────────────────────────────┤
+│ Online-      │                                          │
+│ Dienste ↓ ↑  │         QSO-Tabelle                      │
+│ Lokale       │                                          │
 │ Quellen      │                                          │
-│ (Sources)    │         QSO-Tabelle                      │
-│              │                                          │
+│ Lokale       │                                          │
 │ Ausgaben     │                                          │
-│ (Outputs)    │                                          │
 ├──────────────┴──────────────────────────────────────────┤
 │  Statusleiste                                           │
 └─────────────────────────────────────────────────────────┘
@@ -84,7 +85,27 @@ Das Splitter-Trennstück zwischen Panel und Tabelle ist mit der Maus verschiebba
 
 ## Quellen-Panel (Sources)
 
-Das linke Panel zeigt alle konfigurierten Quellen und Ausgaben als kompakte Zeilen.
+Das linke Panel hat drei Kästen: **Online-Dienste**, **Lokale Quellen** und **Lokale Ausgaben**.
+
+### Online-Dienste
+
+Eine Zeile je Dienst. **↓** ruft QSOs ab, **↑** lädt hoch; beides lässt sich getrennt schalten (ausgefüllt = ein).
+
+```
+QRZ.com   ● [↓] 5 Min. [↻]  ● [↑] eben
+HamQTH         –            ● [↑] 2 Std.
+```
+
+| Dienst | ↓ Abrufen | ↑ Hochladen |
+|--------|-----------|-------------|
+| QRZ.com, Wavelog, LoTW | ja | ja |
+| eQSL | ja | – |
+| HamQTH, HRDLog | – | ja |
+
+- **–** bedeutet: gibt es nicht. Ein blasser Pfeil bedeutet: noch nicht unter *Datei → Konfigurieren…* eingerichtet.
+- **↻** ruft sofort ab, ohne die Wartezeit abzuwarten.
+- Maus über dem Pfeil zeigt Status oder Fehlermeldung.
+- Ein Dienst erscheint, sobald mindestens eine Richtung eingerichtet ist.
 
 ### Aufbau einer Quellenzeile
 
@@ -124,9 +145,7 @@ Bei gedrosselten Online-Quellen (blauer Punkt) steht dort stattdessen ein Countd
 
 ### Abschnitte
 
-Das Panel ist in zwei Abschnitte unterteilt:
-- **Lokal** — Radio-Software und Logbuch-Programme (WSJT-X, QLog, FLdigi …)
-- **Online** — Internet-Dienste (LoTW, eQSL, QRZ.com …)
+Unter **Lokale Quellen** stehen Radio-Software und Logbuch-Programme (WSJT-X, QLog, FLdigi …), unter **Lokale Ausgaben** ADIF-Datei, UAAC und UDP.
 
 Online-Quellen werden nach dem ersten Abruf **gedrosselt**: nach einem erfolgreichen Abruf wartet die Quelle mindestens `poll_hours` (Standard: 6 Stunden) bis zum nächsten Abruf — auch nach einem Programmneustart. Der Status zeigt während der Wartezeit „Nächster Abruf in N Min."
 
@@ -136,7 +155,7 @@ Online-Quellen werden nach dem ersten Abruf **gedrosselt**: nach einem erfolgrei
 
 ### Spalten
 
-Kürzel der schmalen Spalten (S = gesendet, R = empfangen): `CQ` CQ-Zone, `ITU` ITU-Zone, `QSS`/`QSR` QSL, `LoS`/`LoR` LoTW, `eQS`/`eQR` eQSL, `DCS`/`DCR` DCL, `CL` ClubLog, `HRD` HRDLog, `QRZ` QRZ.com Upload, `QRZd` QRZ.com Download, `HQTH` HamQTH, `WL` Wavelog. Der volle Name erscheint beim Überfahren mit der Maus. Ebenso zeigen abgeschnittene Zellen in Name, QTH, Country und Comment ihren ganzen Inhalt.
+Kürzel der schmalen Spalten (S = gesendet, R = empfangen): `CQ` CQ-Zone, `ITU` ITU-Zone, `QSS`/`QSR` QSL, `LoS`/`LoR` LoTW, `eQS`/`eQR` eQSL, `DCS`/`DCR` DCL, `CL` ClubLog, `HRD` HRDLog, `QRZS` bei QRZ.com im Log, `QRZR` von QRZ.com bestätigt, `QRZd` von QRZ.com heruntergeladen (standardmäßig ausgeblendet), `HQTH` HamQTH, `WL` Wavelog. Der volle Name erscheint beim Überfahren mit der Maus. Ebenso zeigen abgeschnittene Zellen in Name, QTH, Country und Comment ihren ganzen Inhalt.
 
 Welche Spalten angezeigt werden, ist über **Ansicht → Spalten auswählen…** (`Strg+Shift+C`) einstellbar. Standardmäßig sichtbar sind: Datum, Zeit, Rufzeichen, Band, Mode, Name, QTH, Grid, Source.
 
@@ -195,7 +214,7 @@ QSL-Statusfelder (QSL Sent/Rcvd, LoTW, eQSL, Wavelog, ClubLog …) werden farbig
 
 ## Ausgaben-Panel (Outputs)
 
-Ausgaben funktionieren wie Quellen — Schaltfläche klicken zum Ein-/Ausschalten.
+Lokale Ausgaben funktionieren wie Quellen: Schaltfläche klicken zum Ein-/Ausschalten. Uploads zu Online-Diensten schaltet der ↑-Pfeil bei den Online-Diensten.
 
 ### Manueller Exportmodus
 

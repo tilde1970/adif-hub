@@ -9,7 +9,7 @@ from typing import Callable
 
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
-    QWidget, QHBoxLayout, QVBoxLayout, QLabel, QFrame, QPushButton,
+    QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton, QGridLayout,
 )
 
 from ..core.hub import SourceStatus
@@ -43,29 +43,6 @@ def _ago(ts: datetime) -> str:
     if delta < 86400:
         return f"{delta // 3600} Std."
     return f"{delta // 86400}d"
-
-
-class _SectionHeader(QWidget):
-    """Thin separator with a bold category label."""
-
-    def __init__(self, title: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(4, 6, 4, 2)
-        layout.setSpacing(6)
-
-        lbl = QLabel(title)
-        font = lbl.font()
-        font.setPointSize(font.pointSize() - 1)
-        font.setBold(True)
-        lbl.setFont(font)
-        lbl.setStyleSheet("color:#666;")
-        layout.addWidget(lbl)
-
-        line = QFrame()
-        line.setFrameShape(QFrame.Shape.HLine)
-        line.setStyleSheet("color:#ccc;")
-        layout.addWidget(line, stretch=1)
 
 
 class SourceButton(QPushButton):
@@ -130,7 +107,72 @@ class SourceButton(QPushButton):
             )
 
 
-class _SourceRow(QWidget):
+class _StatusView:
+    """Dot and time display shared by the panel rows and the service cells.
+
+    Users set ``_dot``, ``button``, ``_sync_label``, ``_last_active`` and
+    ``_throttle_until``.
+    """
+
+    def _on_toggle_wrapper(self, cb: Callable[[bool], None] | None
+                           ) -> Callable[[bool], None]:
+        """Wrap the toggle callback to also update the dot when toggled."""
+        def _wrapped(checked: bool) -> None:
+            self._update_dot_for_enabled(checked)
+            if cb is not None:
+                cb(checked)
+        return _wrapped
+
+    def _update_dot_for_enabled(self, enabled: bool) -> None:
+        if not enabled:
+            self._dot.setStyleSheet(_dot_style(_DISABLED_DOT_COLOR))
+            self._last_active = self._throttle_until = None
+            self._refresh_label()
+
+    def set_status(self, status: SourceStatus, detail: str = "") -> None:
+        self.button.set_status(status, detail)
+        if self.button.isChecked():
+            color = _STATUS_DOT.get(status, "#888888")
+        else:
+            color = _DISABLED_DOT_COLOR
+        self._dot.setStyleSheet(_dot_style(color))
+        if status == SourceStatus.ACTIVE and self.button.isChecked():
+            self._last_active = datetime.now(timezone.utc)
+        if status == SourceStatus.THROTTLED:
+            m = _THROTTLE_MINS_RE.search(detail)
+            self._throttle_until = (
+                datetime.now(timezone.utc) + timedelta(minutes=int(m.group(1)))
+                if m else None
+            )
+        else:
+            self._throttle_until = None
+        self._refresh_label()
+
+    def refresh_timestamp(self) -> None:
+        """Called periodically by the panel timer to update relative time/countdown."""
+        self._refresh_label()
+
+    def _refresh_label(self) -> None:
+        if self._throttle_until is not None:
+            remaining = int((self._throttle_until - datetime.now(timezone.utc))
+                            .total_seconds() / 60)
+            if remaining > 0:
+                self._sync_label.setText(f"⏳{remaining}m")
+                self._sync_label.setToolTip(
+                    f"Gedrosselt — nächster Abruf in {remaining} Min."
+                )
+                return
+            self._throttle_until = None
+        if self._last_active is None:
+            self._sync_label.setText("")
+            return
+        txt = _ago(self._last_active)
+        self._sync_label.setText(txt)
+        self._sync_label.setToolTip(
+            f"Zuletzt aktiv: {self._last_active.astimezone().strftime('%H:%M:%S')}"
+        )
+
+class _SourceRow(_StatusView, QWidget):
     """Dot indicator + button + optional export button + timestamp in one row."""
 
     def __init__(self, source_id: str, label: str, remote: bool = False,
@@ -189,68 +231,6 @@ class _SourceRow(QWidget):
         self._sync_label.setToolTip("Zuletzt aktiv")
         layout.addWidget(self._sync_label)
 
-    def _on_toggle_wrapper(self, cb: Callable[[bool], None] | None
-                           ) -> Callable[[bool], None] | None:
-        """Wrap the toggle callback to also update the dot when toggled."""
-        if cb is None:
-            def _update_only(checked: bool) -> None:
-                self._update_dot_for_enabled(checked)
-            return _update_only
-
-        def _wrapped(checked: bool) -> None:
-            self._update_dot_for_enabled(checked)
-            cb(checked)
-        return _wrapped
-
-    def _update_dot_for_enabled(self, enabled: bool) -> None:
-        if not enabled:
-            self._dot.setStyleSheet(_dot_style(_DISABLED_DOT_COLOR))
-            self._last_active = self._throttle_until = None
-            self._refresh_label()
-
-    def set_status(self, status: SourceStatus, detail: str = "") -> None:
-        self.button.set_status(status, detail)
-        if self.button.isChecked():
-            color = _STATUS_DOT.get(status, "#888888")
-        else:
-            color = _DISABLED_DOT_COLOR
-        self._dot.setStyleSheet(_dot_style(color))
-        if status == SourceStatus.ACTIVE and self.button.isChecked():
-            self._last_active = datetime.now(timezone.utc)
-        if status == SourceStatus.THROTTLED:
-            m = _THROTTLE_MINS_RE.search(detail)
-            self._throttle_until = (
-                datetime.now(timezone.utc) + timedelta(minutes=int(m.group(1)))
-                if m else None
-            )
-        else:
-            self._throttle_until = None
-        self._refresh_label()
-
-    def refresh_timestamp(self) -> None:
-        """Called periodically by the panel timer to update relative time/countdown."""
-        self._refresh_label()
-
-    def _refresh_label(self) -> None:
-        if self._throttle_until is not None:
-            remaining = int((self._throttle_until - datetime.now(timezone.utc))
-                            .total_seconds() / 60)
-            if remaining > 0:
-                self._sync_label.setText(f"⏳{remaining}m")
-                self._sync_label.setToolTip(
-                    f"Gedrosselt — nächster Abruf in {remaining} Min."
-                )
-                return
-            self._throttle_until = None
-        if self._last_active is None:
-            self._sync_label.setText("")
-            return
-        txt = _ago(self._last_active)
-        self._sync_label.setText(txt)
-        self._sync_label.setToolTip(
-            f"Zuletzt aktiv: {self._last_active.astimezone().strftime('%H:%M:%S')}"
-        )
-
 
 class SourceStatusPanel(QWidget):
     """Panel with one row per registered source/output."""
@@ -261,8 +241,6 @@ class SourceStatusPanel(QWidget):
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(3)
         self._rows: dict[str, _SourceRow] = {}
-        self._has_local = False
-        self._has_remote = False
 
         # Refresh relative timestamps every 60 s
         self._timer = QTimer(self)
@@ -276,13 +254,6 @@ class SourceStatusPanel(QWidget):
                    export_icon: str = "↓",
                    export_tooltip: str = "Jetzt in Datei schreiben",
                    initially_enabled: bool = True) -> None:
-        if remote and not self._has_remote:
-            self._has_remote = True
-            self._layout.addWidget(_SectionHeader("Online"))
-        elif not remote and not self._has_local:
-            self._has_local = True
-            self._layout.addWidget(_SectionHeader("Lokal"))
-
         row = _SourceRow(source_id, label, remote=remote, on_toggle=on_toggle,
                          on_export=on_export, export_icon=export_icon,
                          export_tooltip=export_tooltip,
@@ -298,3 +269,149 @@ class SourceStatusPanel(QWidget):
     def _refresh_all_timestamps(self) -> None:
         for row in self._rows.values():
             row.refresh_timestamp()
+
+
+# Online services in display order: name, can be fetched, can be uploaded to
+_SERVICES: tuple[tuple[str, bool, bool], ...] = (
+    ("QRZ.com", True, True),
+    ("Wavelog", True, True),
+    ("LoTW", True, True),
+    ("eQSL", True, False),
+    ("HamQTH", False, True),
+    ("HRDLog", False, True),
+)
+SOURCE_SERVICES = {"qrz_logbook": "QRZ.com", "wavelog": "Wavelog",
+                   "lotw": "LoTW", "eqsl": "eQSL"}
+OUTPUT_SERVICES = {"qrz_upload": "QRZ.com", "wavelog": "Wavelog",
+                   "lotw_upload": "LoTW", "hamqth_upload": "HamQTH",
+                   "hrdlog_upload": "HRDLog"}
+
+
+class DirectionButton(SourceButton):
+    """Small arrow switch: filled = on, outlined = off."""
+
+    def _apply_style(self) -> None:
+        self.setText(self._name)
+        colors = ("#2a5a8a", "white", "#4a8aca") if self.isChecked() else (
+            "transparent", "#777777", "#555555")
+        self.setStyleSheet(
+            "QPushButton {{ background:{}; color:{}; border:1px solid {};"
+            " border-radius:3px; font-weight:bold; }}".format(*colors)
+            + "QPushButton:disabled { color:#555555; border:1px dashed #444444;"
+              " background:transparent; }")
+
+
+class _Cell(_StatusView):
+    """One direction of one service: dot, switch and time."""
+
+    def __init__(self, item_id: str, arrow: str, label: str,
+                 on_toggle: Callable[[bool], None] | None,
+                 initially_enabled: bool) -> None:
+        self._last_active: datetime | None = None
+        self._throttle_until: datetime | None = None
+        self._dot = QLabel()
+        self._dot.setFixedSize(10, 10)
+        self._dot.setStyleSheet(_dot_style(
+            _STATUS_DOT[SourceStatus.INACTIVE]
+            if initially_enabled else _DISABLED_DOT_COLOR))
+        self.button = DirectionButton(
+            item_id, arrow, on_toggle=self._on_toggle_wrapper(on_toggle),
+            initially_enabled=initially_enabled)
+        self.button.setMinimumWidth(0)
+        self.button.setFixedSize(28, 22)
+        self.button.setToolTip(label)
+        self._label = label
+        self._sync_label = QLabel()
+        self._sync_label.setFixedWidth(34)
+        font = self._sync_label.font()
+        font.setPointSize(max(font.pointSize() - 2, 7))
+        self._sync_label.setFont(font)
+        self._sync_label.setStyleSheet("color:#888;")
+
+    def set_status(self, status: SourceStatus, detail: str = "") -> None:
+        super().set_status(status, detail)
+        self.button.setToolTip(f"{self._label}\n{detail or status.name}")
+
+
+class OnlinePanel(QWidget):
+    """One row per online service, with a switch for ↓ fetch and ↑ upload."""
+
+    # grid columns of a direction: dot, switch, time
+    _COLUMNS = {"down": (1, 2, 3), "up": (5, 6, 7)}
+    _FETCH_COLUMN = 4
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setHorizontalSpacing(3)
+        self._grid.setVerticalSpacing(3)
+        self._grid.setColumnStretch(0, 1)
+        self._cells: dict[tuple[str, str], _Cell] = {}
+        self._placeholders: dict[tuple[str, str], QWidget] = {}
+        self._names: dict[str, QLabel] = {}
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(60_000)
+        self._timer.timeout.connect(
+            lambda: [c.refresh_timestamp() for c in self._cells.values()])
+        self._timer.start()
+
+    def is_empty(self) -> bool:
+        return not self._names
+
+    def _add_row(self, service: str) -> int:
+        row, can_down, can_up = next(
+            (i, down, up) for i, (name, down, up) in enumerate(_SERVICES)
+            if name == service)
+        if service in self._names:
+            return row
+        self._names[service] = QLabel(service)
+        self._grid.addWidget(self._names[service], row, 0)
+        for direction, possible in (("down", can_down), ("up", can_up)):
+            if possible:
+                widget = DirectionButton("", "↓" if direction == "down" else "↑",
+                                         initially_enabled=False)
+                widget.setMinimumWidth(0)
+                widget.setFixedSize(28, 22)
+                widget.setEnabled(False)
+                widget.setToolTip("Unter Datei → Konfigurieren… einrichten")
+            else:
+                widget = QLabel("–")
+                widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                widget.setFixedSize(28, 22)
+                widget.setStyleSheet("color:#555;")
+                widget.setToolTip("Bietet der Dienst bzw. ADIF Hub nicht an")
+            self._placeholders[service, direction] = widget
+            self._grid.addWidget(widget, row, self._COLUMNS[direction][1])
+        return row
+
+    def add(self, service: str, direction: str, item_id: str, label: str,
+            on_toggle: Callable[[bool], None] | None = None,
+            on_fetch: Callable[[], None] | None = None,
+            initially_enabled: bool = True) -> None:
+        """Add the switch for *direction* ("down" or "up") of *service*."""
+        row = self._add_row(service)
+        cell = _Cell(item_id, "↓" if direction == "down" else "↑", label,
+                     on_toggle, initially_enabled)
+        old = self._placeholders.pop((service, direction))
+        self._grid.removeWidget(old)
+        old.hide()
+        old.deleteLater()
+        dot, button, time_label = self._COLUMNS[direction]
+        self._grid.addWidget(cell._dot, row, dot)
+        self._grid.addWidget(cell.button, row, button)
+        self._grid.addWidget(cell._sync_label, row, time_label)
+        self._cells[direction, item_id] = cell
+        if on_fetch is not None:
+            fetch = QPushButton("↻")
+            fetch.setFixedSize(22, 22)
+            fetch.setToolTip("Jetzt abrufen (Drosselung überspringen)")
+            fetch.clicked.connect(on_fetch)
+            self._grid.addWidget(fetch, row, self._FETCH_COLUMN)
+
+    def update_status(self, direction: str, item_id: str,
+                      status: SourceStatus, detail: str = "") -> None:
+        cell = self._cells.get((direction, item_id))
+        if cell:
+            cell.set_status(status, detail)

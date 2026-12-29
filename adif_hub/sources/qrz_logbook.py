@@ -20,6 +20,7 @@ from pathlib import Path
 
 from ..core.adif_parser import AdifParser
 from ..core.hub import AdifHub, SourceStatus
+from ..core.qso import QSO
 from .base import BaseSource
 
 log = logging.getLogger(__name__)
@@ -135,9 +136,11 @@ class QrzLogbookSource(BaseSource):
     # Fetch
     # ------------------------------------------------------------------
 
-    def _fetch_page(self, after_logid: int) -> tuple[int, int]:
-        """Fetch one page. Returns (qso_count, max_logid_seen)."""
-        option = f"TYPE:ADIF,MAX:{_MAX_PER_PAGE},AFTERLOGID:{after_logid}"
+    def _request_page(self, after_logid: int, extra_option: str = ""
+                      ) -> tuple[list[QSO], int]:
+        """Fetch one page. Returns (QSOs, cursor for the next page)."""
+        option = (f"TYPE:ADIF,MAX:{_MAX_PER_PAGE},AFTERLOGID:{after_logid}"
+                  f"{extra_option}")
         params = urllib.parse.urlencode({
             "KEY": self.api_key,
             "ACTION": "FETCH",
@@ -168,25 +171,46 @@ class QrzLogbookSource(BaseSource):
             if reason and not ("no record" in reason.lower()
                                or "no match" in reason.lower()):
                 raise RuntimeError(f"QRZ.com: {reason}")
-            return 0, after_logid
+            return [], after_logid
 
-        count = 0
-        logids = []
+        qsos, logids = [], []
         for qso in AdifParser.stream_string(result.get("ADIF", ""),
                                             source="QRZ.com"):
             logid = qso.extra.get("app_qrzlog_logid", "")
             if logid.isdigit():
                 logids.append(int(logid))
-            qso._live = False
-            self._align_to_known(qso)
-            self.hub.post(qso)
-            count += 1
+            qsos.append(qso)
 
-        if not count and result.get("COUNT", "0") not in ("", "0"):
+        if not qsos and result.get("COUNT", "0") not in ("", "0"):
             raise RuntimeError("QRZ.com: Antwort nicht lesbar")
 
         # AFTERLOGID includes the given ID, so continue behind the highest one.
-        return count, max(logids) + 1 if logids else after_logid
+        return qsos, max(logids) + 1 if logids else after_logid
+
+    def _fetch_page(self, after_logid: int) -> tuple[int, int]:
+        """Fetch and post one page. Returns (qso_count, next cursor)."""
+        qsos, cursor = self._request_page(after_logid)
+        for qso in qsos:
+            qso._live = False
+            self._align_to_known(qso)
+            self.hub.post(qso)
+        return len(qsos), cursor
+
+    def _fetch_confirmations(self) -> int:
+        """Ask for all confirmed records: old ones get confirmed, too, and
+        the incremental fetch never sees them again.
+        """
+        total, cursor = 0, 0
+        while self._active:
+            qsos, new_cursor = self._request_page(cursor, ",STATUS:CONFIRMED")
+            for qso in qsos:
+                if qso.qrz_qsl_rcvd == "Y":
+                    self.hub.post_qrz_confirmation(qso)
+                    total += 1
+            if len(qsos) < _MAX_PER_PAGE or new_cursor <= cursor:
+                break
+            cursor = new_cursor
+        return total
 
     def _fetch_all_new(self) -> int:
         """Page through all new records; return total fetched."""
@@ -235,6 +259,8 @@ class QrzLogbookSource(BaseSource):
                         first_run = False
                 if total:
                     log.info("QRZ.com: %d QSO(s) abgerufen", total)
+                confirmed = self._fetch_confirmations()
+                log.info("QRZ.com: %d bestätigte QSO(s)", confirmed)
                 _save_poll_time(self._poll_file)
                 self._set_status(SourceStatus.ACTIVE, f"Zuletzt: {total} QSO(s)")
             except PermissionError as exc:

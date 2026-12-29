@@ -83,6 +83,7 @@ class AdifHub:
         self._source_status: dict[str, tuple[SourceStatus, str]] = {}
         self._worker: threading.Thread | None = None
         self._running = False
+        self._stopping = False
         self._lock = threading.Lock()
         # Loading barrier — tracks sources that are still bulk-importing history.
         # Outputs can register a callback via on_loading_complete() to be notified
@@ -107,6 +108,7 @@ class AdifHub:
             if self._running:
                 return
             self._running = True
+            self._stopping = False
             self._worker = threading.Thread(
                 target=self._run, name="adif-hub-worker", daemon=True
             )
@@ -118,6 +120,7 @@ class AdifHub:
             if not self._running:
                 return
             self._running = False
+        self._stopping = True
         self._queue.put(None)  # poison pill
         if self._worker:
             self._worker.join(timeout=5)
@@ -290,6 +293,8 @@ class AdifHub:
             item = self._queue.get()
             if item is None:
                 break
+            if self._stopping and self._can_skip(item):
+                continue
             try:
                 if callable(item):
                     item()
@@ -308,17 +313,38 @@ class AdifHub:
         """
         self._queue.put(functools.partial(self._apply_status, qso, fields, source))
 
+    def post_qrz_confirmation(self, qso: QSO) -> None:
+        """Thread-safe: mark the stored record matching *qso* as confirmed."""
+        self._queue.put(functools.partial(self._apply_qrz_confirmation, qso))
+
+    def _apply_qrz_confirmation(self, qso: QSO) -> None:
+        _normalize_mode(qso)
+        updated = self.store.confirm_qrz(qso)
+        if updated is not None:
+            self._notify(updated)
+
     def _apply_status(self, qso: QSO, fields: dict[str, str],
                       source: str = "") -> None:
         updated = self.store.set_fields(qso, fields, source=source)
-        if updated is None:
-            return
+        if updated is not None:
+            self._notify(updated)
+
+    def _notify(self, updated: QSO) -> None:
+        """Tell the outputs (and the table) that a stored record changed."""
         updated._live = False
         for output in list(self._outputs):
             try:
                 output(updated)
             except Exception:
                 log.exception("Output error for %s", updated)
+
+    def _can_skip(self, item) -> bool:
+        """What need not be done any more when the program is closing."""
+        if isinstance(item, functools.partial):
+            # releasing the barrier would start syncs on half-loaded data
+            return item.func == self._finish_loading
+        # history of a known local log: read again at the next start
+        return item._catchup
 
     def _dispatch(self, qso: QSO) -> None:
         _normalize_mode(qso)

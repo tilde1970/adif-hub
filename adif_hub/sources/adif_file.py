@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
 from pathlib import Path
 
 from ..core.adif_parser import AdifParser
@@ -69,6 +68,8 @@ class AdifFileSource(BaseSource):
             count = 0
             for qso in AdifParser.stream_file(self.file_path,
                                               source=source_name):
+                if not self._active:
+                    break
                 qso._live = False  # bulk import — suppress tray notifications
                 self.hub.post(qso)
                 count += 1
@@ -95,6 +96,8 @@ class AdifFileSource(BaseSource):
                 count = 0
                 for qso in AdifParser.stream_file(self.file_path,
                                                   source=source_name):
+                    if not self._active:
+                        break
                     qso._live = False
                     qso._catchup = known
                     self.hub.post(qso)
@@ -116,7 +119,7 @@ class AdifFileSource(BaseSource):
                     if not missing:
                         missing = True
                         self._set_error(f"Datei nicht gefunden: {self.file_path}")
-                    time.sleep(self.poll_interval)
+                    self._stop_event.wait(self.poll_interval)
                     continue
                 if missing:
                     missing = False
@@ -136,4 +139,4 @@ class AdifFileSource(BaseSource):
             except Exception as exc:
                 log.exception("ADIF watch error")
                 self._set_error(str(exc))
-            time.sleep(self.poll_interval)
+            self._stop_event.wait(self.poll_interval)

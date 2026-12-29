@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.9.14 — 2026-12-29
+
+### Neu
+- QRZ.com-Bestätigungen: neue Spalte „QRZR“ (die bisherige Spalte „QRZ“ heißt „QRZS“). Bei jedem Abruf fragt der Hub auch nach bestätigten QSOs, damit später bestätigte ankommen.
+
+### Änderungen
+- Das Programm schließt deutlich schneller, auch während des Starts: Die Quellen reagieren sofort auf das Stoppen, und noch nicht verarbeiteter Logbuch-Verlauf wird beim nächsten Start neu gelesen.
+- Seitenleiste neu geordnet: Online-Dienste mit einer Zeile je Dienst (↓ Abrufen, ↑ Hochladen), darunter lokale Quellen und lokale Ausgaben.
+
 ## v0.9.13 — 2026-12-29
 
 ### Fixes

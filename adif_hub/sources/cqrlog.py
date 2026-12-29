@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
 from datetime import time as dtime
 from typing import Any
 
@@ -173,6 +172,9 @@ class CqrlogSource(BaseSource):
                             rows = cur.fetchall()
                         count = 0
                         for row in rows:
+                            if not self._active:
+                                self._last_id = 0   # read all again when restarted
+                                break
                             qso = _row_to_qso(row)
                             qso._live = False
                             qso._catchup = known
@@ -205,7 +207,7 @@ class CqrlogSource(BaseSource):
                         pass
                     conn = None
 
-            time.sleep(self.poll_interval)
+            self._stop_event.wait(self.poll_interval)
 
         if conn:
             try:

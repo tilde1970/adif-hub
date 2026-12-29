@@ -14,7 +14,6 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
-import time
 from dataclasses import fields as _dc_fields
 from datetime import date, datetime
 from pathlib import Path
@@ -264,7 +263,7 @@ class Log4omSource(BaseSource):
                     self._end_loading()
                     self._set_status(SourceStatus.CONNECTING,
                                      "Waiting for database…")
-                    time.sleep(self.poll_interval)
+                    self._stop_event.wait(self.poll_interval)
                     continue
 
                 with sqlite3.connect(
@@ -279,7 +278,7 @@ class Log4omSource(BaseSource):
                     if not table:
                         self._set_error("Keine QSO-Tabelle gefunden")
                         self._end_loading()
-                        time.sleep(self.poll_interval * 4)
+                        self._stop_event.wait(self.poll_interval * 4)
                         continue
 
                     id_col = _detect_id_col(conn, table)
@@ -300,6 +299,9 @@ class Log4omSource(BaseSource):
                             )
                             count = 0
                             for row in cur:
+                                if not self._active:
+                                    self._last_id = 0   # read all again when restarted
+                                    break
                                 rid = row[id_col]
                                 self._last_id = max(self._last_id, rid)
                                 qso = _row_to_qso(row, col_map)
@@ -328,10 +330,10 @@ class Log4omSource(BaseSource):
                             if qso.call:
                                 log.info("Log4OM QSO (live): %s", qso)
                                 self.hub.post(qso)
-                        time.sleep(self.poll_interval)
+                        self._stop_event.wait(self.poll_interval)
 
             except Exception as exc:
                 self._end_loading()
                 log.exception("Log4OM poll error")
                 self._set_error(str(exc))
-                time.sleep(self.poll_interval * 2)
+                self._stop_event.wait(self.poll_interval * 2)

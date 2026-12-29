@@ -48,7 +48,7 @@ class MshvSource(BaseSource):
     def _start(self) -> None:
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._sock.settimeout(1.0)
+        self._sock.settimeout(0.2)
         self._sock.bind((self.host, self.port))
         self._thread = threading.Thread(
             target=self._listen, name="mshv-listener", daemon=True

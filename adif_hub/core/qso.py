@@ -231,6 +231,15 @@ class QSO:
         return None
 
     @property
+    def qrz_qsl_rcvd(self) -> str:
+        """Confirmed at QRZ.com: "Y", "N" or "" if QRZ.com has not said.
+
+        ADIF has no field for it; QRZ.com sends APP_QRZLOG_STATUS.
+        """
+        status = self.extra.get("app_qrzlog_status", "").upper()
+        return {"C": "Y", "N": "N"}.get(status, "")
+
+    @property
     def adif_fields(self) -> dict[str, str]:
         """All non-empty fields as {adif_name: value}."""
         result: dict[str, str] = {}

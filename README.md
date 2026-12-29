@@ -62,6 +62,7 @@ Online-Quellen (Tier 3) werden nach dem ersten Abruf gedrosselt: nach einem erfo
 - **QSO löschen** — lokal, auf Wunsch auch bei QRZ.com, Wavelog, HamQTH und HRDLog
 
 ### Quellen-Panel
+- Online-Dienste: eine Zeile je Dienst mit getrennten Schaltern für ↓ Abrufen und ↑ Hochladen
 - Farbige Status-Punkte (grün=aktiv, amber=verbindet, grau=inaktiv, blau=gedrosselt, rot=Fehler)
 - Klick auf Schaltfläche: Quelle ein-/ausschalten (Zustand wird gespeichert)
 - Relativer Zeitstempel des letzten Empfangs, bei gedrosselten Online-Quellen stattdessen Countdown bis zum nächsten Abruf (⏳Nm)

@@ -28,7 +28,6 @@ import hashlib
 import logging
 import sqlite3
 import threading
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -233,7 +232,7 @@ class QlogSource(BaseSource):
                     self._end_loading()
                     self._set_status(SourceStatus.CONNECTING,
                                      f"Warte auf Datenbank: {self.db_path}")
-                    time.sleep(self.poll_interval)
+                    self._stop_event.wait(self.poll_interval)
                     continue
 
                 with sqlite3.connect(
@@ -263,6 +262,9 @@ class QlogSource(BaseSource):
                             cur = conn.execute(_QUERY_NEW, (0,))
                             count = 0
                             for row in cur:
+                                if not self._active:
+                                    self._last_id = 0   # read all again when restarted
+                                    break
                                 cid = row["id"]
                                 self._last_id = max(self._last_id, cid)
                                 self._hashes[cid] = _row_hash(row)
@@ -310,7 +312,7 @@ class QlogSource(BaseSource):
                             if n:
                                 log.info("QLog full scan: %d Update(s)", n)
 
-                        time.sleep(self.poll_interval)
+                        self._stop_event.wait(self.poll_interval)
 
             except sqlite3.DatabaseError as exc:
                 self._end_loading()
@@ -319,9 +321,9 @@ class QlogSource(BaseSource):
                 # Log a warning instead of an exception and reconnect quickly.
                 log.warning("QLog DB-Fehler (wird neu verbunden): %s", exc)
                 self._set_status(SourceStatus.CONNECTING, str(exc))
-                time.sleep(self.poll_interval)
+                self._stop_event.wait(self.poll_interval)
             except Exception as exc:
                 self._end_loading()
                 log.exception("QLog poll error")
                 self._set_error(str(exc))
-                time.sleep(self.poll_interval * 2)
+                self._stop_event.wait(self.poll_interval * 2)

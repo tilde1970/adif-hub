@@ -29,7 +29,8 @@ from ..core.qso import QSO
 from .file_dialog import ask_path
 from .qlog_overwrite_dialog import QlogOverwriteDialog
 from .upload_queue_dialog import UploadQueueDialog
-from .status_widget import SourceStatusPanel
+from .status_widget import (
+    OUTPUT_SERVICES, SOURCE_SERVICES, OnlinePanel, SourceStatusPanel)
 
 if TYPE_CHECKING:
     from ..sources.base import BaseSource
@@ -46,6 +47,7 @@ _QSL_STATUS_ATTRS = frozenset({
     "clublog_qso_upload_status",
     "hrdlog_qso_upload_status",
     "qrzcom_qso_upload_status",
+    "qrz_qsl_rcvd",
     "hamqth_qso_upload_status",
 })
 
@@ -293,6 +295,7 @@ _COLUMN_CATEGORIES: list[tuple[str, list[tuple[str, str]]]] = [
         ("DCL Rcvd",     "dcl_qsl_rcvd"),
         ("DCL S-Date",   "dcl_qslsdate"),
         ("DCL R-Date",   "dcl_qslrdate"),
+        ("QRZ.com Rcvd", "qrz_qsl_rcvd"),
     ]),
     ("Upload Status", [
         ("ClubLog",          "clublog_qso_upload_status"),
@@ -392,7 +395,8 @@ _SHORT_LABELS: dict[str, str] = {
     "dcl_qsl_sent": "DCS",  "dcl_qsl_rcvd": "DCR",
     "clublog_qso_upload_status": "CL",
     "hrdlog_qso_upload_status": "HRD",
-    "qrzcom_qso_upload_status": "QRZ",
+    "qrzcom_qso_upload_status": "QRZS",
+    "qrz_qsl_rcvd": "QRZR",
     "qrzcom_qso_download_status": "QRZd",
     "hamqth_qso_upload_status": "HQTH",
     "wavelog_qso_upload_status": "WL",
@@ -438,6 +442,18 @@ _COL_WIDTHS: dict[str, int] = {
     "_source": 120,
     **dict.fromkeys(_SHORT_LABELS, 40),   # overrides the entries above
 }
+
+
+def _add_qrz_column(config: dict) -> None:
+    """Show the new QRZR column once, next to QRZS in a saved column list."""
+    columns, ui = config.get("columns"), config.setdefault("ui", {})
+    if ui.get("qrz_rcvd_column_added"):
+        return
+    ui["qrz_rcvd_column_added"] = True
+    if (columns and "qrzcom_qso_upload_status" in columns
+            and "qrz_qsl_rcvd" not in columns):
+        columns.insert(columns.index("qrzcom_qso_upload_status") + 1,
+                       "qrz_qsl_rcvd")
 
 
 # ---------------------------------------------------------------------------
@@ -1145,6 +1161,7 @@ class MainWindow(QMainWindow):
         self._log_drain_timer.start()
 
         # Active column list derived from config (or defaults)
+        _add_qrz_column(self._config)
         visible_attrs = self._config.get("columns", _DEFAULT_VISIBLE_ATTRS)
         self._active_cols: list[tuple[str, str]] = self._attrs_to_cols(visible_attrs)
 
@@ -1238,25 +1255,25 @@ class MainWindow(QMainWindow):
         self._left_layout.setContentsMargins(0, 0, 0, 0)
         self._left_layout.setSpacing(4)
         self._start_hint = QLabel(
-            "Noch keine Quelle eingeschaltet. Auf den Namen einer Quelle "
-            "klicken, um QSOs zu empfangen.")
+            "Noch keine Quelle eingeschaltet. Auf den Namen einer lokalen "
+            "Quelle oder bei einem Online-Dienst auf ↓ klicken.")
         self._start_hint.setWordWrap(True)
         self._start_hint.setStyleSheet("color:#cc9900;")
         self._left_layout.addWidget(self._start_hint)
 
-        src_box = QGroupBox("Quellen")
-        src_inner = QVBoxLayout(src_box)
-        src_inner.setContentsMargins(4, 4, 4, 4)
-        self._status_panel = SourceStatusPanel()
-        src_inner.addWidget(self._status_panel)
-        self._left_layout.addWidget(src_box)
+        def _box(title: str, panel: QWidget) -> None:
+            box = QGroupBox(title)
+            inner = QVBoxLayout(box)
+            inner.setContentsMargins(4, 4, 4, 4)
+            inner.addWidget(panel)
+            self._left_layout.addWidget(box)
 
-        out_box = QGroupBox("Ausgaben")
-        out_inner = QVBoxLayout(out_box)
-        out_inner.setContentsMargins(4, 4, 4, 4)
+        self._online_panel = OnlinePanel()
+        self._status_panel = SourceStatusPanel()
         self._output_panel = SourceStatusPanel()
-        out_inner.addWidget(self._output_panel)
-        self._left_layout.addWidget(out_box)
+        _box("Online-Dienste  (↓ abrufen, ↑ hochladen)", self._online_panel)
+        _box("Lokale Quellen", self._status_panel)
+        _box("Lokale Ausgaben", self._output_panel)
 
         self._left_layout.addStretch()
         left.setFixedWidth(300)
@@ -1713,15 +1730,20 @@ class MainWindow(QMainWindow):
                 src.start() if enabled else src.stop()
                 self._update_enabled_list("enabled_sources", src.source_id, enabled)
 
-            self._status_panel.add_source(
-                source.source_id, source.label, remote=source.remote,
-                on_toggle=_src_toggle,
-                on_export=getattr(source, "fetch_now", None) if source.remote else None,
-                export_icon="↻",
-                export_tooltip="Jetzt abrufen (Drosselung überspringen)",
-                initially_enabled=initially_enabled)
+            service = SOURCE_SERVICES.get(source.source_id)
+            if service:
+                self._online_panel.add(
+                    service, "down", source.source_id, source.label,
+                    on_toggle=_src_toggle,
+                    on_fetch=getattr(source, "fetch_now", None),
+                    initially_enabled=initially_enabled)
+            else:
+                self._status_panel.add_source(
+                    source.source_id, source.label, remote=source.remote,
+                    on_toggle=_src_toggle,
+                    initially_enabled=initially_enabled)
             status, detail = self.hub.get_source_status(source.source_id)
-            self._status_panel.update_source(source.source_id, status, detail)
+            self._show_source_status(source.source_id, status, detail)
 
             if initially_enabled:
                 source.start()
@@ -1737,13 +1759,19 @@ class MainWindow(QMainWindow):
                 out.set_enabled(enabled)
                 self._update_enabled_list("enabled_outputs", out.output_id, enabled)
 
-            self._output_panel.add_source(
-                output.output_id, output.label, remote=output.remote,
-                on_toggle=_out_toggle,
-                on_export=getattr(output, "write_now", None),
-                initially_enabled=initially_enabled)
+            service = OUTPUT_SERVICES.get(output.output_id)
+            if service:
+                self._online_panel.add(
+                    service, "up", output.output_id, output.label,
+                    on_toggle=_out_toggle, initially_enabled=initially_enabled)
+            else:
+                self._output_panel.add_source(
+                    output.output_id, output.label, remote=output.remote,
+                    on_toggle=_out_toggle,
+                    on_export=getattr(output, "write_now", None),
+                    initially_enabled=initially_enabled)
             status, detail = self.hub.get_output_status(output.output_id)
-            self._output_panel.update_source(output.output_id, status, detail)
+            self._show_output_status(output.output_id, status, detail)
 
             if initially_enabled:
                 output.set_enabled(True)   # triggers deferred initial sync (e.g. Wavelog)
@@ -2573,15 +2601,26 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(
                 f"Alle Quellen geladen — {self._qso_count} QSOs", 0)
 
+    # "wavelog" is both a source and an output id, so the direction matters
+    def _show_source_status(self, source_id: str, status: SourceStatus,
+                            detail: str) -> None:
+        self._status_panel.update_source(source_id, status, detail)
+        self._online_panel.update_status("down", source_id, status, detail)
+
+    def _show_output_status(self, output_id: str, status: SourceStatus,
+                            detail: str) -> None:
+        self._output_panel.update_source(output_id, status, detail)
+        self._online_panel.update_status("up", output_id, status, detail)
+
     def _on_status_changed(self, source_id: str,
                            status: SourceStatus, detail: str) -> None:
-        self._status_panel.update_source(source_id, status, detail)
+        self._show_source_status(source_id, status, detail)
         if status == SourceStatus.ERROR and detail:
             self._show_error(self.sources, "source_id", source_id, detail)
 
     def _on_output_status_changed(self, output_id: str,
                                   status: SourceStatus, detail: str) -> None:
-        self._output_panel.update_source(output_id, status, detail)
+        self._show_output_status(output_id, status, detail)
         if status == SourceStatus.ERROR and detail:
             self._show_error(self.outputs, "output_id", output_id, detail)
 
@@ -3263,12 +3302,12 @@ class MainWindow(QMainWindow):
             old.set_enabled(False)
 
         # Rebuild both panels
-        for attr in ("_status_panel", "_output_panel"):
+        for attr in ("_online_panel", "_status_panel", "_output_panel"):
             panel = getattr(self, attr)
             layout = panel.parent().layout()
             layout.removeWidget(panel)
             panel.deleteLater()
-            setattr(self, attr, SourceStatusPanel())
+            setattr(self, attr, type(panel)())
             layout.addWidget(getattr(self, attr))
 
         self.sources = build_sources(cfg, self.hub)
