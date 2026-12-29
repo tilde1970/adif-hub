@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import yaml
 from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer, QRectF, QSize, QEvent
-from PyQt6.QtGui import QKeySequence, QShortcut, QAction, QColor, QPalette, QPainter
+from PyQt6.QtGui import QKeySequence, QShortcut, QAction, QActionGroup, QColor, QPalette, QPainter
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QGroupBox, QTableWidget, QTableWidgetItem,
@@ -27,10 +27,12 @@ from ..core.adif_parser import AdifParser
 from ..core import backup, online_delete, wavelog_v2
 from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO, upload_key
+from . import theme
 from .file_dialog import ask_path
 from .qlog_overwrite_dialog import QlogOverwriteDialog
 from .upload_queue_dialog import UploadQueueDialog
 from .status_widget import (
+    SourceButton,
     OUTPUT_SERVICES, SOURCE_SERVICES, OnlinePanel, SourceStatusPanel)
 
 if TYPE_CHECKING:
@@ -52,13 +54,20 @@ _QSL_STATUS_ATTRS = frozenset({
     "hamqth_qso_upload_status",
 })
 
-# ADIF QSL status value → (background QColor, foreground QColor)
-_QSL_COLORS: dict[str, tuple] = {
+# ADIF QSL status value → (background, foreground), per design
+_QSL_COLORS_DARK: dict[str, tuple] = {
     "Y": (QColor(60,  140,  60), QColor(255, 255, 255)),  # green  — confirmed
     "V": (QColor(20,   90,  20), QColor(255, 255, 255)),  # dark green — verified
     "R": (QColor(200, 150,   0), QColor(  0,   0,   0)),  # amber  — requested
     "N": (QColor( 90,  90,  90), QColor(210, 210, 210)),  # grey   — not sent/rcvd
     "I": (QColor(160,  40,  40), QColor(255, 255, 255)),  # red    — invalid
+}
+_QSL_COLORS_LIGHT: dict[str, tuple] = {       # clear fill, "N" stays quiet
+    "Y": (QColor("#8fd28f"), QColor("#0b3d0b")),
+    "V": (QColor("#5cb85c"), QColor("#062606")),
+    "R": (QColor("#ffd24d"), QColor("#4a3500")),
+    "N": (QColor("#f4f4f4"), QColor("#9a9a9a")),
+    "I": (QColor("#f09090"), QColor("#4a0a0a")),
 }
 
 
@@ -1140,6 +1149,7 @@ class MainWindow(QMainWindow):
         self.sources = sources or []
         self.outputs = outputs or []
         self._config = config or {}
+        theme.apply(self._config.get("ui", {}).get("theme", "system"))
         self._log_file = log_file
         self._config_path = config_path
         self._bridge = _HubSignalBridge()
@@ -1208,6 +1218,34 @@ class MainWindow(QMainWindow):
     # Helpers
     # ------------------------------------------------------------------
 
+    def _shade_table_rows(self) -> None:
+        """Alternating row colour that is visible in light and dark."""
+        # from the application: the table's own palette is the previous theme
+        palette = QPalette(QApplication.palette())
+        base = palette.color(QPalette.ColorRole.Base)
+        palette.setColor(QPalette.ColorRole.AlternateBase,
+                         base.lighter(130) if base.lightness() < 128
+                         else base.darker(103))
+        self._table.setPalette(palette)
+
+    def _recolor_qsl_cells(self) -> None:
+        for column, (_, attr) in enumerate(self._active_cols):
+            if attr not in _QSL_STATUS_ATTRS:
+                continue
+            for row in range(self._table.rowCount()):
+                item = self._table.item(row, column)
+                if item is not None:
+                    self._apply_qsl_color(item, attr, item.text())
+
+    def _set_theme(self, name: str) -> None:
+        theme.apply(name)
+        self._shade_table_rows()
+        self._recolor_qsl_cells()
+        for button in self.findChildren(SourceButton):
+            button.restyle()
+        self._config.setdefault("ui", {})["theme"] = name
+        self._save_config()
+
     @staticmethod
     def _qso_key(qso: QSO) -> tuple:
         """Stable dedup key matching the store's duplicate logic."""
@@ -1232,7 +1270,9 @@ class MainWindow(QMainWindow):
             item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         if attr not in _QSL_STATUS_ATTRS:
             return
-        colors = _QSL_COLORS.get(text.strip().upper())
+        dark = QApplication.palette().color(QPalette.ColorRole.Base).lightness() < 128
+        palette = _QSL_COLORS_DARK if dark else _QSL_COLORS_LIGHT
+        colors = palette.get(text.strip().upper())
         if colors:
             item.setBackground(colors[0])
             item.setForeground(colors[1])
@@ -1259,7 +1299,7 @@ class MainWindow(QMainWindow):
             "Noch keine Quelle eingeschaltet. Auf den Namen einer lokalen "
             "Quelle oder bei einem Online-Dienst auf ↓ klicken.")
         self._start_hint.setWordWrap(True)
-        self._start_hint.setStyleSheet("color:#cc9900;")
+        self._start_hint.setStyleSheet("color:#b07800;")
         self._left_layout.addWidget(self._start_hint)
 
         def _box(title: str, panel: QWidget) -> None:
@@ -1340,14 +1380,7 @@ class MainWindow(QMainWindow):
         self._apply_column_widths()
         self._table.verticalHeader().setVisible(False)
         self._table.setAlternatingRowColors(True)
-        _pal = self._table.palette()
-        _base = _pal.color(QPalette.ColorRole.Base)
-        if _base.lightness() < 128:          # dark mode: slightly lighter
-            _alt = _base.lighter(130)
-        else:                                 # light mode: slightly darker
-            _alt = _base.darker(103)
-        _pal.setColor(QPalette.ColorRole.AlternateBase, _alt)
-        self._table.setPalette(_pal)
+        self._shade_table_rows()
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._on_table_context_menu)
         self._apply_default_sort()
@@ -1549,6 +1582,16 @@ class MainWindow(QMainWindow):
         view_menu.addAction(sidebar_action)
         self._sidebar_btn.clicked.connect(sidebar_action.trigger)
         self._show_sidebar(sidebar_action.isChecked())
+        theme_menu = view_menu.addMenu("&Design")
+        group = QActionGroup(self)
+        current = self._config.get("ui", {}).get("theme", "system")
+        for name, label in theme.THEMES.items():
+            action = QAction(label, self, checkable=True)
+            action.setChecked(name == (current if current in theme.THEMES
+                                       else "system"))
+            action.triggered.connect(lambda _on, n=name: self._set_theme(n))
+            group.addAction(action)
+            theme_menu.addAction(action)
 
         # Sources menu
         src_menu = bar.addMenu("&Quellen")

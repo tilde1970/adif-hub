@@ -70,6 +70,7 @@ Das Splitter-Trennstück zwischen Panel und Tabelle ist mit der Maus verschiebba
 | Ansicht | Spalten auswählen… | Tabellenspalten auswählen und anordnen |
 | Ansicht | Suchen… | In das Suchfeld springen |
 | Ansicht | Seitenleiste anzeigen | Quellen und Ausgaben ein-/ausblenden |
+| Ansicht | Design → System / Hell / Dunkel | Farben wie das Betriebssystem oder fest hell bzw. dunkel |
 | Quellen | Alle Quellen starten / stoppen | Alle Quellen ein- oder ausschalten |
 | Werkzeuge | Gelöschte QSOs wiederherstellen… | Sicherung `geloescht_….adi` wieder einlesen |
 | Werkzeuge | Lokale Ausgaben jetzt schreiben | ADIF/UAAC sofort schreiben (`Strg+E`) |

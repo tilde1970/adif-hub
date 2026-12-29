@@ -1,5 +1,13 @@
 # Changelog
 
+## Unveröffentlicht
+
+### Neu
+- „Ansicht → Design“: System, Hell oder Dunkel.
+
+### Fixes
+- Bei hellem System-Theme waren die Namen eingeschalteter lokaler Quellen und Ausgaben kaum lesbar.
+
 ## v0.9.15 — 2026-12-29
 
 ### Fixes

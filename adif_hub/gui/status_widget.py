@@ -94,24 +94,29 @@ class SourceButton(QPushButton):
         if self._on_toggle_cb is not None:
             self._on_toggle_cb(checked)
 
+    def restyle(self) -> None:
+        """Resolve the palette colours again after a design change."""
+        self.setStyleSheet("")
+        self._apply_style()
+
     def _apply_style(self) -> None:
         # A visible box, so that the name is recognised as a switch.
         self.setText(("☑ " if self.isChecked() else "☐ ") + self._name)
         if self.isChecked():
             self.setStyleSheet(
                 "QPushButton {"
-                "  background:transparent; color:#e0e0e0;"
+                "  background:transparent; color:palette(window-text);"
                 "  border:none; padding:2px 2px; text-align:left;"
                 "}"
-                "QPushButton:hover { color:#ffffff; }"
+                "QPushButton:hover { text-decoration:underline; }"
             )
         else:
             self.setStyleSheet(
                 "QPushButton {"
-                "  background:transparent; color:#666666;"
+                "  background:transparent; color:#888888;"
                 "  border:none; padding:2px 2px; text-align:left;"
                 "}"
-                "QPushButton:hover { color:#888888; }"
+                "QPushButton:hover { text-decoration:underline; }"
             )
 
 
@@ -301,11 +306,12 @@ class DirectionButton(SourceButton):
     def _apply_style(self) -> None:
         self.setText(self._name)
         colors = ("#2a5a8a", "white", "#4a8aca") if self.isChecked() else (
-            "transparent", "#777777", "#555555")
+            "transparent", "#888888", "#888888")
         self.setStyleSheet(
             "QPushButton {{ background:{}; color:{}; border:1px solid {};"
             " border-radius:3px; font-weight:bold; }}".format(*colors)
-            + "QPushButton:disabled { color:#555555; border:1px dashed #444444;"
+            + "QPushButton:disabled { color:rgba(128,128,128,130);"
+              " border:1px dashed rgba(128,128,128,110);"
               " background:transparent; }")
 
 
@@ -405,7 +411,7 @@ class OnlinePanel(QWidget):
                 widget = QLabel("–")
                 widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 widget.setFixedSize(28, 22)
-                widget.setStyleSheet("color:#555;")
+                widget.setStyleSheet("color:#888;")
                 widget.setToolTip("Bietet der Dienst bzw. ADIF Hub nicht an")
             self._placeholders[service, direction] = widget
             self._grid.addWidget(widget, row, self._COLUMNS[direction][1])
