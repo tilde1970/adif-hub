@@ -34,7 +34,7 @@ ADIF Hub ist ein zentraler ADIF-Aggregator für Amateurfunk unter Linux und Wind
 1. **Programm starten** — `./run.sh` (Linux) oder `ADIF-Hub.exe` (Windows)
 2. **WSJT-X konfigurieren** — in WSJT-X unter *Datei → Einstellungen → Meldung*: UDP-Serveradresse `127.0.0.1`, Port `2237`
 3. **Quellen aktivieren** — im linken Panel auf den Namen einer lokalen Quelle oder bei einem Online-Dienst auf ↓ klicken (grüner Punkt = aktiv)
-4. **Erste QSO erscheint** — sobald WSJT-X ein QSO loggt, taucht es in der Tabelle auf
+4. **Erstes QSO erscheint** — sobald WSJT-X ein QSO loggt, taucht es in der Tabelle auf
 
 Für weitere Dienste (LoTW, eQSL, Logbuch-Programme): *Datei → Konfigurieren…* öffnen.
 

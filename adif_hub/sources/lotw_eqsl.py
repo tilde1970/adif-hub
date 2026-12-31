@@ -331,14 +331,14 @@ class EqslSource(BaseSource):
                 known = self.hub.store.find_existing(
                     qso, window_s=CONFIRM_WINDOW_S)
                 if known is None:
-                    log.debug("eQSL: kein lokaler QSO gefunden, überspringe %s %s %s",
+                    log.debug("eQSL: kein lokales QSO gefunden, überspringe %s %s %s",
                               qso.call, qso.qso_date, qso.band)
                     skipped += 1
                     continue
                 self.hub.post(_eqsl_confirmation(qso, known))
                 count += 1
 
-            log.info("eQSL: %d QSL(s) abgerufen, %d ohne lokalen QSO übersprungen (seit %s)",
+            log.info("eQSL: %d QSL(s) abgerufen, %d ohne lokales QSO übersprungen (seit %s)",
                      count, skipped, since)
             _save_since(self._state_file)
             _save_poll_time(self._poll_file)
