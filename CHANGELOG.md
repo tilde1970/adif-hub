@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.25 — 2027-01-01
+
+### Neu
+- „Ansicht → Nur ohne Bestätigung“ (`Strg+Umschalt+B`) zeigt QSOs, für die noch keine Bestätigung angekommen ist.
+
 ## v0.9.24 — 2027-01-01
 
 ### Fixes

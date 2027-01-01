@@ -221,6 +221,12 @@ class _SourceBadgeDelegate(QStyledItemDelegate):
         return QSize(n * (34 + _BADGE_GAP) + _BADGE_MARGIN_X * 2, 20)
 
 
+def _is_confirmed(qso: QSO) -> bool:
+    """Confirmed anywhere: LoTW, eQSL, QRZ.com or by card."""
+    return any(value.upper() in ("Y", "V") for value in (
+        qso.lotw_qsl_rcvd, qso.eqsl_qsl_rcvd, qso.qsl_rcvd, qso.qrz_qsl_rcvd))
+
+
 class _DateTimeItem(QTableWidgetItem):
     """QTableWidgetItem for the Date column that sorts by date+time combined.
 
@@ -1398,6 +1404,7 @@ class MainWindow(QMainWindow):
         self._search_timer.setInterval(200)
         self._search_timer.timeout.connect(self._apply_search_filter)
         self._search_text = ""
+        self._only_unconfirmed = False
 
         self._table = QTableWidget(0, len(self._active_cols))
         self._set_header_labels()
@@ -1563,6 +1570,12 @@ class MainWindow(QMainWindow):
         visible = 0
         self._table.setUpdatesEnabled(False)
         for row in range(total):
+            if self._only_unconfirmed:
+                first = self._table.item(row, 0)
+                qso = first.data(Qt.ItemDataRole.UserRole) if first else None
+                if qso is not None and _is_confirmed(qso):
+                    self._table.setRowHidden(row, True)
+                    continue
             if not needle:
                 self._table.setRowHidden(row, False)
                 visible += 1
@@ -1578,10 +1591,17 @@ class MainWindow(QMainWindow):
             if match:
                 visible += 1
         self._table.setUpdatesEnabled(True)
-        if needle:
+        if self._only_unconfirmed:
+            self._count_label.setText(
+                f"{visible} / {total} QSOs (ohne Bestätigung)")
+        elif needle:
             self._count_label.setText(f"{visible} / {total} QSOs")
         else:
             self._count_label.setText(f"{self._qso_count} QSOs")
+
+    def _on_toggle_unconfirmed(self, only: bool) -> None:
+        self._only_unconfirmed = only
+        self._apply_search_filter()
 
     def _show_sidebar(self, visible: bool) -> None:
         self._sidebar.setVisible(visible)
@@ -1617,6 +1637,11 @@ class MainWindow(QMainWindow):
         search_action.setShortcut("Ctrl+F")
         search_action.triggered.connect(self._focus_search)
         view_menu.addAction(search_action)
+        unconfirmed_action = QAction("Nur ohne &Bestätigung", self)
+        unconfirmed_action.setShortcut("Ctrl+Shift+B")
+        unconfirmed_action.setCheckable(True)
+        unconfirmed_action.toggled.connect(self._on_toggle_unconfirmed)
+        view_menu.addAction(unconfirmed_action)
         sidebar_action = QAction("Seiten&leiste anzeigen", self)
         sidebar_action.setShortcut("F9")
         sidebar_action.setCheckable(True)
@@ -1978,6 +2003,8 @@ class MainWindow(QMainWindow):
                 if col == 0:
                     new_item.setData(Qt.ItemDataRole.UserRole, qso)
                 self._table.setItem(row, col, new_item)
+        if self._only_unconfirmed:     # a confirmation may just have arrived
+            self._search_timer.start()
 
     def _insert_rows(self, qsos: list) -> None:
         """Insert QSOs into the table efficiently (batch-safe)."""
@@ -2016,8 +2043,8 @@ class MainWindow(QMainWindow):
         # _update_row() finds the correct row after the implicit re-sort.
         self._rebuild_row_by_key()
         self._qso_count += len(qsos)
-        # If a search filter is active, apply it to newly inserted rows
-        if self._search_text:
+        # If a filter is active, apply it to newly inserted rows
+        if self._search_text or self._only_unconfirmed:
             self._search_timer.start()
         else:
             self._count_label.setText(f"{self._qso_count} QSOs")

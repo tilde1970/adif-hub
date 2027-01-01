@@ -171,6 +171,8 @@ Klick auf den Spaltenkopf sortiert auf- oder absteigend. Standard: nach Datum ab
 
 Das Suchfeld oben rechts filtert die Tabelle nach allen sichtbaren Feldern. Die Suche ist Groß-/Kleinschreibung-unabhängig und beginnt 300 ms nach dem letzten Tastendruck.
 
+**Ansicht → Nur ohne Bestätigung** (`Strg+Umschalt+B`) zeigt nur QSOs, für die noch nirgends eine Bestätigung vorliegt: weder LoTW noch eQSL, QRZ.com oder Papier-QSL. Die Suche lässt sich damit kombinieren.
+
 ### Source-Badges (Quellen-Kennzeichen)
 
 Die **Source**-Spalte zeigt für jedes QSO farbige Mini-Badges, die zeigen, wo das QSO liegt: in lokalen Programmen und bei Online-Diensten. Bei Online-Diensten zählt, ob das QSO dort hochgeladen ist (bzw. im eigenen Logbuch dort gefunden wurde); ob es bestätigt ist, zeigen nur die QSL-Spalten:
