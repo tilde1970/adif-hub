@@ -28,7 +28,7 @@ from .adif_parser import AdifParser, AdifWriter
 from .hub import _normalize_mode
 from .adif_modes import tracking_mode
 from .qso import QSO
-from .store import _GENERIC_MODES, _mode_key, _qso_to_row, _separate_contacts
+from .merge_rules import _GENERIC_MODES, _mode_key, _qso_to_row, _separate_contacts
 from .wavelog_v2 import WavelogV2
 
 log = logging.getLogger(__name__)

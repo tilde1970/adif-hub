@@ -6,8 +6,13 @@ Call ``make_icon(size)`` to get a QIcon at any resolution.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 
-def make_icon(size: int = 256) -> "QIcon":  # noqa: F821
+if TYPE_CHECKING:
+    from PyQt6.QtGui import QIcon
+
+
+def make_icon(size: int = 256) -> "QIcon":
     """Return a QIcon drawn at *size* × *size* pixels."""
     from PyQt6.QtCore import Qt, QPointF, QRectF
     from PyQt6.QtGui import (

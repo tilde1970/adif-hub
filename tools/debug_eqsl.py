@@ -129,7 +129,7 @@ def main() -> None:
     if "<html" in stripped[:200].lower() or "<title>" in stripped[:200].lower():
         adif_url = _extract_adi_link(stripped, base_url=url)
         if adif_url:
-            print(f"HTML index page detected — following ADI link:")
+            print("HTML index page detected — following ADI link:")
             print(f"  {adif_url}")
             print()
             try:
@@ -152,7 +152,7 @@ def main() -> None:
             print("=== Full page text (tags removed) ===")
             print(body_text[:3000])
             print()
-            print(f"  → After fixing: rm ~/.local/share/adif_hub/eqsl_since.txt")
+            print("  → After fixing: rm ~/.local/share/adif_hub/eqsl_since.txt")
             sys.exit(1)
 
     # Plain-text error line

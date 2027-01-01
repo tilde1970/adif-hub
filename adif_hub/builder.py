@@ -8,8 +8,12 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .core.hub import AdifHub
+
+if TYPE_CHECKING:
+    from .sync.peer import PeerSyncServer
 
 log = logging.getLogger(__name__)
 

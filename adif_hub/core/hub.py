@@ -19,7 +19,7 @@ from typing import Callable
 from . import mojibake
 from .adif_modes import to_hub
 from .qso import QSO, upload_key
-from .store import _GENERIC_MODES, _MODE_ALIASES
+from .merge_rules import _GENERIC_MODES, _MODE_ALIASES
 
 log = logging.getLogger(__name__)
 
@@ -201,7 +201,7 @@ class AdifHub:
 
     def begin_loading(self, source_id: str) -> None:
         """Called by a source before it starts bulk-importing historical data."""
-        from .store import _source_tier
+        from .merge_rules import _source_tier
         tier = _source_tier(source_id)
         progress_cbs: list[Callable[[int, int], None]] = []
         with self._lock:
@@ -233,7 +233,7 @@ class AdifHub:
             self._finish_loading(source_id)
 
     def _finish_loading(self, source_id: str) -> None:
-        from .store import _source_tier
+        from .merge_rules import _source_tier
         tier = _source_tier(source_id)
         fire: list[Callable[[], None]] = []
         tier_fire: list[Callable[[], None]] = []

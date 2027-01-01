@@ -2,7 +2,7 @@
 
 import pytest
 
-from adif_hub.core import adif_modes, store as store_module
+from adif_hub.core import adif_modes, store_maintenance
 from adif_hub.core.store import QsoStore
 from tools import update_adif_modes as tool
 from tests.test_vara_mode import _qso
@@ -52,6 +52,6 @@ def test_new_table_is_applied_to_stored_qsos(monkeypatch, tmp_path):
     assert store.get_all()[0].mode == "NEWMODE"
     store.close()
 
-    monkeypatch.setattr(store_module, "ADIF_VERSION", "9.9.9")
+    monkeypatch.setattr(store_maintenance, "ADIF_VERSION", "9.9.9")
     row = QsoStore(path).get_all()[0]
     assert (row.mode, row.submode) == ("PSK", "NEWMODE")

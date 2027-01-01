@@ -25,7 +25,7 @@ from datetime import date
 from ..core.adif_parser import AdifWriter
 from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO
-from ..core.store import _source_tier
+from ..core.merge_rules import _source_tier
 from .base import REJECTED, RETRY_INTERVAL_S, UploadOutput
 
 log = logging.getLogger(__name__)

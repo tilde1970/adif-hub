@@ -34,5 +34,9 @@ jobs:
           pip install -r requirements.txt
           pip install -e ".[dev]"
 
+      # Finds missing imports and undefined names; no style rules.
+      - name: Check for code errors
+        run: pyflakes adif_hub main.py tools
+
       - name: Run tests
         run: pytest tests -v

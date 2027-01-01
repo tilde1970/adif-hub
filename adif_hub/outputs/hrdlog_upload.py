@@ -40,7 +40,7 @@ from pathlib import Path
 
 from ..core.adif_parser import AdifWriter
 from ..core.hub import AdifHub, SourceStatus
-from ..core.store import _source_tier
+from ..core.merge_rules import _source_tier
 from ..core.adif_modes import tracking_mode
 from ..core.qso import QSO
 from .base import BaseOutput

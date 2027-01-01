@@ -87,3 +87,20 @@ def test_reread_log_is_added_as_a_source(tmp_path):
         _, action = store.insert_or_merge(again)
     assert action == "duplicate"
     assert _rows(store) == [("DL1AAA", "30m", ["QLog", "WSJT-X"])]
+
+
+def test_variant_is_found_across_midnight(tmp_path):
+    """The date bounds of the variant search must span both days."""
+    from datetime import date, time
+
+    from adif_hub.core.qso import QSO
+    from adif_hub.core.store import QsoStore
+
+    store = QsoStore(tmp_path / "midnight.db")
+    store.insert_or_merge(QSO(call="DL1ABC/P", band="20m", mode="FT8",
+                              qso_date=date(2026, 5, 1),
+                              time_on=time(23, 59, 30), _source="wsjtx"))
+    store.insert_or_merge(QSO(call="DL1ABC", band="20m", mode="FT8",
+                              qso_date=date(2026, 5, 2),
+                              time_on=time(0, 0, 10), _source="lotw"))
+    assert store.count() == 1

@@ -140,7 +140,7 @@ class BaseSource(ABC):
         until every source whose tier is lower than ours has called
         end_loading().  Tier 1 sources return immediately without waiting.
         """
-        from ..core.store import _source_tier
+        from ..core.merge_rules import _source_tier
         self.hub.begin_loading(self.source_id)   # reserve slot before waiting
         my_tier = _source_tier(self.source_id)
         for tier in range(1, my_tier):

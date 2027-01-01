@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.9.32 — 2027-01-01
+
+### Schneller
+- Import und erneutes Einlesen großer Logbücher sind deutlich schneller.
+- Die Tabelle baut sich viel schneller auf.
+
+### Intern
+- Tabelle auf `QTableView` mit eigenem Modell; die großen Module sind aufgeteilt.
+- Prüfung auf fehlende Importe und unbekannte Namen vor den Tests (`pyflakes`).
+- Peer-Sync: Legt die Gegenstelle vorzeitig auf, erscheint kein Traceback mehr.
+
 ## v0.9.31 — 2027-01-01
 
 ### Neu

@@ -5,7 +5,7 @@ import pytest
 pytest.importorskip("PyQt6")
 
 from adif_hub.core.qso import QSO  # noqa: E402
-from adif_hub.gui.main_window import _badge_sources, _sorted_sources  # noqa: E402
+from adif_hub.gui.qso_table import _badge_sources, _sorted_sources  # noqa: E402
 
 
 def test_order_is_independent_of_arrival():

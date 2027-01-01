@@ -14,7 +14,7 @@ import pytest
 from adif_hub.core.adif_parser import AdifParser, AdifWriter
 from adif_hub.core.hub import AdifHub
 from adif_hub.core.qso import QSO
-from adif_hub.core.store import _source_tier
+from adif_hub.core.merge_rules import _source_tier
 from adif_hub.outputs import lotw_upload, wavelog
 from adif_hub.outputs.base import UploadOutput
 from adif_hub.sources.cqrlog import _row_to_qso
@@ -285,7 +285,7 @@ def test_gui_tooltip_only_for_cut_off_text(tmp_path, monkeypatch):
     from PyQt6.QtCore import QEvent, QPoint
     from PyQt6.QtGui import QHelpEvent
     from PyQt6.QtWidgets import (
-        QApplication, QStyleOptionViewItem, QTableWidgetItem, QToolTip)
+        QApplication, QStyleOptionViewItem, QToolTip)
     from adif_hub.core import secrets
     from adif_hub.gui.main_window import MainWindow
 
@@ -299,9 +299,8 @@ def test_gui_tooltip_only_for_cut_off_text(tmp_path, monkeypatch):
     w = MainWindow(h, [], outputs=[], config_path=tmp_path / "c.yaml",
                    config={"ui": {"check_updates": False}, "columns": ["name", "qth"]})
     table = w._table
-    table.setRowCount(1)
-    table.setItem(0, 0, QTableWidgetItem("<b> " + "very long name " * 20))
-    table.setItem(0, 1, QTableWidgetItem("Bonn"))
+    w._insert_rows([QSO(call="DL1ABC", name="<b> " + "very long name " * 20,
+                        qth="Bonn")])
     for col in (0, 1):
         event = QHelpEvent(QEvent.Type.ToolTip, QPoint(1, 1), QPoint(1, 1))
         table.itemDelegate().helpEvent(

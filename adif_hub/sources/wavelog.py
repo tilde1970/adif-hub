@@ -27,7 +27,7 @@ from pathlib import Path
 from ..core.adif_parser import AdifParser
 from ..core.hub import AdifHub, SourceStatus, _normalize_mode
 from ..core.qso import QSO
-from ..core.store import status_upgrades
+from ..core.merge_rules import status_upgrades
 from .base import BaseSource
 
 log = logging.getLogger(__name__)

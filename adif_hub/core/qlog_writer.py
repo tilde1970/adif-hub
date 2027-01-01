@@ -15,7 +15,7 @@ from pathlib import Path
 from .mojibake import repair
 from .adif_modes import to_adif
 from .qso import QSO
-from .store import _STATUS_RANK
+from .merge_rules import _STATUS_RANK
 
 log = logging.getLogger(__name__)
 

@@ -35,7 +35,7 @@ from ..core.adif_parser import AdifWriter
 from ..core.hub import AdifHub, SourceStatus
 from ..core.adif_modes import tracking_mode
 from ..core.qso import QSO
-from ..core.store import _source_tier
+from ..core.merge_rules import _source_tier
 from .base import BaseOutput
 
 log = logging.getLogger(__name__)
@@ -532,7 +532,7 @@ class WavelogOutput(BaseOutput):
             log.warning("Wavelog HTTP 500 für %s: %s\n  ADIF: %s",
                         qso.call, reason,
                         getattr(self, "_last_adif", "?"))
-            self._set_status(SourceStatus.CONNECTING, f"HTTP 500 — Retry…")
+            self._set_status(SourceStatus.CONNECTING, "HTTP 500 — Retry…")
             return "server_error"
 
         log.error("Wavelog upload failed (HTTP %d) für %s: %s",

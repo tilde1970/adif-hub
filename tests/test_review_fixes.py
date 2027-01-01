@@ -6,7 +6,7 @@ import pytest
 
 from adif_hub.core.hub import _normalize_mode
 from adif_hub.core.qso import QSO
-from adif_hub.core.store import _base_call, status_upgrades
+from adif_hub.core.merge_rules import _base_call, status_upgrades
 from adif_hub.sync.peer import _Replay
 
 from tests.test_wavelog_status import _qso, hub  # noqa: F401

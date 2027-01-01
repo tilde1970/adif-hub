@@ -37,12 +37,13 @@ def window(tmp_path):
 
 def _rows(win):
     columns = [attr for _, attr in win._active_cols]
+    model = win._table.model()
     out = []
-    for row in range(win._table.rowCount()):
-        qso = win._table.item(row, 0).data(Qt.ItemDataRole.UserRole)
-        shown = win._table.item(row, columns.index("call")).text()
+    for row in range(model.rowCount()):
+        qso = model.record(row)
+        shown = model.index(row, columns.index("call")).data()
         assert shown == qso.call, "cells and record belong together"
-        assert win._table.item(row, columns.index("band")).text() == qso.band
+        assert model.index(row, columns.index("band")).data() == qso.band
         out.append(qso.call)
     return out
 
@@ -50,10 +51,10 @@ def _rows(win):
 def test_update_while_sorted_by_the_changing_column(window):
     window._insert_rows([_qso("AA1A", 1), _qso("BB1B", 2, "40m")])
     call = [attr for _, attr in window._active_cols].index("call")
-    window._table.sortItems(call, Qt.SortOrder.AscendingOrder)
+    window._table.sortByColumn(call, Qt.SortOrder.AscendingOrder)
     window._on_qso(_qso("ZZ9Z", 1))
     assert sorted(_rows(window)) == ["BB1B", "ZZ9Z"]
-    window._resort()
+    window._model.resort()
     assert _rows(window) == ["BB1B", "ZZ9Z"]
 
 
@@ -70,14 +71,13 @@ def test_records_that_look_alike_stay_apart(window):
     twin._db_id = 2                     # e.g. another own call
     window._on_qso(twin)
     window._flush_pending()
-    assert window._table.rowCount() == 2
+    assert window._model.rowCount() == 2
 
 
 def _mark(window, *calls):
     window._table.clearSelection()
-    for row in range(window._table.rowCount()):
-        item = window._table.item(row, 0)
-        if item.data(Qt.ItemDataRole.UserRole).call in calls:
+    for row in range(window._model.rowCount()):
+        if window._model.record(row).call in calls:
             window._table.selectRow(row)
 
 
@@ -115,11 +115,11 @@ def test_export_choices(window, monkeypatch):
 
     monkeypatch.setattr(QInputDialog, "getItem", answer)
     _mark(window, "DL1AAA")
-    window._table.setRowHidden(1 - window._table.currentRow(), True)
+    window._table.setRowHidden(1 - window._table.currentIndex().row(), True)
     ok, chosen = window._choose_export()
     assert ok and [q.call for q in chosen] == ["DL1AAA"]
     offered.clear()
-    for row in range(window._table.rowCount()):
+    for row in range(window._model.rowCount()):
         window._table.setRowHidden(row, True)
     assert window._choose_export() == (True, None)
     assert offered == ["Alle QSOs"]          # no "nothing" that means all
@@ -127,10 +127,11 @@ def test_export_choices(window, monkeypatch):
 
 def test_column_change_keeps_the_rows(window):
     window._insert_rows([_qso("AA1A", 1), _qso("BB1B", 2)])
-    window._table.sortItems(
-        [a for _, a in window._active_cols].index("call"))
+    window._table.sortByColumn(
+        [a for _, a in window._active_cols].index("call"),
+        Qt.SortOrder.AscendingOrder)
     window._rebuild_columns()
-    assert window._table.rowCount() == 2
+    assert window._model.rowCount() == 2
 
 
 def test_double_click_opens_the_card(window, monkeypatch):
@@ -140,5 +141,42 @@ def test_double_click_opens_the_card(window, monkeypatch):
     opened = []
     monkeypatch.setattr(QsoCard, "exec",
                         lambda card: opened.append(card.windowTitle()))
-    window._table.itemDoubleClicked.emit(window._table.item(0, 3))
+    window._table.doubleClicked.emit(window._model.index(0, 3))
     assert opened == ["QSO mit DL1AAA"]
+
+
+def test_resort_keeps_selection_and_search(window):
+    window._insert_rows([_qso("CC1C", 1), _qso("AA1A", 2), _qso("BB1B", 3)])
+    call = [a for _, a in window._active_cols].index("call")
+    window._table.sortByColumn(call, Qt.SortOrder.DescendingOrder)
+    window._search_text = "-call:bb1b"
+    window._apply_search_filter()
+    _mark(window, "AA1A")
+
+    window._table.sortByColumn(call, Qt.SortOrder.AscendingOrder)
+
+    model = window._table.model()
+    assert [model.record(r).call for r in window._selected_rows()] == ["AA1A"]
+    assert [model.record(r).call for r in range(model.rowCount())
+            if window._table.isRowHidden(r)] == ["BB1B"]
+
+
+def test_search_survives_a_column_change(window):
+    window._insert_rows([_qso("AA1A", 1), _qso("BB1B", 2)])
+    window._search_text = "aa1a"
+    window._apply_search_filter()
+    window._active_cols = window._attrs_to_cols(["call", "band"])
+    window._rebuild_columns()
+    assert sorted(_rows(window)) == ["AA1A", "BB1B"]
+    assert [window._table.isRowHidden(r) for r in range(2)].count(True) == 1
+
+
+def test_removing_rows_in_several_blocks(window):
+    window._insert_rows([_qso(f"DL{i}AA", i) for i in range(1, 8)])
+    model = window._table.model()
+    gone = [q for q in model.records() if q._db_id in (1, 2, 4, 7)]
+    model.remove(gone)
+    assert sorted(_rows(window)) == ["DL3AA", "DL5AA", "DL6AA"]
+    for qso in model.records():
+        assert model.record(model.row_of(qso)) is qso
+    assert all(model.find(q) is None for q in gone)

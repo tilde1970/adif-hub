@@ -184,6 +184,12 @@ class PeerSyncServer:
         class _Handler(BaseHTTPRequestHandler):
             timeout = _SOCKET_TIMEOUT
 
+            def handle(self):
+                try:
+                    super().handle()
+                except ConnectionError as exc:   # client hung up early
+                    log.debug("Peer sync: Verbindung abgebrochen: %s", exc)
+
             def do_POST(self):
                 if self.path != _SYNC_PATH:
                     self.send_error(404)
