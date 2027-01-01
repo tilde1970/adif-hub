@@ -316,6 +316,11 @@ class HrdlogUploadOutput(BaseOutput):
                                      f"Timeout — Retry {attempt + 1}/{_TIMEOUT_RETRIES}…")
                     time.sleep(_TIMEOUT_WAIT)
 
+            # A "logged" line follows every "ok"; duplicates are only DEBUG,
+            # so close the story of a QSO that ran into a timeout.
+            if result == "duplicate" and attempt:
+                log.info("HRDLog.net: %s war nach Timeout bereits vorhanden", qso)
+
             if result in ("ok", "duplicate"):
                 consecutive_errors = 0
                 self._note_success(qso)
