@@ -154,6 +154,11 @@ class HrdlogUploadOutput(BaseOutput):
             self._queued.add(key)
             self._queue.put(qso)
 
+    def _enqueue_bulk(self, qso: QSO) -> None:
+        """Queue a stored QSO; these are sent with ``upload_delay`` in between."""
+        qso._live = False   # get_all() returns copies with _live=True
+        self._enqueue(qso)
+
     def _is_uploaded(self, qso: QSO) -> bool:
         key = _qso_key(qso)
         with self._track_lock:
@@ -250,7 +255,7 @@ class HrdlogUploadOutput(BaseOutput):
             self._set_status(SourceStatus.CONNECTING,
                              f"Sync: {len(pending)} QSO(s) ausstehend…")
             for qso in pending:
-                self._enqueue(qso)
+                self._enqueue_bulk(qso)
         except Exception:
             log.exception("HRDLog.net initial sync error")
 
@@ -262,7 +267,7 @@ class HrdlogUploadOutput(BaseOutput):
         all_qsos = self.hub.store.get_all()
         pending  = [q for q in all_qsos if not self._is_uploaded(q)]
         for qso in pending:
-            self._enqueue(qso)
+            self._enqueue_bulk(qso)
         if pending:
             log.info("HRDLog.net: %d QSO(s) zur Warteschlange hinzugefügt",
                      len(pending))

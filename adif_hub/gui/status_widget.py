@@ -441,6 +441,20 @@ class OnlinePanel(QWidget):
             fetch.clicked.connect(on_fetch)
             self._grid.addWidget(fetch, row, self._FETCH_COLUMN)
 
+    def add_hint(self, service: str, text: str) -> None:
+        """Show why the upload of *service* is not available."""
+        row = self._add_row(service)
+        old = self._placeholders.pop((service, "up"))
+        self._grid.removeWidget(old)
+        old.hide()
+        old.deleteLater()
+        hint = QLabel(text)
+        hint.setStyleSheet("color:#d08a20;")
+        hint.setToolTip("Unter Datei → Konfigurieren… ergänzen")
+        dot, _button, time_label = self._COLUMNS["up"]
+        self._placeholders[service, "up"] = hint
+        self._grid.addWidget(hint, row, dot, 1, time_label - dot + 1)
+
     def update_status(self, direction: str, item_id: str,
                       status: SourceStatus, detail: str = "") -> None:
         cell = self._cells.get((direction, item_id))

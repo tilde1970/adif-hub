@@ -152,6 +152,7 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
 
     outputs = []
     out = cfg.get("outputs", {})
+    missing = missing_output_settings(cfg)
 
     a = out.get("adif_file", {})
     if a.get("enabled", True):
@@ -202,13 +203,13 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
         outputs.append(o)
 
     qrzu = out.get("qrz_upload", {})
-    if qrzu.get("enabled", False) and qrzu.get("api_key"):
+    if qrzu.get("enabled", False) and "qrz_upload" not in missing:
         o = QrzUploadOutput(hub, api_key=qrzu["api_key"])
         hub.add_output(o.handle)
         outputs.append(o)
 
     hqth = out.get("hamqth_upload", {})
-    if hqth.get("enabled", False) and hqth.get("username"):
+    if hqth.get("enabled", False) and "hamqth_upload" not in missing:
         o = HamqthUploadOutput(
             hub,
             username=hqth["username"],
@@ -219,7 +220,7 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
         outputs.append(o)
 
     hrdlog = out.get("hrdlog_upload", {})
-    if hrdlog.get("enabled", False) and hrdlog.get("callsign") and hrdlog.get("upload_code"):
+    if hrdlog.get("enabled", False) and "hrdlog_upload" not in missing:
         o = HrdlogUploadOutput(
             hub,
             callsign=hrdlog["callsign"],
@@ -230,6 +231,28 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
         outputs.append(o)
 
     return outputs
+
+
+# Settings an upload output cannot work without: key → hint for the GUI
+_REQUIRED_FIELDS: dict[str, tuple[tuple[str, str], ...]] = {
+    "qrz_upload": (("api_key", "API-Key fehlt"),),
+    "hamqth_upload": (("username", "Benutzername fehlt"),),
+    "hrdlog_upload": (("callsign", "Rufzeichen fehlt"),
+                      ("upload_code", "Upload-Code fehlt")),
+}
+
+
+def missing_output_settings(cfg: dict) -> dict[str, str]:
+    """Enabled outputs that cannot be built: output_id → what is missing."""
+    missing = {}
+    for output_id, fields in _REQUIRED_FIELDS.items():
+        section = cfg.get("outputs", {}).get(output_id, {})
+        if not section.get("enabled", False):
+            continue
+        hints = [hint for key, hint in fields if not section.get(key)]
+        if hints:
+            missing[output_id] = hints[0]
+    return missing
 
 
 def build_sync_server(cfg: dict, hub) -> "PeerSyncServer | None":

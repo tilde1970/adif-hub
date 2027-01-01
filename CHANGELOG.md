@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.18 — 2027-01-01
+
+### Neu
+- Fehlt einem aktivierten Upload eine Angabe (z. B. das Rufzeichen bei HRDLog), steht links ein Hinweis, statt dass der Dienst stillschweigend fehlt.
+
+### Fixes
+- HRDLog: Die „Pause Bulk-Upload“ wirkt jetzt auch beim Erstabgleich.
+
 ## v0.9.17 — 2027-01-01
 
 ### Fixes

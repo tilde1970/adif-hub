@@ -1766,6 +1766,8 @@ class MainWindow(QMainWindow):
 
     def _add_to_panels(self, ui_cfg: dict) -> None:
         """Show all sources/outputs and start the ones enabled in *ui_cfg*."""
+        from ..builder import missing_output_settings
+
         enabled_sources = set(ui_cfg.get("enabled_sources", []))
         enabled_outputs = set(ui_cfg.get("enabled_outputs", []))
         self._start_hint.setVisible(
@@ -1834,6 +1836,9 @@ class MainWindow(QMainWindow):
                 except ValueError:
                     pass
                 output.set_enabled(False)
+
+        for output_id, hint in missing_output_settings(self._config).items():
+            self._online_panel.add_hint(OUTPUT_SERVICES[output_id], hint)
 
     def _preload_store(self) -> None:
         import time as _time
