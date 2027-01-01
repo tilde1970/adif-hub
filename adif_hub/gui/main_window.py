@@ -87,6 +87,20 @@ _SOURCE_BADGE_MAP: dict[str, tuple[str, str]] = {
     "Wavelog":     ("WL", "#1a6a7a"),
     "HamQTH":      ("HQ", "#4a3a7a"),
 }
+_SOURCE_ORDER = {name: i for i, name in enumerate(_SOURCE_BADGE_MAP)}
+
+
+def _sorted_sources(source: str) -> str:
+    """Badges in the same order in every row, as in _SOURCE_BADGE_MAP.
+
+    Radio software first, then logbooks, then online services; sources
+    without a badge of their own (file imports) follow by name.
+    """
+    parts = (s.strip() for s in source.split("+") if s.strip())
+    return "+".join(sorted(
+        parts, key=lambda s: (_SOURCE_ORDER.get(s, len(_SOURCE_ORDER)), s)))
+
+
 _BADGE_H        = 14   # badge height in pixels
 _BADGE_PAD_X    = 4    # horizontal text padding inside badge
 _BADGE_GAP      = 3    # gap between badges
@@ -1902,7 +1916,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Lade… {self._qso_count} QSOs", 1500)
 
     def _cell_text(self, qso: QSO, attr: str) -> str:
-        val = qso._source if attr == "_source" else (
+        val = _sorted_sources(qso._source or "") if attr == "_source" else (
             getattr(qso, attr, "") or qso.extra.get(attr, ""))
         if hasattr(val, "strftime"):
             val = val.strftime("%H:%M:%S") if hasattr(val, "hour") \

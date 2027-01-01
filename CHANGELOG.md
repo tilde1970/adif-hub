@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.21 — 2027-01-01
+
+### Fixes
+- Spalte „Source“: Die Badges stehen in jeder Zeile in derselben Reihenfolge (Radio-Software, Logbücher, Online-Dienste).
+
 ## v0.9.20 — 2027-01-01
 
 ### Neu
