@@ -4,6 +4,9 @@ API docs: https://www.qrz.com/docs/logbook/QRZLogbookAPI.html
 
 Uses ACTION=INSERT to add one QSO at a time.
 Requires a QRZ.com logbook API key (QRZ.com account → Logbook → API Key).
+
+A rejected record stays in the upload overview and is not sent again by
+itself.  Trouble with the key or the server is retried.
 """
 
 from __future__ import annotations
@@ -13,11 +16,12 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import date
 
 from ..core.adif_parser import AdifWriter
 from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO
-from .base import UploadOutput
+from .base import REJECTED, UploadOutput
 
 log = logging.getLogger(__name__)
 
@@ -88,26 +92,36 @@ class QrzUploadOutput(UploadOutput):
             self._set_error(str(exc))
             return False
 
+        return self._handle_response(body, qso)
+
+    def _handle_response(self, body: str, qso: QSO) -> bool:
         result = _parse_response(body)
         status = result.get("RESULT", "").upper()
+        reason = result.get("REASON", "") or body[:200]
+        duplicate = status == "FAIL" and "duplicate" in reason.lower()
 
-        if status == "OK":
-            self._uploaded += 1
-            log.info("QRZ.com: logged %s (LOGID=%s)", qso, result.get("LOGID", "?"))
+        if status == "OK" or duplicate:
+            if duplicate:
+                log.debug("QRZ.com: already there: %s", qso)
+            else:
+                self._uploaded += 1
+                log.info("QRZ.com: logged %s (LOGID=%s)",
+                         qso, result.get("LOGID", "?"))
+            self.hub.post_status(qso, {
+                "qrzcom_qso_upload_status": "Y",
+                "qrzcom_qso_upload_date": date.today().strftime("%Y%m%d")})
             self._set_active(f"{self._uploaded} hochgeladen")
             return True
-        elif status == "AUTH":
+        if status == "AUTH":
             log.error("QRZ.com: Ungültiger API-Key")
             self._set_error("Ungültiger API-Key")
         elif status == "FAIL":
-            reason = result.get("REASON", body[:200])
-            if "duplicate" in reason.lower():
-                log.debug("QRZ.com: duplicate skipped: %s", qso)
-                self._set_active(f"{self._uploaded} hochgeladen")
-            else:
-                log.error("QRZ.com upload failed: %s", reason)
+            log.error("QRZ.com upload of %s failed: %s", qso.call, reason)
+            # a problem with the key is not the fault of this record
+            if "api key" in reason.lower() or "auth" in reason.lower():
                 self._set_error(reason[:100])
-            return True   # rejected for good — retrying would not help
+            else:
+                self._set_error(f"{REJECTED}{reason}"[:120])
         else:
             log.warning("QRZ.com: unexpected response: %s", body[:200])
             self._set_error(body[:100])

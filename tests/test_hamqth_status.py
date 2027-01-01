@@ -67,3 +67,42 @@ def test_sync_uploads_nothing_without_a_log(monkeypatch, hub):
     out._enqueue = queued.append
     out._sync()
     assert queued == []
+
+
+def test_a_rejected_qso_stays_in_the_overview(monkeypatch, hub):  # noqa: F811
+    monkeypatch.setattr(hamqth_upload, "_DELAY_S", 0)
+    answer = {"status": 400, "body": b"Unknown band"}
+
+    def urlopen(*_a, **_kw):
+        response = io.BytesIO(answer["body"])
+        response.status = answer["status"]
+        return response
+
+    monkeypatch.setattr(hamqth_upload.urllib.request, "urlopen", urlopen)
+    hub.store.insert_or_merge(_qso("DL1AAA", _source="QLog"))
+    out = hamqth_upload.HamqthUploadOutput(hub, "user", "pw", "DL4YM")
+    qso = hub.store.get_all()[0]
+    qso._live = True
+    out.handle(qso)
+    assert _wait(lambda: not out._queued), "not processed"
+
+    (waiting, reason), = out.waiting()
+    assert waiting.call == "DL1AAA"
+    assert reason.startswith("Abgelehnt: Unknown band")
+
+    # neither the retry timer nor the comparison sends it again
+    queued = []
+    enqueue, out._enqueue = out._enqueue, queued.append
+    out._verify = lambda q, with_mode: {"log": True, "found": False}
+    out._requeue_pending()
+    out._sync()
+    assert queued == []
+    assert out.waiting()[0][1].startswith("Abgelehnt")
+
+    # the user can
+    out._enqueue = enqueue
+    answer.update(status=200, body=b"QSO saved")
+    out.retry()
+    assert _wait(lambda: not out.waiting())
+    assert _wait(
+        lambda: hub.store.get_all()[0].hamqth_qso_upload_status == "Y")

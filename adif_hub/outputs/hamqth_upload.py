@@ -38,7 +38,7 @@ from ..core.hub import AdifHub, SourceStatus
 from ..core.adif_modes import tracking_mode
 from ..core.qso import QSO
 from ..core.merge_rules import _source_tier
-from .base import UploadOutput
+from .base import REJECTED, UploadOutput
 
 log = logging.getLogger(__name__)
 
@@ -242,7 +242,9 @@ class HamqthUploadOutput(UploadOutput):
 
         # HamQTH signals the result via the HTTP status code with a
         # plain-text message in the body — not XML/JSON.
+        done = False
         if http_status == 200:
+            done = True
             self._uploaded += 1
             log.info("HamQTH: logged %s", qso)
             self._mark_uploaded(qso)
@@ -252,15 +254,16 @@ class HamqthUploadOutput(UploadOutput):
             self._set_error(f"Auth-Fehler: {body[:100]}")
         elif http_status == 400:
             if "duplicate" in body.lower() or "already exist" in body.lower():
+                done = True
                 log.debug("HamQTH: duplicate skipped: %s", qso)
                 self._mark_uploaded(qso)
                 self._set_active(f"{self._uploaded} hochgeladen")
             else:
                 log.warning("HamQTH: QSO abgelehnt: %s", body)
                 self._remember(qso, "rejected")
-                self._set_error(f"Abgelehnt: {body[:100]}")
+                self._set_error(f"{REJECTED}{body[:100]}")
         else:
             log.error("HamQTH upload failed (HTTP %d): %s", http_status, body)
             self._set_error(f"HTTP {http_status}: {body[:100]}")
-        # 200 = saved, 400 = rejected for good; anything else is retried.
-        return http_status in (200, 400)
+        # A rejected record waits for the user, anything else is retried.
+        return done

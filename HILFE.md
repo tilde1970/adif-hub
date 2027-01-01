@@ -401,7 +401,7 @@ Weist eQSL die Anmeldung ab, wird nichts mehr gesendet, bis Passwort geändert o
 
 ### Wartende Uploads
 
-**Werkzeuge → Wartende Uploads** zeigt, was noch nicht übertragen wurde, mit dem Grund. *Erneut versuchen* gilt für die markierten Zeilen, ohne Markierung für alle. LoTW, QRZ.com, HamQTH und eQSL merken sich offene Uploads über den Neustart hinaus; bei Wavelog und HRDLog erscheinen nur Fehlschläge seit dem Programmstart. Von einem Dienst endgültig abgelehnte QSOs werden nicht erneut versucht und erscheinen nicht.
+**Werkzeuge → Wartende Uploads** zeigt, was noch nicht übertragen wurde, mit dem Grund. *Erneut versuchen* gilt für die markierten Zeilen, ohne Markierung für alle. LoTW, QRZ.com, HamQTH und eQSL merken sich offene Uploads über den Neustart hinaus; bei Wavelog und HRDLog erscheinen nur Fehlschläge seit dem Programmstart. Lehnt eQSL, QRZ.com oder HamQTH ein QSO ab, bleibt es mit dem Grund („Abgelehnt: …“) in der Liste und wird erst auf *Erneut versuchen* wieder gesendet. Bei den übrigen Diensten erscheinen endgültig abgelehnte QSOs unter Umständen nicht.
 
 ### Sicherung und Neuaufbau
 

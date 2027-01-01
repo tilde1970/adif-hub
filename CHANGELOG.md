@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.9.35 — 2027-01-01
+
+### Fixes
+- Von QRZ.com oder HamQTH abgelehnte QSOs verschwinden nicht mehr aus **Werkzeuge → Wartende Uploads**. Sie bleiben dort mit dem Grund und werden erst auf „Erneut versuchen“ wieder gesendet.
+- Nach einem erfolgreichen QRZ.com-Upload wird der Upload-Status gesetzt.
+
+### Achtung
+- Vor diesem Update abgelehnte QSOs erscheinen nicht nachträglich in der Liste.
+
 ## v0.9.34 — 2027-01-01
 
 ### Fixes
