@@ -188,6 +188,8 @@ Die **Source**-Spalte zeigt für jedes QSO farbige Mini-Badges, die alle Quellen
 | `LT` 🟠 | LoTW | ARRL Logbook of the World |
 | `EQ` 🟡 | eQSL | eQSL.cc |
 | `QR` 🔴 | QRZ.com | QRZ.com Logbuch |
+| `WL` | Wavelog | Wavelog-Logbuch |
+| `HQ` 🟣 | HamQTH | QSO liegt bei HamQTH (hochgeladen oder dort gefunden; HamQTH kann nicht abgerufen werden) |
 
 Grüne Badges = Tier-1 (Radio-Software), Blaue = Tier-2 (Logbuch-Programme), Warme Farben = Tier-3 (Online-Dienste).
 

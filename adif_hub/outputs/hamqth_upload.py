@@ -120,11 +120,12 @@ class HamqthUploadOutput(UploadOutput):
                 "SELECT state, day FROM known WHERE key=?",
                 (_track_key(qso),)).fetchone()
 
-    def _set_uploaded(self, qso: QSO, day: str = "", source: str = "") -> None:
+    def _set_uploaded(self, qso: QSO, day: str = "") -> None:
+        """Set the status and the HamQTH source badge: HamQTH has this QSO."""
         fields = {"hamqth_qso_upload_status": "Y"}
         if day:
             fields["hamqth_qso_upload_date"] = day
-        self.hub.post_status(qso, fields, source=source)
+        self.hub.post_status(qso, fields, source="HamQTH")
 
     def _mark_uploaded(self, qso: QSO) -> None:
         self._remember(qso, "uploaded")
@@ -165,14 +166,16 @@ class HamqthUploadOutput(UploadOutput):
             if not self._enabled:
                 return
             known = self._known(qso)
+            marked = qso.hamqth_qso_upload_status == "Y"
+            badged = "HamQTH" in (qso._source or "").split("+")
             if known:
                 state, day = known
-                if state != "rejected" and qso.hamqth_qso_upload_status != "Y":
-                    found = state == "found"
-                    self._set_uploaded(qso, "" if found else day,
-                                       source="HamQTH" if found else "")
+                if state != "rejected" and not (marked and badged):
+                    self._set_uploaded(qso, "" if marked or state == "found" else day)
                 continue
-            if qso.hamqth_qso_upload_status == "Y":
+            if marked:
+                if not badged:
+                    self._set_uploaded(qso)
                 continue
             # The mode only matters if there are several QSOs to tell apart;
             # logs do not all name it alike.
@@ -193,7 +196,7 @@ class HamqthUploadOutput(UploadOutput):
                 return
             if answer.get("found"):
                 self._remember(qso, "found")
-                self._set_uploaded(qso, source="HamQTH")
+                self._set_uploaded(qso)
             elif _source_tier(qso._source or "") == 3:
                 # Only known to online services (band or call may be wrong):
                 # not ours to copy.  Drop what an earlier version queued.

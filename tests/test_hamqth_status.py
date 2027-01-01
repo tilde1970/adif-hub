@@ -23,6 +23,7 @@ def test_accepted_qso_gets_upload_status(monkeypatch, hub, status, body):
     out = hamqth_upload.HamqthUploadOutput(hub, "user", "pw", "DL4YM")
     assert out._post(_qso("DL1AAA"))
     assert _wait(lambda: hub.store.get_all()[0].hamqth_qso_upload_status == "Y")
+    assert "HamQTH" in hub.store.get_all()[0]._source.split("+")
 
 
 def test_sync_marks_found_and_queues_missing(monkeypatch, hub):
