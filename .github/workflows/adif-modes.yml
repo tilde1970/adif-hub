@@ -1,0 +1,39 @@
+name: ADIF modes
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"   # Mondays
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Compare with the current ADIF specification
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rc=0
+          python tools/update_adif_modes.py --check > diff.txt || rc=$?
+          cat diff.txt
+          # 2 = specification not readable: let the run fail
+          [ "$rc" = 1 ] || exit "$rc"
+          title="ADIF-Modes haben sich geändert"
+          open=$(gh issue list --state open --search "$title in:title" --json number -q length)
+          if [ "$open" = 0 ]; then
+            { echo "Aktualisieren mit \`python tools/update_adif_modes.py\`, Diff prüfen, Tests laufen lassen."
+              echo; echo '```diff'; cat diff.txt; echo '```'; } > body.md
+            gh issue create --title "$title" --body-file body.md
+          fi

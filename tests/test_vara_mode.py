@@ -34,7 +34,7 @@ def test_stored_twins_are_merged_once(tmp_path):
     store.insert_or_merge(_qso("VARA HF", source="QRZ.com"))
     store.insert_or_merge(_qso("DYNAMIC", "VARA HF", seconds=27))
     assert len(store.get_all()) == 2
-    store._conn.execute("PRAGMA user_version = 3")
+    store._conn.execute("DELETE FROM meta")
     store._conn.commit()
     store.close()
 

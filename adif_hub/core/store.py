@@ -19,7 +19,7 @@ from dataclasses import fields as dc_fields
 from datetime import date, time, datetime, timedelta
 from pathlib import Path
 
-from .adif_modes import to_hub
+from .adif_modes import ADIF_VERSION, to_hub
 from .qso import QSO
 
 log = logging.getLogger(__name__)
@@ -1303,12 +1303,16 @@ class QsoStore:
             self._conn.commit()
 
     def _migrate_submodes(self) -> None:
-        """One-time: one spelling per mode (see adif_modes.to_hub).
+        """Once per ADIF version: one spelling per mode (adif_modes.to_hub).
 
         Merges rows with their twins from services that spell it differently.
         """
         with self._lock:
-            if self._conn.execute("PRAGMA user_version").fetchone()[0] >= 4:
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+            done = self._conn.execute(
+                "SELECT value FROM meta WHERE key='adif_modes'").fetchone()
+            if done and done[0] == ADIF_VERSION:
                 return
             changed = []
             for row in self._conn.execute(
@@ -1354,7 +1358,9 @@ class QsoStore:
                 if new != (mode or ""):
                     self._conn.execute(
                         "UPDATE deleted SET mode=? WHERE mode=?", (new, mode))
-            self._conn.execute("PRAGMA user_version = 4")
+            self._conn.execute(
+                "INSERT OR REPLACE INTO meta VALUES ('adif_modes', ?)",
+                (ADIF_VERSION,))
             self._conn.commit()
             self._invalidate_read_cache()
             if removed:
