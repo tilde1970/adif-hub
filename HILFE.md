@@ -191,6 +191,8 @@ Die **Source**-Spalte zeigt für jedes QSO farbige Mini-Badges, die alle Quellen
 | `WL` | Wavelog | Wavelog-Logbuch |
 | `HQ` 🟣 | HamQTH | QSO liegt bei HamQTH (hochgeladen oder dort gefunden; HamQTH kann nicht abgerufen werden) |
 
+QSOs, die nur Online-Dienste kennen, werden nicht zu HRDLog hochgeladen. Fehlt online nur ein Rufzeichen-Zusatz (`/P`, `OE/` …), wird der Eintrag mit dem lokalen zusammengeführt; es gilt das Rufzeichen aus dem lokalen Log.
+
 Grüne Badges = Tier-1 (Radio-Software), Blaue = Tier-2 (Logbuch-Programme), Warme Farben = Tier-3 (Online-Dienste).
 
 Hovern über eine Source-Zelle zeigt den vollständigen Quelltext als Tooltip.

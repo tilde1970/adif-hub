@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.9.20 — 2027-01-01
+
+### Neu
+- Die ADIF-Mode-Tabelle lässt sich mit `tools/update_adif_modes.py` aktualisieren; ein wöchentlicher Job meldet Änderungen, und gespeicherte QSOs werden bei neuer Tabelle erneut angeglichen.
+
+### Fixes
+- HRDLog: QSOs, die nur Online-Dienste kennen, werden nicht mehr hochgeladen.
+- Fehlt bei einem Online-Eintrag nur ein Rufzeichen-Zusatz (`/P`, `OE/` …), wird er mit dem lokalen zusammengeführt; es gilt das lokale Rufzeichen. Vorhandene Doppel werden beim Start bereinigt.
+- Bandangaben wie `80M` werden einheitlich als `80m` geführt.
+- Ein QSO, das zuerst online bekannt war und später aus einem lokalen Log gelesen wird, erhält die lokale Quelle.
+
 ## v0.9.19 — 2027-01-01
 
 ### Fixes

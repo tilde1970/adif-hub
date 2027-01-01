@@ -40,6 +40,7 @@ from pathlib import Path
 
 from ..core.adif_parser import AdifWriter
 from ..core.hub import AdifHub, SourceStatus
+from ..core.store import _source_tier
 from ..core.adif_modes import tracking_mode
 from ..core.qso import QSO
 from .base import BaseOutput
@@ -168,6 +169,11 @@ class HrdlogUploadOutput(BaseOutput):
             ).fetchone()
         return row is not None
 
+    def _wanted(self, qso: QSO) -> bool:
+        """Still to be uploaded?  Never what only online services know: that
+        can be a listener report or a wrong call, not a logged contact."""
+        return _source_tier(qso._source or "") < 3 and not self._is_uploaded(qso)
+
     def _mark_uploaded(self, qso: QSO) -> None:
         key = _qso_key(qso)
         with self._track_lock:
@@ -246,7 +252,7 @@ class HrdlogUploadOutput(BaseOutput):
                 return
             self._seed_tracking_db_from_store()
             all_qsos = self.hub.store.get_all()
-            pending  = [q for q in all_qsos if not self._is_uploaded(q)]
+            pending  = [q for q in all_qsos if self._wanted(q)]
             if not pending:
                 log.info("HRDLog.net initial sync: alle QSOs bereits hochgeladen")
                 self._set_active(f"{self._uploaded} hochgeladen")
@@ -266,7 +272,7 @@ class HrdlogUploadOutput(BaseOutput):
         Safe to call at any time (e.g. from the GUI Tools menu).
         """
         all_qsos = self.hub.store.get_all()
-        pending  = [q for q in all_qsos if not self._is_uploaded(q)]
+        pending  = [q for q in all_qsos if self._wanted(q)]
         for qso in pending:
             self._enqueue_bulk(qso)
         if pending:
@@ -283,8 +289,8 @@ class HrdlogUploadOutput(BaseOutput):
     def handle(self, qso: QSO) -> None:
         if not (qso._live or qso._catchup):
             return
-        if self._is_uploaded(qso):
-            log.debug("HRDLog.net: already uploaded, skipping: %s", qso)
+        if not self._wanted(qso):
+            log.debug("HRDLog.net: uploaded already or online only: %s", qso)
             return
         self._enqueue(qso)
 

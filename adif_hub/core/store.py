@@ -286,6 +286,36 @@ def _same_exchange(a: dict, b: dict) -> bool:
     return not _separate_contacts(a, b)
 
 
+def _base_call(call: str | None) -> str:
+    """The call without portable prefix or suffix: OE/SQ5TDW/P → SQ5TDW."""
+    return max((call or "").upper().split("/"), key=len)
+
+
+def _call_variant(a: dict, b: dict) -> bool:
+    """One contact whose call lacks (or has another) prefix or suffix online.
+
+    Holds if exactly one side is known only to online services, and base call,
+    band and mode agree.  The time window is the caller's job.
+    """
+    return (_online_only(a.get("_source")) != _online_only(b.get("_source"))
+            and (a.get("call") or "").upper() != (b.get("call") or "").upper()
+            and _base_call(a.get("call")) == _base_call(b.get("call"))
+            and (a.get("band") or "").lower() == (b.get("band") or "").lower()
+            and _mode_key(a.get("mode")) == _mode_key(b.get("mode"))
+            and not _separate_contacts(a, b))
+
+
+def _adopt_logged_call(existing: dict, incoming: "QSO") -> bool:
+    """The call of the local log counts, not the one of an online service."""
+    old = (existing.get("call") or "").upper()
+    if (not _online_only(existing.get("_source")) or _online_only(incoming._source)
+            or old == incoming.call.upper()
+            or _base_call(old) != _base_call(incoming.call)):
+        return False
+    existing["call"] = incoming.call
+    return True
+
+
 def _closest_match(rows, qso: "QSO") -> dict | None:
     """The row nearest in time that can be the same contact as *qso*."""
     wanted = _qso_to_row(qso)
@@ -300,12 +330,18 @@ def _fill_from_catchup(existing: dict, incoming: QSO) -> bool:
     values are otherwise never replaced, because the log may be outdated.
     Returns True if *existing* was changed.
     """
-    changed = _prefer_ft4(existing, existing.get("mode"), incoming.mode)
+    changed = _adopt_logged_call(existing, incoming)
+    changed = _prefer_ft4(existing, existing.get("mode"), incoming.mode) or changed
+    # it is in a log after all, no longer known to online services only
+    logged = (_online_only(existing.get("_source"))
+              and not _online_only(incoming._source))
     # the log knows the mode better than the service the record came from
     if (_online_only(existing.get("_source")) and not _online_only(incoming._source)
             and incoming.mode and incoming.mode.upper() not in _GENERIC_MODES
             and _mode_key(incoming.mode) != _mode_key(existing.get("mode"))):
         existing["mode"], existing["submode"] = incoming.mode, incoming.submode or None
+        changed = True
+    if logged:
         existing["_source"] = "+".join(filter(None, (
             existing.get("_source"), incoming._source)))
         changed = True
@@ -343,7 +379,7 @@ def _merge_into(existing: dict, incoming: QSO,
       5. _from_update      → any non-empty value overwrites (explicit user edit)
       6. Everything else   → fill if existing is empty
     """
-    changed = False
+    changed = _adopt_logged_call(existing, incoming)
 
     # Core identity fields — never overwritten by any automatic merge.
     # Note: "mode" is intentionally absent; it is handled by _PRIORITY_FIELDS.
@@ -646,6 +682,7 @@ class QsoStore:
         self._migrate_mfsk16()
         self._migrate_qsl_dates()
         self._migrate_submodes()
+        self._migrate_calls_and_bands()
         with self._lock:
             self._conn.execute(
                 "CREATE TABLE IF NOT EXISTS deleted "
@@ -1160,6 +1197,7 @@ class QsoStore:
             for row_id, row in to_update.items():
                 self._update(row_id, row)
             removed += self._merge_wrong_modes()
+            removed += self._merge_call_variants()
 
             self._conn.commit()
             self._invalidate_read_cache()
@@ -1185,6 +1223,32 @@ class QsoStore:
             matches = [dict(r) for r in candidates
                        if self._within_window(dict(r), stray)
                        and _same_exchange(dict(r), stray)]
+            if not matches:
+                continue
+            keep = min(matches, key=lambda r: _seconds_apart(r, stray))
+            merged, _ = _merge_into(keep, _row_to_qso(stray), 3,
+                                    int(keep.get("_priority") or _DEFAULT_TIER))
+            self._conn.execute("DELETE FROM qsos WHERE id=?", (row_id,))
+            self._update(keep["id"], merged)
+            removed += 1
+        return removed
+
+    def _merge_call_variants(self) -> int:
+        """Merge online-only rows that differ from a logged contact in the
+        portable prefix or suffix of the call only.  Caller holds _lock.
+        """
+        removed = 0
+        rows = self._conn.execute(
+            "SELECT id, _source FROM qsos WHERE time_on IS NOT NULL").fetchall()
+        for row_id in [r["id"] for r in rows if _online_only(r["_source"])]:
+            stray = dict(self._conn.execute(
+                "SELECT * FROM qsos WHERE id=?", (row_id,)).fetchone())
+            matches = [dict(r) for r in self._conn.execute(
+                "SELECT * FROM qsos WHERE id != ? AND qso_date = ? "
+                "AND time_on IS NOT NULL AND INSTR(UPPER(call), ?) > 0",
+                (row_id, stray["qso_date"], _base_call(stray["call"])))]
+            matches = [m for m in matches
+                       if self._within_window(m, stray) and _call_variant(m, stray)]
             if not matches:
                 continue
             keep = min(matches, key=lambda r: _seconds_apart(r, stray))
@@ -1367,6 +1431,22 @@ class QsoStore:
                 log.info("Store: %d doppelte Zeile(n) nach Mode-Angleich "
                          "zusammengeführt", removed)
 
+    def _migrate_calls_and_bands(self) -> None:
+        """One-time: bands in lower case, call variants of online services merged."""
+        with self._lock:
+            if self._conn.execute(
+                    "SELECT 1 FROM meta WHERE key='call_variants'").fetchone():
+                return
+            self._conn.execute(
+                "UPDATE qsos SET band = LOWER(band) WHERE band != LOWER(band)")
+            removed = self._merge_call_variants()
+            self._conn.execute("INSERT INTO meta VALUES ('call_variants', '1')")
+            self._conn.commit()
+            self._invalidate_read_cache()
+            if removed:
+                log.info("Store: %d doppelte Zeile(n) mit abweichendem "
+                         "Rufzeichen-Zusatz zusammengeführt", removed)
+
     def _migrate_source_names(self) -> None:
         """Normalise legacy filename-based _source values to proper labels.
 
@@ -1488,6 +1568,13 @@ class QsoStore:
                 (qso.call,) + band_params + time_params).fetchall()
             match = _closest_match(
                 [r for r in others if _same_exchange(dict(r), wanted)], qso)
+            if match is None:
+                others = self._conn.execute(
+                    f"""SELECT * FROM qsos WHERE INSTR(UPPER(call), ?) > 0
+                        {band_clause} AND ({time_clause})""",
+                    (_base_call(qso.call),) + band_params + time_params).fetchall()
+                match = _closest_match(
+                    [r for r in others if _call_variant(dict(r), wanted)], qso)
         return (match["id"], match) if match else None
 
     def _insert(self, qso: QSO, tier: int = _DEFAULT_TIER) -> None:

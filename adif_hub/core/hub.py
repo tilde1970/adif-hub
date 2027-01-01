@@ -37,6 +37,7 @@ def _normalize_mode(qso: QSO) -> None:
     # One spelling per mode: DYNAMIC + VARA HF → VARA HF, USB → SSB + USB,
     # PSK31 → PSK + PSK31.
     qso.mode, qso.submode = to_hub(qso.mode, qso.submode)
+    qso.band = qso.band.lower()      # services send "80M"
 
     canonical = _MODE_ALIASES.get(qso.mode.upper())
     if canonical:
