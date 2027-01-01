@@ -1452,6 +1452,7 @@ class MainWindow(QMainWindow):
         self._set_header_labels()
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._table.itemDoubleClicked.connect(self._on_show_card)
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         # Selected rows must not turn the labels bold (and too wide).
         self._table.horizontalHeader().setHighlightSections(False)
@@ -2174,6 +2175,17 @@ class MainWindow(QMainWindow):
             self._search_timer.start()
         else:
             self._count_label.setText(f"{self._qso_count} QSOs")
+
+    def _on_show_card(self, item: QTableWidgetItem) -> None:
+        """Double click: the essentials of this QSO on one card."""
+        from .qso_card import QsoCard
+
+        first = self._table.item(item.row(), 0)
+        qso = first.data(Qt.ItemDataRole.UserRole) if first else None
+        if qso is None:
+            return
+        sources = [s for s in _badge_sources(qso).split("+") if s]
+        QsoCard(qso, sources, parent=self).exec()
 
     def _on_table_context_menu(self, pos) -> None:
         """Right-click context menu on the QSO table."""

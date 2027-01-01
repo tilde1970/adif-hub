@@ -174,6 +174,10 @@ Welche Spalten angezeigt werden, ist über **Ansicht → Spalten auswählen…**
 
 Spalten sind per Drag & Drop im Tabellenkopf umsortierbar. Breiten werden automatisch gespeichert; schmaler als ihre Überschrift lässt sich eine Spalte nicht ziehen.
 
+### QSO-Karte
+
+Ein **Doppelklick** auf eine Zeile zeigt das QSO kompakt auf einer Karte: Rufzeichen, Name und QTH, Zeit, Band, Mode, Rapporte, Locator mit Entfernung und Richtung, Bestätigungen und wo das QSO liegt. Leere Angaben werden weggelassen. `Esc` schließt die Karte.
+
 ### Sortierung
 
 Klick auf den Spaltenkopf sortiert auf- oder absteigend. Standard: nach Datum absteigend (neueste oben). Die Sortierung nach der Datumsspalte berücksichtigt automatisch die Uhrzeit als sekundäres Sortierkriterium.

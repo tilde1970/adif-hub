@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.31 — 2027-01-01
+
+### Neu
+- Doppelklick auf ein QSO zeigt eine kompakte Karte mit den wichtigsten Daten, Entfernung und Richtung, Bestätigungen und Fundorten.
+
 ## v0.9.30 — 2027-01-01
 
 ### Fixes

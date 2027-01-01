@@ -131,3 +131,14 @@ def test_column_change_keeps_the_rows(window):
         [a for _, a in window._active_cols].index("call"))
     window._rebuild_columns()
     assert window._table.rowCount() == 2
+
+
+def test_double_click_opens_the_card(window, monkeypatch):
+    from adif_hub.gui.qso_card import QsoCard
+
+    window._insert_rows([_qso("DL1AAA", 1)])
+    opened = []
+    monkeypatch.setattr(QsoCard, "exec",
+                        lambda card: opened.append(card.windowTitle()))
+    window._table.itemDoubleClicked.emit(window._table.item(0, 3))
+    assert opened == ["QSO mit DL1AAA"]
