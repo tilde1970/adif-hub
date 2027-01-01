@@ -225,6 +225,8 @@ class QSO:
     _db_id: int | None = field(default=None, repr=False, compare=False)
     # The record as the logbook had it before an edit (to follow a changed call)
     _previous: "QSO | None" = field(default=None, repr=False, compare=False)
+    # The logbook's own id of the record, to recognise it after a restart
+    _origin: str = field(default="", repr=False, compare=False)
     # Number of times this record was merged from additional sources (0 = seen once)
     _merged: int = field(default=0, repr=False, compare=False)
 

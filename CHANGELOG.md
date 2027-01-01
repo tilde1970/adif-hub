@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.9.34 — 2027-01-01
+
+### Fixes
+- Wird in QLog Mode, eigenes Rufzeichen, eigener Locator, Satellit oder Ausbreitungsart korrigiert, ändert der Hub das vorhandene QSO, statt ein zweites anzulegen.
+- Korrekturen in QLog werden auch erkannt, wenn der Hub währenddessen geschlossen war.
+- Ein neuer Kontakt, dem QLog die Nummer eines gelöschten gibt, überschreibt nicht mehr den alten.
+
+### Achtung
+- Vor diesem Update vorgenommene Korrekturen werden nicht nachträglich erkannt; vorhandene Doppel bitte von Hand löschen.
+- Eine bereits hochgeladene falsche Fassung bleibt beim Online-Dienst stehen; die korrigierte wird nicht automatisch neu gesendet.
+
 ## v0.9.33 — 2027-01-01
 
 ### Fixes

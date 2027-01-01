@@ -12,6 +12,7 @@ Exception: QSL/upload status fields always take the latest non-empty value.
 from __future__ import annotations
 
 import copy
+import json
 import logging
 import sqlite3
 import threading
@@ -44,6 +45,11 @@ from .store_maintenance import (
 )
 
 log = logging.getLogger(__name__)
+
+# What identifies a contact; remembered per contact of a local log
+_ORIGIN_FIELDS = (
+    "call", "band", "mode", "submode", "qso_date", "time_on",
+    "station_callsign", "my_gridsquare", "sat_name", "prop_mode")
 
 _DB_VERSION = 1
 
@@ -256,6 +262,11 @@ class QsoStore(StoreMaintenance):
             self._conn.execute(
                 "CREATE TABLE IF NOT EXISTS history "
                 "(source TEXT PRIMARY KEY, complete INTEGER)")
+            # local logs: each contact as it was when last processed
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS origins "
+                "(source TEXT, origin TEXT, data TEXT, "
+                "PRIMARY KEY (source, origin))")
             self._conn.commit()
 
     # ------------------------------------------------------------------
@@ -271,14 +282,25 @@ class QsoStore(StoreMaintenance):
             'merged'    — existing record updated with new fields
             'duplicate' — exact duplicate, nothing changed
         """
+        moved = False
+        if qso.call and qso._previous is not None:
+            with self._lock:
+                moved = self._follow_edit(qso._previous, qso)
+        stored, action = self._insert_or_merge(qso)
+        if qso._origin:
+            # only now: an edit that was not processed is found again
+            self._remember_origin(qso)
+        if moved and action == "duplicate":
+            action = "merged"
+        return stored, action
+
+    def _insert_or_merge(self, qso: QSO) -> tuple[QSO, str]:
         if not qso.call:
             return qso, "skipped"
 
         incoming_tier = _source_tier(qso._source or "")
 
         with self._lock:
-            if qso._previous is not None:
-                self._follow_edit(qso._previous, qso)
             duplicate = self._find_duplicate(qso)
             if duplicate is None:
                 if self._was_deleted(qso):
@@ -313,22 +335,59 @@ class QsoStore(StoreMaintenance):
                 ).fetchone()
             ), "duplicate"
 
-    def _follow_edit(self, previous: QSO, qso: QSO) -> None:
-        """Move the record along when call, band or time were corrected.
+    def _follow_edit(self, previous: QSO, qso: QSO) -> bool:
+        """Move the record along when the logbook corrected what identifies it.
 
-        Caller holds _lock.
+        Caller holds _lock.  Returns True if the record was changed.
         """
         old, new = _qso_to_row(previous), _qso_to_row(qso)
-        names = ("call", "band", "qso_date", "time_on")
-        changes = {n: new.get(n) for n in names
-                   if new.get(n) and new.get(n) != old.get(n)}
+        changes = {n: new[n] for n in ("call", "band", "qso_date", "time_on")
+                   if new[n] and new[n] != old[n]}
+        # these may also have been removed
+        changes.update({n: new[n] for n in (
+            "station_callsign", "my_gridsquare", "sat_name", "prop_mode")
+            if new[n] != old[n]})
+        if new["mode"] and (new["mode"], new["submode"]) != (old["mode"],
+                                                            old["submode"]):
+            changes.update(mode=new["mode"], submode=new["submode"])
         if not changes:
-            return
+            return False
         found = self._find_duplicate(previous)
         if found is None:
-            return
-        self._remember_deleted(found[1])   # the wrong entry must not return
-        self._write_columns(found[0], changes)
+            return False
+        row_id, row = found
+        if self._deleted_key(row) != self._deleted_key({**row, **changes}):
+            self._remember_deleted(row)    # the wrong entry must not return
+        self._write_columns(row_id, changes)
+        return True
+
+    def _remember_origin(self, qso: QSO) -> None:
+        row = _qso_to_row(qso)
+        data = json.dumps({n: row[n] for n in _ORIGIN_FIELDS if row[n]},
+                          sort_keys=True)
+        key = (qso._source, qso._origin)
+        with self._lock:
+            known = self._conn.execute(
+                "SELECT data FROM origins WHERE source=? AND origin=?",
+                key).fetchone()
+            if known is None or known[0] != data:
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO origins VALUES (?,?,?)",
+                    (*key, data))
+                self._conn.commit()
+
+    def origins(self, source: str) -> dict[str, QSO]:
+        """The contacts of log *source* as last processed, by their id there."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT origin, data FROM origins WHERE source=?",
+                (source,)).fetchall()
+        result = {}
+        for origin, data in rows:
+            qso = _row_to_qso(json.loads(data))
+            qso._source = source
+            result[origin] = qso
+        return result
 
     def _remember_deleted(self, row: dict) -> None:
         """Note a removed contact so a re-read log does not bring it back."""
@@ -694,6 +753,7 @@ class QsoStore(StoreMaintenance):
             self._conn.execute("DELETE FROM qsos")
             self._conn.execute("DELETE FROM deleted")
             self._conn.execute("DELETE FROM history")
+            self._conn.execute("DELETE FROM origins")
             self._conn.execute("DELETE FROM sqlite_sequence WHERE name='qsos'")
             self._conn.commit()
             self._invalidate_read_cache()

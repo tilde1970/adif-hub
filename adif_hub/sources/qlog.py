@@ -125,6 +125,17 @@ def _row_hash(row: sqlite3.Row) -> str:
     return hashlib.md5(raw.encode(), usedforsecurity=False).hexdigest()
 
 
+def _same_contact(before: QSO, now: QSO) -> bool:
+    """False if a contact id now holds another QSO.
+
+    QLog gives the id of a deleted last contact to the next one logged.
+    """
+    if (before.call or "").upper() == (now.call or "").upper():
+        return True
+    one, two = before.datetime_on, now.datetime_on
+    return bool(one and two) and abs((two - one).total_seconds()) <= 600
+
+
 class QlogSource(BaseSource):
     """Polls QLog's SQLite DB for new contacts and field-level edits.
 
@@ -212,11 +223,16 @@ class QlogSource(BaseSource):
             # Hash changed → genuine field edit in QLog
             self._hashes[cid] = new_hash
             qso = _row_to_qso(row)
-            qso._live = False
-            qso._from_update = True
-            qso._previous = self._known.get(cid)
+            qso._origin = str(cid)
+            before = self._known.get(cid)
             self._known[cid] = _row_to_qso(row)
-            log.info("QLog Feldaktualisierung: %s", qso)
+            if before is not None and not _same_contact(before, qso):
+                log.info("QLog QSO (neu unter alter Nummer): %s", qso)
+            else:
+                qso._live = False
+                qso._from_update = True
+                qso._previous = before
+                log.info("QLog Feldaktualisierung: %s", qso)
             self.hub.post(qso)
             updates += 1
         return updates
@@ -259,6 +275,7 @@ class QlogSource(BaseSource):
                                          "Lade History…")
                         self._begin_loading()
                         try:
+                            saved = self.hub.store.origins("QLog")
                             cur = conn.execute(_QUERY_NEW, (0,))
                             count = 0
                             for row in cur:
@@ -272,6 +289,11 @@ class QlogSource(BaseSource):
                                 qso = _row_to_qso(row)
                                 qso._live = False
                                 qso._catchup = known
+                                qso._origin = str(cid)
+                                before = saved.get(qso._origin)
+                                if before and _same_contact(before, qso):
+                                    # corrected while the Hub was closed?
+                                    qso._previous = before
                                 self.hub.post(qso)
                                 count += 1
                             if self._active:
@@ -294,6 +316,7 @@ class QlogSource(BaseSource):
                             self._hashes[cid] = _row_hash(row)
                             self._known[cid] = _row_to_qso(row)
                             qso = _row_to_qso(row)
+                            qso._origin = str(cid)
                             log.info("QLog QSO (live): %s", qso)
                             self.hub.post(qso)
 
