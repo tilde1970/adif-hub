@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.33 — 2027-01-01
+
+### Fixes
+- Bei aktiver Suche trafen Löschen und Rechtsklick-Aktionen auch ausgeblendete QSOs (seit v0.9.32). Bitte aktualisieren. Versehentlich Gelöschtes: **Werkzeuge → Gelöschte QSOs wiederherstellen**.
+
 ## v0.9.32 — 2027-01-01
 
 ### Schneller

@@ -180,3 +180,15 @@ def test_removing_rows_in_several_blocks(window):
     for qso in model.records():
         assert model.record(model.row_of(qso)) is qso
     assert all(model.find(q) is None for q in gone)
+
+
+def test_hidden_rows_are_never_acted_on(window):
+    """Select all while searching must leave the filtered-out QSOs alone."""
+    window._insert_rows([_qso("AA1A", 1), _qso("BB1B", 2, "40m"),
+                         _qso("CC1C", 3)])
+    window._search_text = "band:40m"
+    window._apply_search_filter()
+    window._table.selectAll()
+
+    model = window._table.model()
+    assert [model.record(r).call for r in window._selected_rows()] == ["BB1B"]

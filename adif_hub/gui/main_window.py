@@ -1011,8 +1011,11 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
 
 
     def _selected_rows(self) -> list[int]:
-        return sorted({i.row() for i in
-                       self._table.selectionModel().selectedIndexes()})
+        """The marked rows the user can see; rows hidden by the search stay
+        marked in the selection model but must never be acted on."""
+        rows = {i.row() for i in
+                self._table.selectionModel().selectedIndexes()}
+        return sorted(r for r in rows if not self._table.isRowHidden(r))
 
 
 
