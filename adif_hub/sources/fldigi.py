@@ -58,7 +58,7 @@ class FldigiSource(BaseSource):
                 if not self.log_path.exists():
                     if consecutive_errors == 0:
                         self._set_status(SourceStatus.CONNECTING,
-                                         "Waiting for log file…")
+                                         "Wartet auf die Logdatei…")
                     consecutive_errors += 1
                     self._stop_event.wait(self.poll_interval)
                     continue

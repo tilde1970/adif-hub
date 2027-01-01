@@ -90,7 +90,9 @@ class BaseOutput(ABC):
         override but should call ``super().set_enabled(enabled)``.
         """
         self._enabled = enabled
-        if not enabled:
+        if enabled:
+            self._set_status(SourceStatus.ACTIVE, "Bereit")
+        else:
             q = getattr(self, "_queue", None)
             if q is not None:
                 drained = 0
@@ -117,6 +119,8 @@ class BaseOutput(ABC):
 
 # Failed uploads are retried after this many seconds without new work.
 RETRY_INTERVAL_S = 900
+# Error texts starting like this wait for the user: sending again cannot help.
+REJECTED = "Abgelehnt: "
 
 
 class PendingUploads:
@@ -210,8 +214,9 @@ class UploadOutput(BaseOutput):
             self._queue.put(qso)
 
     def _requeue_pending(self) -> None:
-        for qso in self._pending.load(self.output_id):
-            self._enqueue(qso)
+        for qso, error in self._pending.entries(self.output_id):
+            if not error.startswith(REJECTED):
+                self._enqueue(qso)
 
     def waiting(self) -> list[tuple[QSO, str]]:
         return self._pending.entries(self.output_id)

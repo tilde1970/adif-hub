@@ -262,6 +262,11 @@ class ConfigDialog(QDialog):
 
         tabs = _SidePages()
         root.addWidget(tabs)
+        hint = QLabel("Hier aktivierte Quellen und Ausgaben erscheinen in der "
+                      "Seitenleiste; dort werden sie ein- und ausgeschaltet.")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:#888;")
+        root.addWidget(hint)
 
         tabs.addGroup("Quellen")
 
@@ -714,6 +719,12 @@ class ConfigDialog(QDialog):
             "Nutzt Benutzername und Passwort von oben. Aus lassen, wenn schon "
             "ein anderes Programm (z. B. Wavelog) zu eQSL hochlädt.")
         uf.addRow(self._eqsl_up_enabled)
+        note = QLabel("Nutzt Benutzername und Passwort von oben und lädt nur "
+                      "neu geloggte QSOs hoch. Nach „OK“ links bei eQSL noch "
+                      "↑ einschalten.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color:#888;")
+        uf.addRow(note)
         self._eqsl_nickname = QLineEdit()
         self._eqsl_nickname.setPlaceholderText(
             "nur bei mehreren eQSL-Konten zum selben Rufzeichen")

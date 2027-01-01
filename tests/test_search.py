@@ -21,7 +21,8 @@ _SOURCES = [("QLog", "QL"), ("QRZ.com", "QR")]
     "land:germany", 'land:"rep. of"', "my_gridsquare:jo41", "darc_dok:n33",
     "datum:2026", "datum:2026-06-15", "datum:2026-01..2026-06",
     "datum:..2026-12-31", "datum:2026-06-15..", "quelle:qrz", "quelle:ql",
-    "-quelle:lotw", "-ft8", "station_callsign:dl4ym",
+    "-quelle:lotw", "-ft8", "station_callsign:dl4ym", "mode:=psk31",
+    'land:="fed. rep. of germany"',
 ])
 def test_matches(query):
     assert Record(_QSO, _SOURCES).matches(parse(query))
@@ -30,7 +31,7 @@ def test_matches(query):
 @pytest.mark.parametrize("query", [
     "dl4ym", "jo41", "4711", "band:120m", "band:0m", "datum:2025",
     "datum:2026-07..", "datum:..2026-05", "quelle:lotw", "-quelle:qrz",
-    "-psk31", "dl7nv band:40m", "call:bentheim",
+    "-psk31", "dl7nv band:40m", "call:bentheim", "land:=germany",
 ])
 def test_does_not_match(query):
     assert not Record(_QSO, _SOURCES).matches(parse(query))
@@ -46,7 +47,7 @@ def test_dialog_keeps_what_it_cannot_show():
     from adif_hub.gui.filter_dialog import build_query, split_query
 
     chosen, rest = split_query('krefeld datum:2026 band:40m -quelle:lotw -ft8 '
-                               'land:"fed. rep."')
+                               'land:="fed. rep."')
     assert chosen == {"datum": "2026", "band": "40m", "not_in": "lotw",
                       "land": "fed. rep."}
     assert rest == ["krefeld", "-ft8"]
@@ -66,3 +67,12 @@ def test_dialog_reads_and_writes_a_period():
     dialog.reset()
     assert dialog.query() == "dl"
     assert app
+
+
+def test_german_dates_and_hints():
+    from adif_hub.core.search import problems
+    assert Record(_QSO, _SOURCES).matches(parse("datum:15.6.2026"))
+    assert Record(_QSO, _SOURCES).matches(parse("datum:06.2026..30.06.2026"))
+    assert problems("band:40m datum:2026 12:30 http://x") == []
+    for query in ("bnad:40m", "datum:heute", "band:40", "datum:2026-06..2026-01"):
+        assert problems(query), query

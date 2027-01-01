@@ -45,7 +45,7 @@ def _save_poll_time(poll_file: Path) -> None:
 
 from ..core.adif_parser import AdifParser
 from ..core.qso import QSO
-from ..core.hub import AdifHub, SourceStatus
+from ..core.hub import AdifHub, SourceStatus, _normalize_mode
 from .base import CONFIRM_WINDOW_S, BaseSource
 
 log = logging.getLogger(__name__)
@@ -158,7 +158,7 @@ class LotwSource(BaseSource):
             self._interruptible_wait(self.poll_hours * 3600)
 
     def _fetch(self) -> None:
-        self._set_status(SourceStatus.CONNECTING, "Fetching…")
+        self._set_status(SourceStatus.CONNECTING, "Rufe ab…")
         since = _load_since(self._state_file, self.since_days)
         params = {
             "login": self.username,
@@ -270,7 +270,7 @@ class EqslSource(BaseSource):
             self._interruptible_wait(self.poll_hours * 3600)
 
     def _fetch(self) -> None:
-        self._set_status(SourceStatus.CONNECTING, "Fetching…")
+        self._set_status(SourceStatus.CONNECTING, "Rufe ab…")
         since = _load_since(self._state_file, self.since_days)
         params = {
             "UserName": self.username,
@@ -310,7 +310,7 @@ class EqslSource(BaseSource):
                         log.warning(
                             "eQSL: HTML response but no .ADI link found — credentials prüfen. "
                             "Response snippet: %s", stripped[:300].replace("\n", " "))
-                        self._set_error("Server returned HTML, no ADI link found — check username/password")
+                        self._set_error("Antwort ohne ADIF-Link – Benutzername und Passwort prüfen")
                     return
 
             # eQSL returns a plain-text error line when credentials are wrong
@@ -328,6 +328,7 @@ class EqslSource(BaseSource):
                 # Only accept eQSL confirmations for QSOs that already exist
                 # from a local source.  eQSL sometimes confirms QSOs that were
                 # never actually logged locally (busted calls, wrong band, etc.).
+                _normalize_mode(qso)      # as stored: VARA HF, PSK31 …
                 known = self.hub.store.find_existing(
                     qso, window_s=CONFIRM_WINDOW_S)
                 if known is None:

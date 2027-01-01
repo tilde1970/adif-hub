@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.9.29 — 2027-01-01
+
+### Neu
+- Suche: deutsche Datumsangaben, `land:=niger` für genaue Treffer, Hinweis bei Tippfehlern.
+- ADIF-Export: alle, angezeigte oder markierte QSOs. Nach „Anzeige leeren“ holt „Neu laden“ alles zurück.
+- Auch normales Löschen speichert vorher eine Sicherung.
+- Häufige Fehlermeldungen in verständlichem Deutsch.
+
+### Fixes
+- Tabelle: bei anderer Sortierung konnten Aktualisierungen in der falschen Zeile landen; zusammengeführte Rufzeichen mit `/P` standen doppelt da.
+- eQSL-Bestätigungen für VARA-QSOs und abweichende Rufzeichen-Zusätze werden zugeordnet; der Upload-Vermerk kommt bei VARA an.
+- eQSL-Upload: Stopp bei abgelehnter Anmeldung, abgelehnte QSOs bleiben sichtbar, fremde Stationsrufzeichen und private Felder werden nicht gesendet.
+- Gelöschte Passwörter kommen nicht mehr zurück.
+- Wavelog lädt nach der Mode-Umstellung alte QSOs nicht erneut hoch.
+- Rufzeichen wie `EA8/G4X`, DCL-Bestätigungen, `|` in unbekannten ADIF-Feldern.
+- Eingeschaltete Ausgaben sehen eingeschaltet aus; „eben“ erscheint bei lokalen Quellen erst nach einem QSO.
+
+### Achtung
+- Peer-Sync: Anfragen sind jetzt gegen Wiederholung geschützt. Beide Seiten brauchen diese Version.
+
 ## v0.9.28 — 2027-01-01
 
 ### Neu

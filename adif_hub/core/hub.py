@@ -370,7 +370,10 @@ class AdifHub:
 
     def _apply_status(self, qso: QSO, fields: dict[str, str],
                       source: str = "") -> None:
-        updated = self.store.set_fields(qso, fields, source=source)
+        # a QSO read back from an upload queue is in ADIF spelling
+        probe = copy.copy(qso)
+        _normalize_mode(probe)
+        updated = self.store.set_fields(probe, fields, source=source)
         if updated is not None:
             self._notify(updated)
 

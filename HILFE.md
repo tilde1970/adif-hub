@@ -48,12 +48,12 @@ Das Hauptfenster ist in drei Bereiche aufgeteilt:
 ┌─────────────────────────────────────────────────────────┐
 │  Menüleiste  (Datei | Ansicht | Quellen | … | Hilfe)    │
 ├──────────────┬──────────────────────────────────────────┤
-│ Online-      │                                          │
-│ Dienste ↓ ↑  │         QSO-Tabelle                      │
 │ Lokale       │                                          │
-│ Quellen      │                                          │
+│ Quellen      │         QSO-Tabelle                      │
 │ Lokale       │                                          │
 │ Ausgaben     │                                          │
+│ Online-      │                                          │
+│ Dienste ↓ ↑  │                                          │
 ├──────────────┴──────────────────────────────────────────┤
 │  Statusleiste                                           │
 └─────────────────────────────────────────────────────────┘
@@ -69,6 +69,8 @@ Das Splitter-Trennstück zwischen Panel und Tabelle ist mit der Maus verschiebba
 | Datei | Beenden | Programm beenden |
 | Ansicht | Spalten auswählen… | Tabellenspalten auswählen und anordnen |
 | Ansicht | Suchen… | In das Suchfeld springen |
+| Ansicht | Filter… | Auswahlfenster für Zeitraum, Band, Mode, Land, Quelle |
+| Ansicht | Nur ohne Bestätigung | Nur noch nirgends bestätigte QSOs zeigen |
 | Ansicht | Seitenleiste anzeigen | Quellen und Ausgaben ein-/ausblenden |
 | Ansicht | Design → System / Hell / Dunkel | Farben wie das Betriebssystem oder fest hell bzw. dunkel |
 | Quellen | Alle Quellen starten / stoppen | Alle Quellen ein- oder ausschalten |
@@ -76,8 +78,11 @@ Das Splitter-Trennstück zwischen Panel und Tabelle ist mit der Maus verschiebba
 | Werkzeuge | Lokale Ausgaben jetzt schreiben | ADIF/UAAC sofort schreiben (`Strg+E`) |
 | Werkzeuge | Datenbank neu aufbauen… | Siehe unten |
 | Werkzeuge | Wartende Uploads… | Siehe unten |
+| Werkzeuge | QLog: falsch kodierte Einträge suchen… | Umlaute in QLog reparieren (siehe unten) |
+| Werkzeuge | Wavelog … | Wartung des Wavelog-Bestands und der Upload-Merkliste |
+| Werkzeuge | HRDLog.net — Ausstehende QSOs hochladen… | Fehlende QSOs zu HRDLog senden |
 | Werkzeuge | Alle QSOs → QLog schreiben (mit Backup)… | Ganzen Bestand nach QLog übertragen |
-| Sync | Jetzt synchronisieren | Peer-Sync auslösen (`Strg+Shift+S`) |
+| Sync | Jetzt synchronisieren | Peer-Sync auslösen (`Strg+Umschalt+S`) |
 | Hilfe | Bedienungsanleitung… | Diese Hilfe (`F1`) |
 | Hilfe | Log anzeigen… | Log-Viewer öffnen (`Strg+L`) |
 | Hilfe | Nach Updates suchen… | Neue Version suchen |
@@ -90,6 +95,8 @@ Das Splitter-Trennstück zwischen Panel und Tabelle ist mit der Maus verschiebba
 Das linke Panel hat drei Kästen: **Lokale Quellen**, **Lokale Ausgaben** und ganz unten **Online-Dienste**.
 
 ### Lokale Quellen
+
+Die Zeit rechts zeigt das letzte live empfangene QSO; ohne Eintrag kam seit dem Start noch keines.
 
 Sortiert nach Vorrang: zuerst Funksoftware und ADIF-Dateien (WSJT-X, MSHV, FLdigi), darunter die Logbuchprogramme (QLog, Log4OM, CQRLOG).
 
@@ -163,7 +170,7 @@ Online-Quellen werden nach dem ersten Abruf **gedrosselt**: nach einem erfolgrei
 
 Kürzel der schmalen Spalten (S = gesendet, R = empfangen): `CQ` CQ-Zone, `ITU` ITU-Zone, `QSS`/`QSR` QSL, `LoS`/`LoR` LoTW, `eQS`/`eQR` eQSL, `DCS`/`DCR` DCL, `CL` ClubLog, `HRD` HRDLog, `QRZS` bei QRZ.com im Log, `QRZR` von QRZ.com bestätigt, `QRZd` von QRZ.com heruntergeladen (standardmäßig ausgeblendet), `HQTH` HamQTH, `WL` Wavelog. Der volle Name erscheint beim Überfahren mit der Maus. Ebenso zeigen abgeschnittene Zellen in Name, QTH, Country und Comment ihren ganzen Inhalt.
 
-Welche Spalten angezeigt werden, ist über **Ansicht → Spalten auswählen…** (`Strg+Shift+C`) einstellbar. Standardmäßig sichtbar sind: Datum, Zeit, Rufzeichen, Band, Mode, Frequenz, Rapporte, Grid, Name, Land, DXCC, CQ- und ITU-Zone, State, QTH, IOTA, SOTA, WWFF, POTA, Comment, Source. Die QSL- und Upload-Spalten (auch `QRZS`/`QRZR`) schaltest du hier ein; `QRZR` füllt sich erst durch den QRZ.com-Abruf (↓).
+Welche Spalten angezeigt werden, ist über **Ansicht → Spalten auswählen…** (`Strg+Umschalt+C`) einstellbar. Standardmäßig sichtbar sind: Datum, Zeit, Rufzeichen, Band, Mode, Frequenz, Rapporte, Grid, Name, Land, DXCC, CQ- und ITU-Zone, State, QTH, IOTA, SOTA, WWFF, POTA, Comment, Source. Die QSL- und Upload-Spalten (auch `QRZS`/`QRZR`) schaltest du hier ein; `QRZR` füllt sich erst durch den QRZ.com-Abruf (↓).
 
 Spalten sind per Drag & Drop im Tabellenkopf umsortierbar. Breiten werden automatisch gespeichert; schmaler als ihre Überschrift lässt sich eine Spalte nicht ziehen.
 
@@ -184,12 +191,15 @@ Das Suchfeld über der Tabelle filtert nach **allen Feldern**, auch nach ausgebl
 | `datum:2026-12` | Jahr, Monat oder Tag |
 | `datum:2026-01-01..2026-06-30` | Zeitraum, ein Ende darf offen bleiben |
 | `quelle:qrz` `-quelle:lotw` | liegt dort bzw. nicht dort (Name oder Badge-Kürzel) |
+| `land:=niger` `mode:=fm` | das Feld genau so (nicht „Nigeria“, nicht „VARA FM“) |
 
 Die eigenen Stationsdaten (eigenes Rufzeichen, `my_…`-Felder) werden ohne Feldangabe nicht durchsucht, sonst träfe z. B. das eigene Präfix jedes QSO. Mit Feldangabe geht es: `my_gridsquare:jo41`.
 
-**Filter…** neben dem Suchfeld (`Strg+Umschalt+F`) öffnet ein Auswahlfenster für Zeitraum (mit Kalender), Band, Mode, Land und Quelle. Es schreibt die passenden Begriffe ins Suchfeld.
+**Filter…** neben dem Suchfeld (`Strg+Umschalt+F`) öffnet ein Auswahlfenster für Zeitraum (mit Kalender), Band, Mode, Land und Quelle. Es schreibt die passenden Begriffe ins Suchfeld. Daten gehen auch deutsch (`datum:31.12.2026`, `datum:12.2026`); bei Tippfehlern steht ein Hinweis neben der Trefferzahl.
 
-**Ansicht → Nur ohne Bestätigung** (`Strg+Umschalt+B`) zeigt nur QSOs, für die noch nirgends eine Bestätigung vorliegt: weder LoTW noch eQSL, QRZ.com oder Papier-QSL. Die Suche lässt sich damit kombinieren.
+**Anzeige leeren** leert nur die Tabelle, **Neu laden** holt alles zurück. **ADIF exportieren…** fragt bei aktivem Filter oder mehreren markierten Zeilen, was exportiert werden soll.
+
+**Ansicht → Nur ohne Bestätigung** (`Strg+Umschalt+B`) zeigt nur QSOs, für die noch nirgends eine Bestätigung vorliegt: weder LoTW noch eQSL, QRZ.com, DCL oder Papier-QSL. Die Suche lässt sich damit kombinieren.
 
 ### Source-Badges (Quellen-Kennzeichen)
 
@@ -352,10 +362,16 @@ Der Lookup befüllt **nur leere Felder** — bestehende Werte werden nicht über
 |-------------|---------|
 | `Strg+E` | Alle manuellen Outputs jetzt schreiben |
 | `Strg+L` | Log-Viewer öffnen |
-| `Strg+Shift+C` | Spalten-Auswahldialog öffnen |
+| `Strg+Umschalt+C` | Spalten-Auswahldialog öffnen |
 | `F9` | Seitenleiste ein-/ausblenden |
-| `Strg+Shift+S` | Peer-Sync jetzt auslösen |
+| `Strg+Umschalt+S` | Peer-Sync jetzt auslösen |
 | `Strg+A` | Alle Tabellenzeilen auswählen |
+| `Strg+F` | Suchfeld |
+| `Strg+Umschalt+F` | Filter-Fenster |
+| `Strg+Umschalt+B` | Nur ohne Bestätigung |
+| `Strg+,` | Konfigurieren |
+| `Strg+Q` | Beenden |
+| `F1` | Hilfe |
 | `Entf` | Ausgewählte QSOs löschen (mit Bestätigung) |
 
 ### Falsch kodierte Einträge in QLog reparieren
@@ -376,6 +392,8 @@ Geändert wird nur, was in der Vorher-Nachher-Liste angehakt ist. Die alten Wert
 ### eQSL-Upload
 
 Unter **Datei → Konfigurieren… → eQSL** einschaltbar, standardmäßig aus. Es gelten Benutzername und Passwort des eQSL-Abrufs; der *QTH Nickname* ist nur nötig, wenn es zum Rufzeichen mehrere eQSL-Konten gibt. Hochgeladen werden neu geloggte QSOs, die noch nicht als gesendet markiert sind. Ein älteres Log wird nicht nachträglich hochgeladen. Lädt schon ein anderes Programm (z. B. Wavelog) zu eQSL hoch, bleibt der Upload besser aus.
+
+Weist eQSL die Anmeldung ab, wird nichts mehr gesendet, bis Passwort geändert oder in *Wartende Uploads* auf *Erneut versuchen* geklickt wird. Abgelehnte QSOs bleiben dort mit dem Grund stehen. QSOs mit einem anderen Stationsrufzeichen als dem Konto werden nicht gesendet.
 
 ### Wartende Uploads
 
@@ -413,6 +431,8 @@ Die Seiten stehen links in drei Gruppen.
 | Allgemein | Ausgaben | ADIF-Datei, UDP, UAAC, LoTW-Upload |
 | Allgemein | Peer Sync | Sync-Server, Peer-Host und -Port |
 | Allgemein | Logging | Log-Level und Log-Datei |
+
+Beim Peer-Sync brauchen beide Seiten dieselbe Programmversion und ungefähr richtig gehende Uhren (höchstens 10 Minuten Abweichung). Das Log wird unverschlüsselt übertragen, also nur im eigenen Netz verwenden.
 
 ### Log-Level
 

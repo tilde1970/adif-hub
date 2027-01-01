@@ -64,7 +64,10 @@ class MshvSource(BaseSource):
             self._thread.join(timeout=3)
 
     def _listen(self) -> None:
-        self._set_active()
+        self._set_status(
+            SourceStatus.ACTIVE,
+            f"Wartet auf QSOs an UDP-Port {self.port} – in MSHV als "
+            "UDP-Server diesen Rechner und Port eintragen")
         while self._active:
             try:
                 data, _addr = self._sock.recvfrom(4096)

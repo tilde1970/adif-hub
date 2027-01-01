@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import html
 import logging
+from datetime import date
+import re
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -33,6 +35,7 @@ from . import theme
 from .file_dialog import ask_path
 from .qlog_overwrite_dialog import QlogOverwriteDialog
 from .upload_queue_dialog import UploadQueueDialog
+from .plain_errors import plain_error
 from .status_widget import (
     SourceButton,
     OUTPUT_SERVICES, SOURCE_SERVICES, OnlinePanel, SourceStatusPanel)
@@ -224,9 +227,10 @@ class _SourceBadgeDelegate(QStyledItemDelegate):
 
 
 def _is_confirmed(qso: QSO) -> bool:
-    """Confirmed anywhere: LoTW, eQSL, QRZ.com or by card."""
+    """Confirmed anywhere: LoTW, eQSL, QRZ.com, DCL or by card."""
     return any(value.upper() in ("Y", "V") for value in (
-        qso.lotw_qsl_rcvd, qso.eqsl_qsl_rcvd, qso.qsl_rcvd, qso.qrz_qsl_rcvd))
+        qso.lotw_qsl_rcvd, qso.eqsl_qsl_rcvd, qso.qsl_rcvd, qso.qrz_qsl_rcvd,
+        qso.dcl_qsl_rcvd))
 
 
 def _band_order(band: str) -> float:
@@ -240,6 +244,11 @@ def _band_order(band: str) -> float:
     return 0.0
 
 
+def _date_sort_key(qso: QSO) -> str:
+    d = qso.qso_date.strftime("%Y%m%d") if qso.qso_date else "00000000"
+    return d + (qso.time_on.strftime("%H%M%S") if qso.time_on else "000000")
+
+
 class _DateTimeItem(QTableWidgetItem):
     """QTableWidgetItem for the Date column that sorts by date+time combined.
 
@@ -249,6 +258,9 @@ class _DateTimeItem(QTableWidgetItem):
 
     def __init__(self, text: str, sort_key: str) -> None:
         super().__init__(text)
+        self._sort_key = sort_key
+
+    def set_sort_key(self, sort_key: str) -> None:
         self._sort_key = sort_key
 
     def __lt__(self, other: "QTableWidgetItem") -> bool:  # type: ignore[override]
@@ -1219,7 +1231,10 @@ class MainWindow(QMainWindow):
         self._qso_count = 0
         self._pending: list[QSO] = []   # batch buffer for history imports
         self._all_qsos: list[QSO] = []  # full list mirroring table rows
-        self._row_by_key: dict[tuple, int] = {}  # (call,band,mode,date,time) → row index
+        # The first cell of each row, by (call,band,mode,date,time) and by db id.
+        # Items, not row numbers: rows move whenever the table sorts.
+        self._row_by_key: dict[tuple, QTableWidgetItem] = {}
+        self._row_by_id: dict[int, QTableWidgetItem] = {}
 
         # Log viewer — deque buffer captures records from all threads; a QTimer
         # drains it into the viewer widget every 500 ms on the main thread.
@@ -1392,7 +1407,7 @@ class MainWindow(QMainWindow):
         search_row = QHBoxLayout()
         self._search_box = QLineEdit()
         self._search_box.setPlaceholderText(
-            "Suchen…  z. B. DL1ABC, band:40m, datum:2026-12, -quelle:lotw  (Ctrl+F)")
+            "Suchen…  z. B. DL1ABC, band:40m, datum:2026-12, -quelle:lotw  (Strg+F)")
         self._search_box.setToolTip(
             "Alle Begriffe müssen zutreffen.\n"
             "krefeld – in allen Feldern\n"
@@ -1420,7 +1435,7 @@ class MainWindow(QMainWindow):
         search_row.addWidget(self._search_box)
         filter_btn = QToolButton()
         filter_btn.setText("Filter…")
-        filter_btn.setToolTip("Zeitraum, Band, Mode, Land, Quelle (Ctrl+Shift+F)")
+        filter_btn.setToolTip("Zeitraum, Band, Mode, Land, Quelle (Strg+Umschalt+F)")
         filter_btn.clicked.connect(self._on_filter_dialog)
         search_row.addWidget(filter_btn)
         right_layout.addLayout(search_row)
@@ -1461,6 +1476,11 @@ class MainWindow(QMainWindow):
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._on_table_context_menu)
         self._apply_default_sort()
+        # Sorting is held off while rows are updated, then applied once.
+        self._resort_timer = QTimer(self)
+        self._resort_timer.setSingleShot(True)
+        self._resort_timer.setInterval(200)
+        self._resort_timer.timeout.connect(self._resort)
         self._badge_delegate = _SourceBadgeDelegate(self._table)
         self._table.setItemDelegate(self._badge_delegate)
         self._badge_delegate.source_col = next(
@@ -1472,7 +1492,9 @@ class MainWindow(QMainWindow):
 
         toolbar = QHBoxLayout()
         self._clear_btn = QPushButton("Anzeige leeren")
-        self._clear_btn.clicked.connect(self._on_clear)
+        self._clear_btn.setToolTip(
+            "Leert nur die Tabelle, die Daten bleiben gespeichert")
+        self._clear_btn.clicked.connect(self._on_clear_view)
         toolbar.addWidget(self._clear_btn)
         self._cols_btn = QPushButton("Spalten…")
         self._cols_btn.clicked.connect(self._on_select_columns)
@@ -1559,24 +1581,41 @@ class MainWindow(QMainWindow):
             date_col, Qt.SortOrder.DescendingOrder)
 
     def _rebuild_row_by_key(self) -> None:
-        """Rebuild the row-index map after a sort.
+        """Rebuild the row maps after rows were added or removed.
 
-        QTableWidget sorts in-place (no proxy model), so every sort
-        invalidates the indices stored in _row_by_key.  Scanning the
-        table here is O(n) but only triggered by explicit sort actions.
         Also keeps _all_qsos in sync with visual order so that
-        _rebuild_table_columns() repopulates from correct data.
+        _rebuild_columns() repopulates from correct data.
         """
         self._row_by_key.clear()
+        self._row_by_id.clear()
         new_all: list = []
         for r in range(self._table.rowCount()):
             item = self._table.item(r, 0)
             if item:
                 qso = item.data(Qt.ItemDataRole.UserRole)
                 if qso:
-                    self._row_by_key[self._qso_key(qso)] = r
+                    self._register_row(item, qso)
                     new_all.append(qso)
         self._all_qsos = new_all
+
+    def _register_row(self, item: QTableWidgetItem, qso: QSO) -> None:
+        self._row_by_key[self._qso_key(qso)] = item
+        if qso._db_id is not None:
+            self._row_by_id[qso._db_id] = item
+
+    def _find_row(self, qso: QSO) -> QTableWidgetItem | None:
+        """The row showing *qso*, even if a merge changed its call or mode."""
+        if qso._db_id is not None and qso._db_id in self._row_by_id:
+            return self._row_by_id[qso._db_id]
+        item = self._row_by_key.get(self._qso_key(qso))
+        if item is not None and qso._db_id is not None:
+            shown = item.data(Qt.ItemDataRole.UserRole)
+            if shown._db_id is not None:
+                return None      # another record that looks the same
+        return item
+
+    def _resort(self) -> None:
+        self._table.setSortingEnabled(True)
 
     # ------------------------------------------------------------------
     # Search / filter
@@ -1622,6 +1661,12 @@ class MainWindow(QMainWindow):
             self._count_label.setText(f"{visible} / {total} QSOs")
         else:
             self._count_label.setText(f"{self._qso_count} QSOs")
+        hints = search.problems(self._search_text)
+        if terms and not visible and not hints:
+            hints = ["Nichts gefunden"]
+        if hints:
+            self._count_label.setText(
+                f"{self._count_label.text()} – {hints[0]}")
 
     def _on_filter_dialog(self) -> None:
         from .filter_dialog import FilterDialog
@@ -1914,7 +1959,8 @@ class MainWindow(QMainWindow):
                 self._status_panel.add_source(
                     source.source_id, source.label, remote=source.remote,
                     on_toggle=_src_toggle,
-                    initially_enabled=initially_enabled)
+                    initially_enabled=initially_enabled,
+                    stamp_on_receive=True)
             status, detail = self.hub.get_source_status(source.source_id)
             self._show_source_status(source.source_id, status, detail)
 
@@ -1972,15 +2018,20 @@ class MainWindow(QMainWindow):
         # A caught-up QSO may be in the snapshot *and* have been signalled;
         # show it once, preferring the stored record (it carries the db id).
         stored_keys = {self._qso_key(q) for q in stored}
-        rows = [self._early.get(self._qso_key(q), q) for q in stored]
+        stored_ids = {q._db_id for q in stored}
+        early_ids = {q._db_id: q for q in self._early.values()
+                     if q._db_id is not None}
+        rows = [early_ids.get(q._db_id) or self._early.get(self._qso_key(q), q)
+                for q in stored]
         # (a signalled record without db id is older than the stored one)
         rows = [new if new._db_id is not None else old
                 for new, old in zip(rows, stored)]
-        rows += [q for k, q in self._early.items() if k not in stored_keys]
+        rows += [q for k, q in self._early.items()
+                 if k not in stored_keys and q._db_id not in stored_ids]
         self._early.clear()
         self._preloaded = True
         for qso in rows:
-            if self._qso_key(qso) not in self._row_by_key:
+            if self._find_row(qso) is None:
                 qso._live = False
                 self._pending.append(qso)
         # Flush now so later updates find their rows.
@@ -1993,21 +2044,31 @@ class MainWindow(QMainWindow):
 
     def _on_qso(self, qso: QSO) -> None:
         if qso._live:
+            self._mark_received(qso)
             self._flush_pending()
             self._insert_rows([qso])
             self._table.scrollToTop()
             self.statusBar().showMessage(
                 f"Neues QSO: {qso.call}  {qso.band}  {qso.mode}", 5000)
         else:
-            key = self._qso_key(qso)
-            if key in self._row_by_key:
+            if self._find_row(qso) is not None:
                 # Merged update — refresh the existing row in-place
-                self._update_row(key, qso)
+                self._update_row(qso)
             elif not self._preloaded:
-                self._early[key] = qso
+                self._early[self._qso_key(qso)] = qso
             else:
                 # Historical load — buffer for batch insert
                 self._pending.append(qso)
+
+    def _mark_received(self, qso: QSO) -> None:
+        """Note the time at the sidebar row of the source that sent *qso*."""
+        def plain(name: str) -> str:
+            return re.sub(r"[^a-z0-9.]", "", name.lower().removeprefix("adif:"))
+
+        senders = {plain(part) for part in (qso._source or "").split("+")}
+        for source in self.sources:
+            if plain(source.source_id) in senders:
+                self._status_panel.mark_received(source.source_id)
 
     def _flush_pending(self) -> None:
         if not self._pending:
@@ -2029,14 +2090,27 @@ class MainWindow(QMainWindow):
             val = f"{val:.4f}"
         return str(val) if val else ""
 
-    def _update_row(self, key: tuple, qso: QSO) -> None:
-        """Refresh all cells of an existing row with updated QSO data."""
-        row = self._row_by_key[key]
+    def _update_row(self, qso: QSO) -> None:
+        """Refresh all cells of the row showing *qso*."""
+        first = self._find_row(qso)
+        if first is None:
+            return
+        # With sorting on, the row would move away between two cells and the
+        # rest would be written into its neighbour.
+        self._table.setSortingEnabled(False)
+        row = first.row()
+        old = first.data(Qt.ItemDataRole.UserRole)
+        if self._row_by_key.get(self._qso_key(old)) is first:
+            del self._row_by_key[self._qso_key(old)]
+        self._register_row(first, qso)
+        self._all_qsos = [qso if q is old else q for q in self._all_qsos]
         for col, (_, attr) in enumerate(self._active_cols):
             text = self._cell_text(qso, attr)
             item = self._table.item(row, col)
             if item:
                 item.setText(text)
+                if isinstance(item, _DateTimeItem):
+                    item.set_sort_key(_date_sort_key(qso))
                 self._apply_qsl_color(item, attr, text)
                 if attr == "_source" and text:
                     item.setToolTip(text.replace("+", "  +  "))
@@ -2055,6 +2129,8 @@ class MainWindow(QMainWindow):
         qso.__dict__.pop("_search_record", None)
         if self._search_text or self._only_unconfirmed:   # may (not) match now
             self._search_timer.start()
+        if not self._resort_timer.isActive():
+            self._resort_timer.start()
 
     def _insert_rows(self, qsos: list) -> None:
         """Insert QSOs into the table efficiently (batch-safe)."""
@@ -2070,13 +2146,10 @@ class MainWindow(QMainWindow):
         self._table.setRowCount(start_row + len(qsos))
         for i, qso in enumerate(qsos):
             row = start_row + i
-            self._row_by_key[self._qso_key(qso)] = row
             for col, (_, attr) in enumerate(self._active_cols):
                 text = self._cell_text(qso, attr)
                 if col == date_col:
-                    d = qso.qso_date.strftime("%Y%m%d") if qso.qso_date else "00000000"
-                    t = qso.time_on.strftime("%H%M%S") if qso.time_on else "000000"
-                    item = _DateTimeItem(text, d + t)
+                    item = _DateTimeItem(text, _date_sort_key(qso))
                 else:
                     item = QTableWidgetItem(text)
                     self._apply_qsl_color(item, attr, text)
@@ -2441,9 +2514,7 @@ class MainWindow(QMainWindow):
 
         if changed_count:
             for qso in qsos:
-                key = self._qso_key(qso)
-                if key in self._row_by_key:
-                    self._update_row(key, qso)
+                self._update_row(qso)
             self.statusBar().showMessage(
                 f"{len(to_clear)} Feld(er) bei {changed_count} QSO(s) gelöscht.",
                 4000)
@@ -2463,8 +2534,9 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self,
             "QSOs löschen",
-            f"{n} QSO{'s' if n != 1 else ''} löschen? Das lässt sich nicht "
-            "rückgängig machen.\n\nBeim erneuten Einlesen der Logs werden "
+            f"{n} QSO{'s' if n != 1 else ''} löschen? Vorher wird eine "
+            "Sicherung gespeichert (Werkzeuge → Gelöschte QSOs "
+            "wiederherstellen).\n\nBeim erneuten Einlesen der Logs werden "
             "gelöschte Kontakte nicht wieder übernommen. In den Logprogrammen "
             "selbst bleiben sie stehen.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -2473,6 +2545,14 @@ class MainWindow(QMainWindow):
         if answer != QMessageBox.StandardButton.Yes:
             return
 
+        try:
+            online_delete.save_copy(
+                qsos, Path(self.hub.store.db_path).parent / "backups")
+        except OSError as exc:
+            QMessageBox.critical(
+                self, "QSOs löschen",
+                f"Keine Sicherung möglich, nichts gelöscht:\n{exc}")
+            return
         self._remove_qsos(qsos)
         self.statusBar().showMessage(
             f"{n} QSO{'s' if n != 1 else ''} gelöscht", 4000)
@@ -2506,14 +2586,7 @@ class MainWindow(QMainWindow):
                 self._table.removeRow(row)
         self._table.setSortingEnabled(True)
 
-        # Rebuild _row_by_key from current table state
-        self._row_by_key.clear()
-        for r in range(self._table.rowCount()):
-            item = self._table.item(r, 0)
-            if item:
-                qso = item.data(Qt.ItemDataRole.UserRole)
-                if qso:
-                    self._row_by_key[self._qso_key(qso)] = r
+        self._rebuild_row_by_key()
 
         self._qso_count = self._table.rowCount()
         self._count_label.setText(f"{self._qso_count} QSOs")
@@ -2683,9 +2756,9 @@ class MainWindow(QMainWindow):
         keeper, choices = dlg.result_choices()
 
         if keeper == "a":
-            base_qso, del_qso, del_row = qso_a, qso_b, row_b
+            base_qso, del_qso = qso_a, qso_b
         else:
-            base_qso, del_qso, del_row = qso_b, qso_a, row_a
+            base_qso, del_qso = qso_b, qso_a
 
         # Apply user's field choices to base_qso
         from dataclasses import fields as dc_fields
@@ -2708,33 +2781,13 @@ class MainWindow(QMainWindow):
         # Persist the chosen values and remove the other record
         updated_qso = self.hub.store.merge_records(base_qso, del_qso)
 
-        # Refresh the keeper row in the table
-        key_base = self._qso_key(base_qso)
-        if key_base in self._row_by_key:
-            self._update_row(key_base, updated_qso)
-            # Keep UserRole reference in sync
-            item0 = self._table.item(self._row_by_key[key_base], 0)
-            if item0:
-                item0.setData(Qt.ItemDataRole.UserRole, updated_qso)
-
-        # Remove from internal state
-        del_key = self._qso_key(del_qso)
-        self._all_qsos = [q for q in self._all_qsos if self._qso_key(q) != del_key]
-        self._row_by_key.pop(del_key, None)
-
-        # Remove the row from the table
-        self._table.setSortingEnabled(False)
-        self._table.removeRow(del_row)
-        self._table.setSortingEnabled(True)
-
-        # Rebuild row-by-key after row removal
-        self._row_by_key.clear()
-        for r in range(self._table.rowCount()):
-            item = self._table.item(r, 0)
-            if item:
-                q = item.data(Qt.ItemDataRole.UserRole)
-                if q:
-                    self._row_by_key[self._qso_key(q)] = r
+        # Remove the other record's row, then refresh the keeper's. The rows
+        # are looked up now: they may have moved while the dialog was open.
+        gone = self._find_row(del_qso)
+        if gone is not None:
+            self._table.removeRow(gone.row())
+        self._rebuild_row_by_key()
+        self._update_row(updated_qso)
 
         self._qso_count = self._table.rowCount()
         self._count_label.setText(f"{self._qso_count} QSOs")
@@ -2805,8 +2858,7 @@ class MainWindow(QMainWindow):
         from PyQt6.QtWidgets import QMessageBox
         results, summary = payload
         for key, updated_qso in results:
-            if key in self._row_by_key:
-                self._update_row(key, updated_qso)
+            self._update_row(updated_qso)
 
         n_updated = len(results)
         self.statusBar().showMessage(
@@ -2848,11 +2900,15 @@ class MainWindow(QMainWindow):
     # "wavelog" is both a source and an output id, so the direction matters
     def _show_source_status(self, source_id: str, status: SourceStatus,
                             detail: str) -> None:
+        if status == SourceStatus.ERROR:
+            detail = plain_error(detail)
         self._status_panel.update_source(source_id, status, detail)
         self._online_panel.update_status("down", source_id, status, detail)
 
     def _show_output_status(self, output_id: str, status: SourceStatus,
                             detail: str) -> None:
+        if status == SourceStatus.ERROR:
+            detail = plain_error(detail)
         self._output_panel.update_source(output_id, status, detail)
         self._online_panel.update_status("up", output_id, status, detail)
 
@@ -2872,7 +2928,7 @@ class MainWindow(QMainWindow):
                     detail: str) -> None:
         name = next((i.label for i in items if getattr(i, attr) == item_id),
                     item_id)
-        self.statusBar().showMessage(f"{name}: {detail}", 15000)
+        self.statusBar().showMessage(f"{name}: {plain_error(detail)}", 15000)
 
     def _on_export_now(self) -> None:
         """Trigger write_now() on all local file outputs (Ctrl+E)."""
@@ -2889,12 +2945,32 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(
                 "Keine lokalen Datei-Ausgaben aktiv", 3000)
 
+    def _on_clear_view(self) -> None:
+        """Empty the table, or load it again."""
+        if self._clear_btn.text() == "Neu laden":
+            self._reload_table()
+            return
+        self._on_clear()
+        self._clear_btn.setText("Neu laden")
+        self.statusBar().showMessage(
+            "Nur die Anzeige ist leer, deine QSOs bleiben gespeichert.", 10_000)
+
+    def _reload_table(self) -> None:
+        self._on_clear()
+        self._pending.clear()
+        for qso in self.hub.store.get_all():
+            qso._live = False
+            self._pending.append(qso)
+        self._flush_pending()
+
     def _on_clear(self) -> None:
+        self._clear_btn.setText("Anzeige leeren")
         self._table.setRowCount(0)
         self._qso_count = 0
         self._count_label.setText("0 QSOs")
         self._all_qsos.clear()
         self._row_by_key.clear()
+        self._row_by_id.clear()
 
     def _on_rebuild_db(self) -> None:
         """Request a rebuild and quit; it happens at the next start."""
@@ -3045,7 +3121,7 @@ class MainWindow(QMainWindow):
         if wl is None:
             QMessageBox.information(
                 self, "Wavelog",
-                "Wavelog-Output ist nicht aktiv.\n"
+                "Der Wavelog-Upload ist nicht eingeschaltet.\n"
                 "Bitte zuerst Wavelog in der Konfiguration aktivieren.",
             )
             return
@@ -3075,7 +3151,7 @@ class MainWindow(QMainWindow):
         if wl is None:
             QMessageBox.information(
                 self, "Wavelog",
-                "Kein Wavelog-Output konfiguriert.\n"
+                "Der Wavelog-Upload ist nicht eingerichtet.\n"
                 "Bitte zuerst Wavelog in der Konfiguration aktivieren.",
             )
             return
@@ -3107,7 +3183,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(
                 self, "Wavelog Tracking-DB zurückgesetzt",
                 "Die Tracking-Datenbank wurde geleert.\n\n"
-                "Wavelog-Output ist momentan deaktiviert. "
+                "Der Wavelog-Upload ist momentan ausgeschaltet. "
                 "Beim nächsten Aktivieren werden alle QSOs neu hochgeladen.",
             )
 
@@ -3145,20 +3221,25 @@ class MainWindow(QMainWindow):
             )
 
     def _on_export_adif(self) -> None:
-        """Write every QSO from the hub store to a new ADIF file."""
+        """Write all, the shown or the marked QSOs to a new ADIF file."""
         from PyQt6.QtWidgets import QMessageBox
         from ..core.adif_parser import AdifWriter
 
-        out_cfg = self._config.get("outputs", {}).get("adif_file", {})
-        default_path = str(Path(
-            out_cfg.get("path", "~/adif_hub_log.adi")
-        ).expanduser())
+        chosen = self._choose_export()
+        if chosen is None:
+            return
+        # not the file the running ADIF output writes to
+        default_path = str(
+            Path.home() / f"adif_hub_export_{date.today():%Y%m%d}.adi")
 
         path = ask_path(self, "ADIF exportieren", default_path, "save")
         if not path:
             return
 
         qsos = self.hub.store.get_all()
+        if chosen:
+            ids = {q._db_id for q in chosen}
+            qsos = [q for q in qsos if q._db_id in ids]
         try:
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(AdifWriter.header())
@@ -3173,6 +3254,29 @@ class MainWindow(QMainWindow):
             f"{len(qsos)} QSO(s) exportiert nach:\n{path}",
         )
         log.info("ADIF export: %d QSOs → %s", len(qsos), path)
+
+    def _choose_export(self) -> list[QSO] | None:
+        """The records to export: [] for all of them, None if cancelled."""
+        from PyQt6.QtWidgets import QInputDialog
+
+        rows = range(self._table.rowCount())
+        shown = [r for r in rows if not self._table.isRowHidden(r)]
+        marked = sorted({i.row() for i in self._table.selectedIndexes()}
+                        & set(shown))
+        choices = {"Alle QSOs": list[int]()}
+        if len(shown) < self._table.rowCount():
+            choices[f"Nur die angezeigten ({len(shown)})"] = shown
+        if len(marked) > 1:
+            choices[f"Nur die markierten ({len(marked)})"] = marked
+        if len(choices) == 1:
+            return []
+        choice, ok = QInputDialog.getItem(
+            self, "ADIF exportieren", "Was soll exportiert werden?",
+            list(choices), len(choices) - 1, False)
+        if not ok:
+            return None
+        return [self._table.item(r, 0).data(Qt.ItemDataRole.UserRole)
+                for r in choices[choice]]
 
     def _on_deduplicate(self) -> None:
         """Merge duplicate hub-DB rows and reload the table."""
@@ -3259,6 +3363,7 @@ class MainWindow(QMainWindow):
         # Repopulate from buffered QSOs
         all_qsos, self._all_qsos = self._all_qsos, []
         self._row_by_key.clear()
+        self._row_by_id.clear()
         self._qso_count = 0
         self._count_label.setText("0 QSOs")
         self._table.setUpdatesEnabled(True)
@@ -3271,6 +3376,7 @@ class MainWindow(QMainWindow):
         if dlg.exec():
             old = self._config
             self._config = dlg.get_config()
+            secrets.forget_cleared(old, self._config)
             self._enable_new_sources(old, self._config)
             self._save_config()
             # Apply new log level immediately (no restart needed)
@@ -3383,7 +3489,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(
                 self, "Peer Sync",
                 "Kein Peer konfiguriert.\n"
-                "Bitte unter Einstellungen → Peer Sync den Peer-Host eintragen."
+                "Bitte unter Datei → Konfigurieren… → Peer Sync den Peer-Host eintragen."
             )
             return
 

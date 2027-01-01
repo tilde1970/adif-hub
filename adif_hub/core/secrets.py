@@ -215,6 +215,17 @@ def resolve(cfg: dict) -> dict:
     return out
 
 
+def forget_cleared(old: dict, new: dict) -> None:
+    """Remove secrets the user has emptied, or they come back at the next start.
+
+    Only where *old* held a value: a failed keyring read leaves it empty and
+    must not delete anything.
+    """
+    for path in SECRET_FIELDS:
+        if _get_path(old, path) and _get_path(new, path) == "":
+            delete(path)
+
+
 def strip_and_persist(cfg: dict) -> tuple[dict, int]:
     """Move secrets from *cfg* into the keyring.
 

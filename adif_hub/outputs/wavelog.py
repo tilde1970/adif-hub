@@ -18,6 +18,7 @@ the missing QSOs.  Live QSOs arriving afterwards go straight into the queue
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import queue
@@ -180,12 +181,16 @@ class WavelogOutput(BaseOutput):
             self._queue.put(qso)
 
     def _is_uploaded(self, qso: QSO) -> bool:
-        key = _qso_key(qso)
+        keys = [_qso_key(qso)]
+        if qso.submode:
+            # tracked by an older version, which kept e.g. PSK31 as the mode
+            old = copy.copy(qso)
+            old.mode = qso.submode
+            keys.append(_qso_key(old))
         with self._track_lock:
-            row = self._track_conn.execute(
+            return any(self._track_conn.execute(
                 "SELECT 1 FROM uploaded WHERE key = ?", (key,)
-            ).fetchone()
-        return row is not None
+            ).fetchone() for key in keys)
 
     def _mark_uploaded(self, qso: QSO) -> None:
         key = _qso_key(qso)

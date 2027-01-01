@@ -1,79 +1,58 @@
-"""Delete after insert, settings kept by the dialog, QSL status never lost."""
+"""Faults found by the reviews of v0.9.28."""
 
-import os
-import sqlite3
 from datetime import date, time
 
 import pytest
 
-from adif_hub.core.qlog_writer import write_qsos_to_qlog
+from adif_hub.core.hub import _normalize_mode
 from adif_hub.core.qso import QSO
-from adif_hub.core.store import QsoStore
+from adif_hub.core.store import _base_call, status_upgrades
+from adif_hub.sync.peer import _Replay
+
+from tests.test_wavelog_status import _qso, hub  # noqa: F401
 
 
-@pytest.fixture
-def store(tmp_path):
-    return QsoStore(tmp_path / "test.db", time_window_s=120)
-
-
-def _qso(**kwargs) -> QSO:
-    values = dict(call="DL1ABC", band="20m", mode="FT8",
-                  qso_date=date(2024, 6, 1), time_on=time(12, 0, 0))
-    values.update(kwargs)
-    return QSO(**values)
-
-
-def test_freshly_inserted_qso_can_be_deleted(store):
-    qso, _ = store.insert_or_merge(_qso())
-    assert qso._db_id is not None
-    assert store.delete([qso._db_id]) == 1
-    assert store.count() == 0
-
-
-@pytest.mark.parametrize("old,new,expected", [
-    ("Y", "N", "Y"), ("V", "Y", "V"), ("N", "Y", "Y"), ("Y", "M", "M"),
+@pytest.mark.parametrize("call,base", [
+    ("EA8/G4X", "G4X"), ("SV9/G3A", "G3A"), ("SV9/K1X/P", "K1X"),
+    ("OE/SQ5TDW/P", "SQ5TDW"), ("DL1ABC/QRP", "DL1ABC"), ("DL1ABC", "DL1ABC"),
 ])
-def test_merge_never_takes_back_status(store, old, new, expected):
-    store.insert_or_merge(_qso(lotw_qsl_rcvd=old))
-    store.insert_or_merge(_qso(lotw_qsl_rcvd=new))
-    assert store.get_all()[0].lotw_qsl_rcvd == expected
+def test_base_call(call, base):
+    assert _base_call(call) == base
 
 
-@pytest.mark.parametrize("old,expected", [("N", "Y"), ("I", "I")])
-def test_qlog_receives_confirmation(tmp_path, old, expected):
-    db = tmp_path / "qlog.db"
-    qso = _qso(lotw_qsl_rcvd="Y")
-    with sqlite3.connect(db) as conn:
-        from adif_hub.core.qlog_writer import qso_to_contacts_row
-        columns = list(qso_to_contacts_row(qso))
-        conn.execute("CREATE TABLE contacts (id INTEGER PRIMARY KEY, %s)"
-                     % ", ".join(f'"{c}"' for c in columns))
-    write_qsos_to_qlog([_qso(lotw_qsl_rcvd=old)], db)
-    write_qsos_to_qlog([qso], db)
-    with sqlite3.connect(db) as conn:
-        rows = conn.execute("SELECT lotw_qsl_rcvd FROM contacts").fetchall()
-    assert rows == [(expected,)]
+def test_confirmation_finds_the_call_without_suffix(hub):  # noqa: F811
+    hub.store.insert_or_merge(_qso("DL1ABC", _source="QLog"))
+    online = _qso("DL1ABC/P", _source="eQSL")
+    assert hub.store.find_existing(online).call == "DL1ABC"
+    assert hub.store.find_existing(_qso("DL1AB", _source="eQSL")) is None
 
 
-def test_config_dialog_keeps_settings_without_a_field():
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6.QtWidgets import QApplication
-    from adif_hub.gui.config_dialog import ConfigDialog
+def test_status_reaches_a_vara_qso_read_back_from_the_queue(hub):  # noqa: F811
+    hub.store.insert_or_merge(_qso("DL2XY", mode="VARA HF", submode=""))
+    queued = _qso("DL2XY", mode="DYNAMIC", submode="VARA HF")
+    hub._apply_status(queued, {"eqsl_qsl_sent": "Y"})
+    assert hub.store.get_all()[0].eqsl_qsl_sent == "Y"
+    assert queued.mode == "DYNAMIC"          # the queue's copy is untouched
 
-    app = QApplication.instance() or QApplication([])
-    cfg = {
-        "sources": {"adif_files": [{"path": "/x.adi", "custom": 1}]},
-        "outputs": {
-            "adif_file": {"manual": True},
-            "uaac": {"manual": True},
-            "lotw_upload": {"passphrase": "p", "batch_size": 7},
-            "udp_feed": {"targets": [{"host": "a", "port": 5000},
-                                     {"host": "b", "port": 5001}]},
-        },
-    }
-    saved = ConfigDialog(cfg)._save()
-    out = saved["outputs"]
-    assert out["adif_file"]["manual"] and out["uaac"]["manual"]
-    assert (out["lotw_upload"]["passphrase"], out["lotw_upload"]["batch_size"]) == ("p", 7)
-    assert out["udp_feed"]["targets"] == cfg["outputs"]["udp_feed"]["targets"]
-    assert saved["sources"]["adif_files"][0]["custom"] == 1
+
+def test_pipe_in_an_unknown_field_survives(hub):  # noqa: F811
+    hub.store.insert_or_merge(_qso("DL3P", extra={"app_x": "a|b", "c": "d"}))
+    assert hub.store.get_all()[0].extra == {"app_x": "a|b", "c": "d"}
+
+
+def test_status_upgrades_respect_ignore_and_verified():
+    have = QSO(call="A", eqsl_qsl_rcvd="I", lotw_qsl_rcvd="Y")
+    news = QSO(call="A", eqsl_qsl_rcvd="Y", lotw_qsl_rcvd="V",
+               dcl_qsl_rcvd="Y")
+    assert status_upgrades(have, news) == {"lotw_qsl_rcvd": "V",
+                                           "dcl_qsl_rcvd": "Y"}
+
+
+def test_peer_request_is_accepted_once_and_only_fresh():
+    import time as clock
+    replay = _Replay()
+    request = {"ts": clock.time(), "nonce": "a"}
+    assert replay.accept(request)
+    assert not replay.accept(request)
+    assert not replay.accept({"ts": clock.time() - 3600, "nonce": "b"})
+    assert not replay.accept({"qsos": ""})

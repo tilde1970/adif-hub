@@ -4,6 +4,7 @@ Terms are combined with AND:
 
     krefeld               in any field (but not one's own station data)
     band:40m              in one field
+    land:=niger           the whole field, not Nigeria
     -ft8   -quelle:lotw   not
     "bad bentheim"        exactly this text
     datum:2026-12         a year, month or day
@@ -36,7 +37,7 @@ _FIELDS = tuple(f.name for f in fields(QSO) if not f.name.startswith("_")
 _OWN = {"station_callsign", "operator", "owner_callsign"}
 
 # A leading "-" negates, but "-12" is a signal report.
-_TOKEN = re.compile(r'-?(?:\w+:)?"[^"]*"?|\S+')
+_TOKEN = re.compile(r'-?(?:\w+:=?)?"[^"]*"?|\S+')
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,7 @@ class Term:
     field: str      # "" = any field
     value: str      # lower case
     negated: bool = False
+    exact: bool = False     # "field:=value"
 
 
 def tokens(text: str) -> list[str]:
@@ -61,8 +63,47 @@ def parse_token(token: str) -> Term | None:
         field = ALIASES.get(key) or (key if key in _FIELDS else "")
         if field:
             token = value
+    exact = bool(field) and token.startswith("=")
+    if exact:
+        token = token[1:]
     token = token.strip('"').lower()
-    return Term(field, token, negated) if token else None
+    if field == "datum":
+        token = "..".join(map(_iso, token.split("..")))
+    return Term(field, token, negated, exact) if token else None
+
+
+_ISO = re.compile(r"\d{4}(-\d\d){0,2}")
+_UNKNOWN = re.compile(r"-?([A-Za-z_]{2,}):(?!//)")
+
+
+def _iso(text: str) -> str:
+    """"31.12.2026" and "12.2026" as ISO dates; anything else unchanged."""
+    match = re.fullmatch(r"(?:(\d{1,2})\.)?(\d{1,2})\.(\d{4})", text)
+    if not match:
+        return text
+    day, month, year = match.groups()
+    return f"{year}-{int(month):02d}" + (f"-{int(day):02d}" if day else "")
+
+
+def problems(text: str) -> list[str]:
+    """Why a search may find nothing although the QSOs exist."""
+    found = []
+    for token in tokens(text):
+        term = parse_token(token)
+        if term is None:
+            continue
+        unknown = _UNKNOWN.match(token)
+        if not term.field and unknown:
+            found.append(f"Unbekanntes Feld „{unknown[1]}“")
+        elif term.field == "datum":
+            start, dots, end = term.value.partition("..")
+            if any(b and not _ISO.fullmatch(b) for b in (start, end)):
+                found.append("Datum als 2026-12-31 oder 31.12.2026 schreiben")
+            elif dots and start and end and start > end:
+                found.append("Der Zeitraum endet vor seinem Anfang")
+        elif term.field == "band" and term.value.isdigit():
+            found.append(f"Band mit Einheit schreiben, z. B. {term.value}m")
+    return found
 
 
 def parse(text: str) -> list[Term]:
@@ -118,8 +159,12 @@ class Record:
                        for name, short in self.sources)
         found = self.values.get(field) or self.extra.get(field, "")
         if field == "mode":
+            if term.exact:
+                return value in (found, self.values["submode"])
             return value in found or value in self.values["submode"]
-        return value == found if field in _EXACT else value in found
+        if term.exact or field in _EXACT:
+            return value == found
+        return value in found
 
     def matches(self, terms: list[Term]) -> bool:
         return all(self._has(term) != term.negated for term in terms)

@@ -27,6 +27,9 @@ def split_query(query: str) -> tuple[dict[str, str], list[str]]:
     for token in tokens(query):
         term = parse_token(token)
         key = None
+        # a typed "land:germany" means "contains": the lists cannot show that
+        if term and term.field in ("mode", "country") and not term.exact:
+            term = None
         if term and term.field == "datum" and not term.negated:
             key = "datum"
         elif term:
@@ -45,6 +48,8 @@ def build_query(chosen: dict[str, str], rest: list[str]) -> str:
         if value:
             if " " in value:
                 value = f'"{value}"'
+            if key in ("mode", "land"):
+                value = f"={value}"     # picked from the list: exactly that
             terms.append(f"{_NAMES.get(key, key)}:{value}")
     return " ".join(terms)
 

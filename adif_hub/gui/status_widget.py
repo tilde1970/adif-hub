@@ -149,7 +149,9 @@ class _StatusView:
         else:
             color = _DISABLED_DOT_COLOR
         self._dot.setStyleSheet(_dot_style(color))
-        if status == SourceStatus.ACTIVE and self.button.isChecked():
+        self._dot.setToolTip(detail)
+        if (status == SourceStatus.ACTIVE and self.button.isChecked()
+                and not self._stamp_on_receive):
             self._last_active = datetime.now(timezone.utc)
         if status == SourceStatus.THROTTLED:
             m = _THROTTLE_MINS_RE.search(detail)
@@ -159,6 +161,13 @@ class _StatusView:
             )
         else:
             self._throttle_until = None
+        self._refresh_label()
+
+    #: local sources: "active" only means listening, not that a QSO came
+    _stamp_on_receive = False
+
+    def mark_received(self) -> None:
+        self._last_active = datetime.now(timezone.utc)
         self._refresh_label()
 
     def refresh_timestamp(self) -> None:
@@ -266,13 +275,19 @@ class SourceStatusPanel(QWidget):
                    on_export: Callable[[], None] | None = None,
                    export_icon: str = "▶",
                    export_tooltip: str = "Jetzt in Datei schreiben",
-                   initially_enabled: bool = True) -> None:
+                   initially_enabled: bool = True,
+                   stamp_on_receive: bool = False) -> None:
         row = _SourceRow(source_id, label, remote=remote, on_toggle=on_toggle,
                          on_export=on_export, export_icon=export_icon,
                          export_tooltip=export_tooltip,
                          initially_enabled=initially_enabled)
+        row._stamp_on_receive = stamp_on_receive
         self._rows[source_id] = row
         self._layout.addWidget(row)
+
+    def mark_received(self, source_id: str) -> None:
+        if source_id in self._rows:
+            self._rows[source_id].mark_received()
 
     def update_source(self, source_id: str, status: SourceStatus,
                       detail: str = "") -> None:

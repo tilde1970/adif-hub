@@ -5,6 +5,10 @@ The answer is an HTML page with "Result: x out of y records added" and lines
 starting with "Warning:" (record not imported) or "Error:" (nothing done).
 
 Off by default: many logbooks (Wavelog, QLog) upload to eQSL themselves.
+
+A rejected login stops all uploads until the settings are changed or the user
+retries; other server errors pause them.  A rejected record stays in the
+upload overview and is not sent again by itself.
 """
 
 from __future__ import annotations
@@ -13,6 +17,7 @@ import logging
 import re
 import threading
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 from datetime import date
@@ -21,7 +26,7 @@ from ..core.adif_parser import AdifWriter
 from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO
 from ..core.store import _source_tier
-from .base import UploadOutput
+from .base import REJECTED, RETRY_INTERVAL_S, UploadOutput
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +34,25 @@ _API_URL = "https://www.eqsl.cc/qslcard/ImportADIF.cfm"
 _USER_AGENT = "ADIF-Hub/0.1 (github.com/tilde1970/adif-hub)"
 _HEADER = "<PROGRAMID:8>ADIF Hub<EOH>\n"
 _DELAY_S = 1.0
+# What eQSL imports; notes, address and e-mail are none of its business.
+_FIELDS = ("call", "qso_date", "time_on", "band", "freq", "mode", "submode",
+           "rst_sent", "prop_mode", "sat_name", "sat_mode", "qslmsg",
+           "gridsquare", "my_gridsquare", "station_callsign")
+_OPERATING = ("P", "M", "MM", "AM", "QRP")   # not a callsign of its own
+_UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae",
+                          "Ö": "Oe", "Ü": "Ue", "ß": "ss"})
+
+
+def _ascii(text: str) -> str:
+    return unicodedata.normalize(
+        "NFKD", text.translate(_UMLAUTS)).encode("ascii", "ignore").decode()
+
+
+def _account_call(call: str) -> str:
+    parts = call.upper().split("/")
+    while len(parts) > 1 and parts[-1] in _OPERATING:
+        parts.pop()
+    return "/".join(parts)
 
 
 class EqslUploadOutput(UploadOutput):
@@ -44,6 +68,9 @@ class EqslUploadOutput(UploadOutput):
         self.qth_nickname = qth_nickname
         self.timeout = timeout
         self._uploaded = 0
+        self._locked = ""           # why nothing is sent any more
+        self._paused_until = 0.0
+        self._paused_for = ""
         self._set_status(SourceStatus.ACTIVE, "eQSL.cc")
         self._thread = threading.Thread(
             target=self._worker, name="eqsl-uploader", daemon=True
@@ -61,16 +88,29 @@ class EqslUploadOutput(UploadOutput):
             return
         super().handle(qso)
 
+    def set_enabled(self, enabled: bool) -> None:
+        if enabled:
+            self._locked, self._paused_until = "", 0.0
+        super().set_enabled(enabled)
+
+    def retry(self, keys: set[str] | None = None) -> None:
+        self._locked, self._paused_until = "", 0.0     # the user insists
+        super().retry(keys)
+
     def _worker(self) -> None:
         def post(qso: QSO) -> bool:
+            sent = not (self._locked or time.monotonic() < self._paused_until)
             done = self._post(qso)
-            time.sleep(_DELAY_S)
+            if sent:
+                time.sleep(_DELAY_S)
             return done
 
         self._run_single(post)
 
     def _record(self, qso: QSO) -> str:
-        record = AdifWriter.record(qso).strip()
+        plain = QSO(**{name: getattr(qso, name) for name in _FIELDS})
+        plain.qslmsg = _ascii(plain.qslmsg)
+        record = AdifWriter.record(plain).strip()
         if self.qth_nickname:
             nickname = (f"<APP_EQSL_QTH_NICKNAME:{len(self.qth_nickname)}>"
                         f"{self.qth_nickname}")
@@ -79,6 +119,17 @@ class EqslUploadOutput(UploadOutput):
 
     def _post(self, qso: QSO) -> bool:
         """Returns True once nothing is left to do for *qso*."""
+        if self._locked:
+            self._set_error(self._locked)
+            return False
+        if time.monotonic() < self._paused_until:
+            self._set_error(self._paused_for)
+            return False
+        own = qso.station_callsign
+        if own and _account_call(own) != _account_call(self.username):
+            self._set_error(f"{REJECTED}Stationsrufzeichen {own} gehört nicht "
+                            f"zum eQSL-Konto {self.username}")
+            return False
         self._set_status(SourceStatus.CONNECTING, "Sende…")
         data = urllib.parse.urlencode({
             "ADIFData": self._record(qso),
@@ -93,7 +144,7 @@ class EqslUploadOutput(UploadOutput):
                 body = resp.read().decode("latin-1")
         except OSError as exc:
             log.error("eQSL upload error: %s", exc)
-            self._set_error(str(exc))
+            self._pause(f"eQSL nicht erreichbar: {exc}")
             return False
         return self._handle_response(body, qso)
 
@@ -112,7 +163,21 @@ class EqslUploadOutput(UploadOutput):
         message = re.search(r"(Error|Warning):[^\r\n]*", text)
         reason = message[0].strip() if message else "Antwort nicht lesbar"
         log.error("eQSL: %s nicht angenommen: %s", qso.call, reason)
-        self._set_error(reason[:100])
-        # A warning rejects the record for good; errors (login, maintenance)
-        # are tried again.
-        return bool(message and message[1] == "Warning")
+        # "… for date yyyymmdd" is about this record, not about the login
+        per_record = message and (message[1] == "Warning"
+                                  or "for date" in reason)
+        if per_record:
+            self._set_error(f"{REJECTED}{reason}"[:120])
+        elif "eQSL_Pswd" in reason or "eQSL_User" in reason:
+            self._locked = ("eQSL-Anmeldung abgelehnt – Benutzername und "
+                            "Passwort prüfen")
+            self._set_error(self._locked)
+        else:
+            self._pause(reason[:100])
+        return False
+
+    def _pause(self, reason: str) -> None:
+        """One attempt per retry interval while the server has trouble."""
+        self._paused_until = time.monotonic() + RETRY_INTERVAL_S - 1
+        self._paused_for = reason
+        self._set_error(reason)

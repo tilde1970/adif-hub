@@ -12,6 +12,11 @@ auto-generated on first start and stored in
 ``~/.config/adif_hub/sync_key.txt``.  Two instances must share the same
 key — copy the file (or paste the hex string) to the partner machine.
 
+Requests carry a time and a random number, both signed, so a recorded one
+cannot be sent again.  Both ends need the same version of ADIF Hub and clocks
+that agree within a few minutes.  The log itself travels unencrypted: use this
+in your own network only.
+
 No default key is used, so instances with different keys cannot
 accidentally sync in a shared LAN.
 """
@@ -24,6 +29,7 @@ import json
 import logging
 import secrets
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -41,6 +47,7 @@ _KEY_FILE = Path.home() / ".config" / "adif_hub" / "sync_key.txt"
 _SYNC_PATH = "/api/sync"
 _MAX_BODY = 64 * 1024 * 1024   # bytes; read before the HMAC can be checked
 _SOCKET_TIMEOUT = 30           # seconds
+_MAX_AGE = 600                 # seconds a request stays valid
 
 
 # ---------------------------------------------------------------------------
@@ -53,6 +60,7 @@ def load_or_create_key() -> str:
         if _KEY_FILE.exists():
             key = _KEY_FILE.read_text().strip()
             if len(key) == 64:          # 32-byte hex
+                _KEY_FILE.chmod(0o600)  # older versions left it readable
                 return key
     except OSError:
         pass
@@ -60,6 +68,8 @@ def load_or_create_key() -> str:
     key = secrets.token_hex(32)
     try:
         _KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _KEY_FILE.touch(mode=0o600)
+        _KEY_FILE.chmod(0o600)
         _KEY_FILE.write_text(key)
         log.info("Peer sync: neuer Schlüssel generiert → %s", _KEY_FILE)
     except OSError as exc:
@@ -81,6 +91,28 @@ def _sign(key: str, body: bytes) -> str:
 
 def _verify(key: str, body: bytes, signature: str) -> bool:
     return hmac.compare_digest(_sign(key, body), signature)
+
+
+class _Replay:
+    """Accepts every signed request once, and only while it is fresh."""
+
+    def __init__(self) -> None:
+        self._seen: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def accept(self, payload: dict) -> bool:
+        now = time.time()
+        stamp, nonce = payload.get("ts"), payload.get("nonce")
+        if (not isinstance(stamp, (int, float)) or not isinstance(nonce, str)
+                or abs(now - stamp) > _MAX_AGE):
+            return False
+        with self._lock:
+            self._seen = {n: t for n, t in self._seen.items()
+                          if now - t <= _MAX_AGE}
+            if nonce in self._seen:
+                return False
+            self._seen[nonce] = stamp
+        return True
 
 
 # ---------------------------------------------------------------------------
@@ -126,6 +158,7 @@ class PeerSyncServer:
     def _make_handler(self):
         hub = self.hub
         key = self.key
+        replay = _Replay()
 
         class _Handler(BaseHTTPRequestHandler):
             timeout = _SOCKET_TIMEOUT
@@ -153,6 +186,13 @@ class PeerSyncServer:
 
                 try:
                     payload = json.loads(body)
+                    if not replay.accept(payload):
+                        log.warning("Peer sync: veraltete oder wiederholte "
+                                    "Anfrage von %s (Uhrzeit und Version "
+                                    "beider Seiten prüfen)",
+                                    self.client_address[0])
+                        self.send_error(403, "Stale or repeated request")
+                        return
                     adif_in = payload.get("qsos", "")
                     count_in = 0
                     for qso in AdifParser.stream_string(adif_in, source="peer_sync"):
@@ -212,7 +252,8 @@ class PeerSyncClient:
 
         all_qsos = self.hub.store.get_all()
         adif_out = AdifWriter.write_string(all_qsos, program_id="ADIF Hub Peer Sync")
-        payload = json.dumps({"qsos": adif_out}).encode()
+        payload = json.dumps({"qsos": adif_out, "ts": time.time(),
+                              "nonce": secrets.token_hex(16)}).encode()
         sig = _sign(self.key, payload)
 
         req = urllib.request.Request(

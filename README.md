@@ -78,7 +78,7 @@ Online-Quellen (Tier 3) werden nach dem ersten Abruf gedrosselt: nach einem erfo
 
 ## Funktionen
 
-- **Tabelle** mit frei wählbaren ADIF-Spalten (**Ansicht → Spalten auswählen…**), Rufzeichensuche, Sortierung und farbigem QSL-Status
+- **Tabelle** mit frei wählbaren ADIF-Spalten (**Ansicht → Spalten auswählen…**), Suche über alle Felder mit Filter-Fenster, „Nur ohne Bestätigung“, Sortierung und farbigem QSL-Status
 - **Zusammenführen** von Dubletten, automatisch und von Hand
 - **Rufzeichen nachschlagen** bei QRZ.com, HamQTH oder QRZ.ru, um fehlende Angaben zu ergänzen
 - **Löschen** im Hub, auf Wunsch auch bei QRZ.com, Wavelog, HamQTH und HRDLog; gelöschte QSOs lassen sich im Hub wiederherstellen

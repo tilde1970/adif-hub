@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import re
 import sqlite3
 import threading
 from dataclasses import fields as dc_fields
@@ -165,6 +166,14 @@ def _str_to_time(s: str | None) -> time | None:
         return None
 
 
+_PIPE = "\x1f"   # stands for "|" inside a value of the _extra column
+
+
+def _pack_extra(extra: dict) -> str | None:
+    return "|".join(f"{k}={str(v).replace('|', _PIPE)}"
+                    for k, v in extra.items()) or None
+
+
 def _qso_to_row(qso: QSO) -> dict:
     row: dict = {}
     for name in _QSO_FIELDS:
@@ -178,7 +187,7 @@ def _qso_to_row(qso: QSO) -> dict:
         else:
             row[name] = str(val) if val is not None and val != "" else None
     # Extra fields as pipe-separated key=value pairs
-    row["_extra"] = "|".join(f"{k}={v}" for k, v in qso.extra.items()) if qso.extra else None
+    row["_extra"] = _pack_extra(qso.extra)
     # _source is stored but not exported to ADIF
     row["_source"] = qso._source
     return row
@@ -207,7 +216,7 @@ def _row_to_qso(row: sqlite3.Row) -> QSO:
     for part in extra_raw.split("|"):
         if "=" in part:
             k, _, v = part.partition("=")
-            qso.extra[k] = v
+            qso.extra[k] = v.replace(_PIPE, "|")
     qso._source = d.get("_source") or ""
     qso._db_id = d.get("id")
     qso._merged = int(d.get("_merged") or 0)
@@ -286,9 +295,16 @@ def _same_exchange(a: dict, b: dict) -> bool:
     return not _separate_contacts(a, b)
 
 
+_CALL_END = re.compile(r"\d[A-Z]+$")
+
+
 def _base_call(call: str | None) -> str:
     """The call without portable prefix or suffix: OE/SQ5TDW/P → SQ5TDW."""
-    return max((call or "").upper().split("/"), key=len)
+    parts = (call or "").upper().split("/")
+    # A prefix like EA8 or SV9 ends in a digit, a call in letters.
+    calls = [p for p in parts if len(p) >= 3 and _CALL_END.search(p)] or parts
+    # of two equally long ones the later: the prefix comes first
+    return max(reversed(calls), key=len)
 
 
 def _call_variant(a: dict, b: dict) -> bool:
@@ -321,6 +337,7 @@ _UPGRADABLE = {
     "lotw_qsl_sent": "lotw_qslsdate", "lotw_qsl_rcvd": "lotw_qslrdate",
     "eqsl_qsl_sent": "eqsl_qslsdate", "eqsl_qsl_rcvd": "eqsl_qslrdate",
     "qsl_rcvd": "qsl_rdate",
+    "dcl_qsl_sent": "dcl_qslsdate", "dcl_qsl_rcvd": "dcl_qslrdate",
     "qrzcom_qso_upload_status": "qrzcom_qso_upload_date",
     "hrdlog_qso_upload_status": "hrdlog_qso_upload_date",
     "clublog_qso_upload_status": "clublog_qso_upload_date",
@@ -331,13 +348,15 @@ _UPGRADABLE = {
 def status_upgrades(current: "QSO", incoming: "QSO") -> dict[str, str]:
     """Fields that *incoming* reports as sent or confirmed and *current* lacks.
 
-    Only ever towards "yes": "V" and "M" already say more than "Y".
+    Only ever towards "yes" (and "Y" → "V", verified).  "V" and "M" already
+    say more than "Y", "I" means: ignore, set on purpose.
     """
     fields: dict[str, str] = {}
     for name, date_name in _UPGRADABLE.items():
         value = str(getattr(incoming, name, "") or "").upper()
-        if (value not in ("Y", "V")
-                or str(getattr(current, name, "") or "").upper() in ("Y", "V", "M")):
+        have = str(getattr(current, name, "") or "").upper()
+        if (value not in ("Y", "V") or have in ("V", "M", "I")
+                or have == value):
             continue
         fields[name] = value
         day = getattr(incoming, date_name, "")
@@ -891,7 +910,8 @@ class QsoStore:
         sets = ", ".join(f'"{k}"=?' for k in columns)
         self._conn.execute(f"UPDATE qsos SET {sets} WHERE id=?",
                            list(columns.values()) + [row_id])
-        self._conn.commit()
+        if not self._in_transaction:
+            self._conn.commit()
         self._invalidate_read_cache()
 
     def set_fields(self, qso: QSO, fields: dict[str, str],
@@ -1072,6 +1092,17 @@ class QsoStore:
                 (qso.call,) + band_params + (_mode_key(qso.mode), qso.mode) + time_params,
             ).fetchall()
         match = _closest_match(rows, qso)
+        if match is None:
+            # a service may lack (or add) a portable prefix or suffix
+            wanted = _qso_to_row(qso)
+            with self._rlock:
+                rows = self._rconn.execute(
+                    f"SELECT * FROM qsos WHERE INSTR(UPPER(call), ?) > 0 "
+                    f"{band_clause} AND ({time_clause})",
+                    (_base_call(qso.call),) + band_params + time_params,
+                ).fetchall()
+            match = _closest_match(
+                [r for r in rows if _call_variant(dict(r), wanted)], qso)
         return _row_to_qso(match) if match else None
 
     def get_by_ids(self, db_ids: list[int]) -> list[QSO]:
@@ -1399,8 +1430,7 @@ class QsoStore:
                 sent = qso.extra.pop("qslsdate", "")
                 if not received and not sent:
                     continue
-                changes = {"_extra": "|".join(
-                    f"{k}={v}" for k, v in qso.extra.items()) or None}
+                changes = {"_extra": _pack_extra(qso.extra)}
                 # Without paper-QSL status the dates belong to LoTW.
                 if received:
                     if qso.qsl_rcvd.upper() == "Y":
@@ -1413,70 +1443,83 @@ class QsoStore:
             self._conn.execute("PRAGMA user_version = 3")
             self._conn.commit()
 
+    _in_transaction = False     # set while a migration must be all or nothing
+
     def _migrate_submodes(self) -> None:
+        """All or nothing: a half-done run could not find the twins again."""
+        with self._lock:
+            self._in_transaction = True
+            try:
+                self._migrate_submodes_locked()
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            finally:
+                self._in_transaction = False
+
+    def _migrate_submodes_locked(self) -> None:
         """Once per ADIF version: one spelling per mode (adif_modes.to_hub).
 
         Merges rows with their twins from services that spell it differently.
         """
-        with self._lock:
-            self._conn.execute(
-                "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
-            done = self._conn.execute(
-                "SELECT value FROM meta WHERE key='adif_modes'").fetchone()
-            if done and done[0] == ADIF_VERSION:
-                return
-            changed = []
-            for row in self._conn.execute(
-                    "SELECT id, mode, submode FROM qsos").fetchall():
-                old = (row["mode"] or "", row["submode"] or "")
-                new = to_hub(*old)
-                if new != old:
-                    self._write_columns(row["id"], {"mode": new[0],
-                                                    "submode": new[1] or None})
-                    changed.append(row["id"])
-            removed = 0
-            for row_id in changed:
-                row = self._conn.execute(
-                    "SELECT * FROM qsos WHERE id=?", (row_id,)).fetchone()
-                if row is None:      # merged into an earlier one
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        done = self._conn.execute(
+            "SELECT value FROM meta WHERE key='adif_modes'").fetchone()
+        if done and done[0] == ADIF_VERSION:
+            return
+        changed = []
+        for row in self._conn.execute(
+                "SELECT id, mode, submode FROM qsos").fetchall():
+            old = (row["mode"] or "", row["submode"] or "")
+            new = to_hub(*old)
+            if new != old:
+                self._write_columns(row["id"], {"mode": new[0],
+                                                "submode": new[1] or None})
+                changed.append(row["id"])
+        removed = 0
+        for row_id in changed:
+            row = self._conn.execute(
+                "SELECT * FROM qsos WHERE id=?", (row_id,)).fetchone()
+            if row is None:      # merged into an earlier one
+                continue
+            row = dict(row)
+            twins = [dict(t) for t in self._conn.execute(
+                "SELECT * FROM qsos WHERE id != ? AND UPPER(mode)=UPPER(?) "
+                "AND UPPER(call)=UPPER(?) AND UPPER(band)=UPPER(?) "
+                "AND qso_date=?",
+                (row_id, row["mode"], row["call"], row["band"],
+                 row["qso_date"]))]
+            for twin in twins:
+                if (not self._within_window(row, twin)
+                        or _separate_contacts(row, twin)):
                     continue
-                row = dict(row)
-                twins = [dict(t) for t in self._conn.execute(
-                    "SELECT * FROM qsos WHERE id != ? AND UPPER(mode)=UPPER(?) "
-                    "AND UPPER(call)=UPPER(?) AND UPPER(band)=UPPER(?) "
-                    "AND qso_date=?",
-                    (row_id, row["mode"], row["call"], row["band"],
-                     row["qso_date"]))]
-                for twin in twins:
-                    if (not self._within_window(row, twin)
-                            or _separate_contacts(row, twin)):
-                        continue
-                    row, _ = _merge_into(
-                        row, _row_to_qso(twin),
-                        int(twin.get("_priority") or _DEFAULT_TIER),
-                        int(row.get("_priority") or _DEFAULT_TIER))
-                    self._conn.execute("DELETE FROM qsos WHERE id=?", (twin["id"],))
-                    removed += 1
-                self._update(row_id, row)
-            # deleted contacts carry no submode; VARA HF is the usual one
-            self._conn.execute(
-                "CREATE TABLE IF NOT EXISTS deleted "
-                "(call TEXT, band TEXT, mode TEXT, qso_date TEXT, minute TEXT)")
-            for (mode,) in self._conn.execute(
-                    "SELECT DISTINCT mode FROM deleted").fetchall():
-                new = ("VARA HF" if (mode or "").upper() == "DYNAMIC"
-                       else to_hub(mode or "", "")[0])
-                if new != (mode or ""):
-                    self._conn.execute(
-                        "UPDATE deleted SET mode=? WHERE mode=?", (new, mode))
-            self._conn.execute(
-                "INSERT OR REPLACE INTO meta VALUES ('adif_modes', ?)",
-                (ADIF_VERSION,))
-            self._conn.commit()
-            self._invalidate_read_cache()
-            if removed:
-                log.info("Store: %d doppelte Zeile(n) nach Mode-Angleich "
-                         "zusammengeführt", removed)
+                row, _ = _merge_into(
+                    row, _row_to_qso(twin),
+                    int(twin.get("_priority") or _DEFAULT_TIER),
+                    int(row.get("_priority") or _DEFAULT_TIER))
+                self._conn.execute("DELETE FROM qsos WHERE id=?", (twin["id"],))
+                removed += 1
+            self._update(row_id, row)
+        # deleted contacts carry no submode; VARA HF is the usual one
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS deleted "
+            "(call TEXT, band TEXT, mode TEXT, qso_date TEXT, minute TEXT)")
+        for (mode,) in self._conn.execute(
+                "SELECT DISTINCT mode FROM deleted").fetchall():
+            new = ("VARA HF" if (mode or "").upper() == "DYNAMIC"
+                   else to_hub(mode or "", "")[0])
+            if new != (mode or ""):
+                self._conn.execute(
+                    "UPDATE deleted SET mode=? WHERE mode=?", (new, mode))
+        self._conn.execute(
+            "INSERT OR REPLACE INTO meta VALUES ('adif_modes', ?)",
+            (ADIF_VERSION,))
+        self._invalidate_read_cache()
+        if removed:
+            log.info("Store: %d doppelte Zeile(n) nach Mode-Angleich "
+                     "zusammengeführt", removed)
 
     def _migrate_calls_and_bands(self) -> None:
         """One-time: bands in lower case, call variants of online services merged."""
@@ -1658,5 +1701,6 @@ class QsoStore:
             f'UPDATE qsos SET {sets}, _merged=_merged+1 WHERE id=?',
             vals + [row_id],
         )
-        self._conn.commit()
+        if not self._in_transaction:
+            self._conn.commit()
         self._invalidate_read_cache()
