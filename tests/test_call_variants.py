@@ -76,3 +76,14 @@ def test_hrdlog_skips_online_only(monkeypatch, tmp_path, hub):  # noqa: F811
     live = _qso("DL3NET", "LoTW")
     out.handle(live)
     assert queued == ["DL1LOG", "DL1LOG"]
+
+
+def test_reread_log_is_added_as_a_source(tmp_path):
+    store = QsoStore(tmp_path / "q.db")
+    store.insert_or_merge(_qso("DL1AAA", "WSJT-X"))
+    for _ in range(2):          # the second time nothing is left to do
+        again = _qso("DL1AAA", "QLog")
+        again._catchup = True
+        _, action = store.insert_or_merge(again)
+    assert action == "duplicate"
+    assert _rows(store) == [("DL1AAA", "30m", ["QLog", "WSJT-X"])]

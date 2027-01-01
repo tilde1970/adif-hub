@@ -332,18 +332,17 @@ def _fill_from_catchup(existing: dict, incoming: QSO) -> bool:
     """
     changed = _adopt_logged_call(existing, incoming)
     changed = _prefer_ft4(existing, existing.get("mode"), incoming.mode) or changed
-    # it is in a log after all, no longer known to online services only
-    logged = (_online_only(existing.get("_source"))
-              and not _online_only(incoming._source))
     # the log knows the mode better than the service the record came from
     if (_online_only(existing.get("_source")) and not _online_only(incoming._source)
             and incoming.mode and incoming.mode.upper() not in _GENERIC_MODES
             and _mode_key(incoming.mode) != _mode_key(existing.get("mode"))):
         existing["mode"], existing["submode"] = incoming.mode, incoming.submode or None
         changed = True
-    if logged:
-        existing["_source"] = "+".join(filter(None, (
-            existing.get("_source"), incoming._source)))
+    # every log the contact is found in counts as a source
+    sources = [s for s in (existing.get("_source") or "").split("+") if s]
+    new = [s for s in (incoming._source or "").split("+") if s and s not in sources]
+    if new:
+        existing["_source"] = "+".join(sources + new)
         changed = True
     for name, value in _qso_to_row(incoming).items():
         if name.startswith("_") or name in (

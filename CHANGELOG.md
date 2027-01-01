@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.23 — 2027-01-01
+
+### Fixes
+- Beim Neueinlesen lokaler Logs wird jedes Programm, in dem das QSO steht, als Quelle ergänzt (z. B. fehlte `QL` bei QSOs aus WSJT-X).
+
 ## v0.9.22 — 2027-01-01
 
 ### Neu
