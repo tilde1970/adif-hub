@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.17 — 2027-01-01
+
+### Fixes
+- Source-Badge „HQ“ erscheint auch bei QSOs, die ADIF Hub selbst zu HamQTH hochgeladen hat; bereits hochgeladene werden beim nächsten Abgleich nachgetragen.
+
 ## v0.9.16 — 2026-12-29
 
 ### Neu
