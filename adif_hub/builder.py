@@ -149,6 +149,7 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
     from .outputs.qrz_upload import QrzUploadOutput
     from .outputs.hamqth_upload import HamqthUploadOutput
     from .outputs.hrdlog_upload import HrdlogUploadOutput
+    from .outputs.eqsl_upload import EqslUploadOutput
 
     outputs = []
     out = cfg.get("outputs", {})
@@ -230,6 +231,19 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
         hub.add_output(o.handle)
         outputs.append(o)
 
+    eqslu = out.get("eqsl_upload", {})
+    if eqslu.get("enabled", False) and "eqsl_upload" not in missing:
+        # same account as for fetching the confirmations
+        account = cfg.get("sources", {}).get("eqsl", {})
+        o = EqslUploadOutput(
+            hub,
+            username=account["username"],
+            password=account["password"],
+            qth_nickname=eqslu.get("qth_nickname", ""),
+        )
+        hub.add_output(o.handle)
+        outputs.append(o)
+
     return outputs
 
 
@@ -252,6 +266,12 @@ def missing_output_settings(cfg: dict) -> dict[str, str]:
         hints = [hint for key, hint in fields if not section.get(key)]
         if hints:
             missing[output_id] = hints[0]
+    if cfg.get("outputs", {}).get("eqsl_upload", {}).get("enabled", False):
+        account = cfg.get("sources", {}).get("eqsl", {})
+        if not account.get("username"):
+            missing["eqsl_upload"] = "Benutzername fehlt"
+        elif not account.get("password"):
+            missing["eqsl_upload"] = "Passwort fehlt"
     return missing
 
 

@@ -68,6 +68,7 @@ Online-Quellen (Tier 3) werden nach dem ersten Abruf gedrosselt: nach einem erfo
 | **QRZ.com Upload** | Echtzeit-Upload ins QRZ.com-Logbuch |
 | **HRDLog Upload** | Echtzeit-Upload ins HRDLog.net-Logbuch |
 | **HamQTH Upload** | Echtzeit-Upload via HamQTH |
+| **eQSL Upload** | Echtzeit-Upload zu eQSL.cc (standardmäßig aus) |
 
 ---
 

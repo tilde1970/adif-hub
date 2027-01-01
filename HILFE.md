@@ -101,7 +101,7 @@ HamQTH         –            ● [↑] 2 Std.
 | Dienst | ↓ Abrufen | ↑ Hochladen |
 |--------|-----------|-------------|
 | QRZ.com, Wavelog, LoTW | ja | ja |
-| eQSL | ja | – |
+| eQSL | ja | ja |
 | HamQTH, HRDLog | – | ja |
 
 - **–** bedeutet: gibt es nicht. Ein blasser Pfeil bedeutet: noch nicht unter *Datei → Konfigurieren…* eingerichtet.
@@ -355,9 +355,13 @@ Dafür braucht es ein **v2-Token** (beginnt mit `wl2_`, Rechte `qso:read` und `q
 
 Geändert wird nur, was in der Vorher-Nachher-Liste angehakt ist. Die alten Werte stehen danach in `~/.local/share/adif_hub/backups/wavelog_vorher_….json`. Wavelog markiert geänderte QSOs für ClubLog und HRDLog als geändert, wie bei einer Bearbeitung in der Weboberfläche.
 
+### eQSL-Upload
+
+Unter **Datei → Konfigurieren… → eQSL** einschaltbar, standardmäßig aus. Es gelten Benutzername und Passwort des eQSL-Abrufs; der *QTH Nickname* ist nur nötig, wenn es zum Rufzeichen mehrere eQSL-Konten gibt. Hochgeladen werden neu geloggte QSOs, die noch nicht als gesendet markiert sind. Ein älteres Log wird nicht nachträglich hochgeladen. Lädt schon ein anderes Programm (z. B. Wavelog) zu eQSL hoch, bleibt der Upload besser aus.
+
 ### Wartende Uploads
 
-**Werkzeuge → Wartende Uploads** zeigt, was noch nicht übertragen wurde, mit dem Grund. *Erneut versuchen* gilt für die markierten Zeilen, ohne Markierung für alle. LoTW, QRZ.com und HamQTH merken sich offene Uploads über den Neustart hinaus; bei Wavelog und HRDLog erscheinen nur Fehlschläge seit dem Programmstart. Von einem Dienst endgültig abgelehnte QSOs werden nicht erneut versucht und erscheinen nicht.
+**Werkzeuge → Wartende Uploads** zeigt, was noch nicht übertragen wurde, mit dem Grund. *Erneut versuchen* gilt für die markierten Zeilen, ohne Markierung für alle. LoTW, QRZ.com, HamQTH und eQSL merken sich offene Uploads über den Neustart hinaus; bei Wavelog und HRDLog erscheinen nur Fehlschläge seit dem Programmstart. Von einem Dienst endgültig abgelehnte QSOs werden nicht erneut versucht und erscheinen nicht.
 
 ### Sicherung und Neuaufbau
 

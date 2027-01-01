@@ -289,7 +289,7 @@ _SERVICES: tuple[tuple[str, bool, bool], ...] = (
     ("QRZ.com", True, True),
     ("Wavelog", True, True),
     ("LoTW", True, True),
-    ("eQSL", True, False),
+    ("eQSL", True, True),
     ("HamQTH", False, True),
     ("HRDLog", False, True),
 )
@@ -297,7 +297,7 @@ SOURCE_SERVICES = {"qrz_logbook": "QRZ.com", "wavelog": "Wavelog",
                    "lotw": "LoTW", "eqsl": "eQSL"}
 OUTPUT_SERVICES = {"qrz_upload": "QRZ.com", "wavelog": "Wavelog",
                    "lotw_upload": "LoTW", "hamqth_upload": "HamQTH",
-                   "hrdlog_upload": "HRDLog"}
+                   "hrdlog_upload": "HRDLog", "eqsl_upload": "eQSL"}
 
 
 class DirectionButton(SourceButton):

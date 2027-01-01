@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.26 — 2027-01-01
+
+### Neu
+- eQSL-Upload für neu geloggte QSOs, standardmäßig aus (**Datei → Konfigurieren… → eQSL**).
+
 ## v0.9.25 — 2027-01-01
 
 ### Neu

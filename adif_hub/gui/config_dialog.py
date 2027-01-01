@@ -706,6 +706,19 @@ class ConfigDialog(QDialog):
         self._eqsl_hours.setSuffix(" h")
         ef.addRow("Alle:", self._eqsl_hours)
         layout.addWidget(eqsl_box)
+
+        up_box = QGroupBox("eQSL — Upload")
+        uf = QFormLayout(up_box)
+        self._eqsl_up_enabled = QCheckBox("eQSL-Upload aktivieren")
+        self._eqsl_up_enabled.setToolTip(
+            "Nutzt Benutzername und Passwort von oben. Aus lassen, wenn schon "
+            "ein anderes Programm (z. B. Wavelog) zu eQSL hochlädt.")
+        uf.addRow(self._eqsl_up_enabled)
+        self._eqsl_nickname = QLineEdit()
+        self._eqsl_nickname.setPlaceholderText(
+            "nur bei mehreren eQSL-Konten zum selben Rufzeichen")
+        uf.addRow("QTH Nickname:", self._eqsl_nickname)
+        layout.addWidget(up_box)
         layout.addStretch()
         return w
 
@@ -973,6 +986,10 @@ class ConfigDialog(QDialog):
         self._set(self._hq_pass, hq.get("password"))
         self._set(self._hq_call, hq.get("callsign"))
 
+        eu = out.get("eqsl_upload", {})
+        self._eqsl_up_enabled.setChecked(eu.get("enabled", False))
+        self._set(self._eqsl_nickname, eu.get("qth_nickname"))
+
         # HRDLog.net Upload (output)
         hrdlog = out.get("hrdlog_upload", {})
         self._hrdlog_enabled.setChecked(hrdlog.get("enabled", False))
@@ -1186,6 +1203,10 @@ class ConfigDialog(QDialog):
                 "username": self._hq_user.text().strip(),
                 "password": self._hq_pass.text(),
                 "callsign": self._hq_call.text().strip().upper(),
+            },
+            "eqsl_upload": {
+                "enabled":      self._eqsl_up_enabled.isChecked(),
+                "qth_nickname": self._eqsl_nickname.text().strip(),
             },
             "hrdlog_upload": {
                 "enabled":      self._hrdlog_enabled.isChecked(),
