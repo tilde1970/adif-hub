@@ -19,6 +19,7 @@ from dataclasses import fields as dc_fields
 from datetime import date, time, datetime, timedelta
 from pathlib import Path
 
+from .adif_modes import to_hub
 from .qso import QSO
 
 log = logging.getLogger(__name__)
@@ -38,9 +39,7 @@ _GENERIC_MODES = frozenset({
 _MODE_ALIASES: dict[str, str] = {
     # FSQ (Fast Simple QSO) variants.
     # QLog and other loggers use MODE=FSQCALL; normalise to ADIF "FSQ".
-    # NOTE: FT2 and FT4 are also standalone modes (FT2 is a newer
-    # standalone mode; FT4 is WSJT-X FT4), so they cannot be safely
-    # aliased to FSQ here — that would merge genuinely different QSOs.
+    # FT2 and FT4 are modes of their own and must not be aliased to FSQ.
     "FSQCALL": "FSQ",
     # Olivia with bandwidth/speed qualifiers
     "OLIVIA 4/125":   "OLIVIA",
@@ -646,6 +645,7 @@ class QsoStore:
         self._migrate_priorities()
         self._migrate_mfsk16()
         self._migrate_qsl_dates()
+        self._migrate_submodes()
         with self._lock:
             self._conn.execute(
                 "CREATE TABLE IF NOT EXISTS deleted "
@@ -1301,6 +1301,65 @@ class QsoStore:
                 self._write_columns(row["id"], changes)
             self._conn.execute("PRAGMA user_version = 3")
             self._conn.commit()
+
+    def _migrate_submodes(self) -> None:
+        """One-time: one spelling per mode (see adif_modes.to_hub).
+
+        Merges rows with their twins from services that spell it differently.
+        """
+        with self._lock:
+            if self._conn.execute("PRAGMA user_version").fetchone()[0] >= 4:
+                return
+            changed = []
+            for row in self._conn.execute(
+                    "SELECT id, mode, submode FROM qsos").fetchall():
+                old = (row["mode"] or "", row["submode"] or "")
+                new = to_hub(*old)
+                if new != old:
+                    self._write_columns(row["id"], {"mode": new[0],
+                                                    "submode": new[1] or None})
+                    changed.append(row["id"])
+            removed = 0
+            for row_id in changed:
+                row = self._conn.execute(
+                    "SELECT * FROM qsos WHERE id=?", (row_id,)).fetchone()
+                if row is None:      # merged into an earlier one
+                    continue
+                row = dict(row)
+                twins = [dict(t) for t in self._conn.execute(
+                    "SELECT * FROM qsos WHERE id != ? AND UPPER(mode)=UPPER(?) "
+                    "AND UPPER(call)=UPPER(?) AND UPPER(band)=UPPER(?) "
+                    "AND qso_date=?",
+                    (row_id, row["mode"], row["call"], row["band"],
+                     row["qso_date"]))]
+                for twin in twins:
+                    if (not self._within_window(row, twin)
+                            or _separate_contacts(row, twin)):
+                        continue
+                    row, _ = _merge_into(
+                        row, _row_to_qso(twin),
+                        int(twin.get("_priority") or _DEFAULT_TIER),
+                        int(row.get("_priority") or _DEFAULT_TIER))
+                    self._conn.execute("DELETE FROM qsos WHERE id=?", (twin["id"],))
+                    removed += 1
+                self._update(row_id, row)
+            # deleted contacts carry no submode; VARA HF is the usual one
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS deleted "
+                "(call TEXT, band TEXT, mode TEXT, qso_date TEXT, minute TEXT)")
+            for (mode,) in self._conn.execute(
+                    "SELECT DISTINCT mode FROM deleted").fetchall():
+                new = ("VARA HF" if (mode or "").upper() == "DYNAMIC"
+                       else to_hub(mode or "", "")[0])
+                if new != (mode or ""):
+                    self._conn.execute(
+                        "UPDATE deleted SET mode=? WHERE mode=?", (new, mode))
+            self._conn.execute("PRAGMA user_version = 4")
+            self._conn.commit()
+            self._invalidate_read_cache()
+            if removed:
+                log.info("Store: %d doppelte Zeile(n) nach Mode-Angleich "
+                         "zusammengeführt", removed)
 
     def _migrate_source_names(self) -> None:
         """Normalise legacy filename-based _source values to proper labels.

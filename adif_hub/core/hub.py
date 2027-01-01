@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import mojibake
+from .adif_modes import to_hub
 from .qso import QSO, upload_key
 from .store import _GENERIC_MODES, _MODE_ALIASES
 
@@ -33,10 +34,9 @@ def _normalize_mode(qso: QSO) -> None:
         qso.mode = qso.submode
         qso.submode = ""
 
-    # LSB/USB are submodes of SSB; some services send them as the mode.
-    if qso.mode.upper() in ("LSB", "USB"):
-        qso.submode = qso.mode.upper()
-        qso.mode = "SSB"
+    # One spelling per mode: DYNAMIC + VARA HF → VARA HF, USB → SSB + USB,
+    # PSK31 → PSK + PSK31.
+    qso.mode, qso.submode = to_hub(qso.mode, qso.submode)
 
     canonical = _MODE_ALIASES.get(qso.mode.upper())
     if canonical:

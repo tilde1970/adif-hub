@@ -13,7 +13,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from .mojibake import repair
-from .qso import MFSK_SUBMODES, QSO
+from .adif_modes import to_adif
+from .qso import QSO
 from .store import _STATUS_RANK
 
 log = logging.getLogger(__name__)
@@ -90,8 +91,8 @@ def qso_to_contacts_row(qso: QSO) -> dict:
     }
 
     mode, submode = _f(qso, "mode"), _f(qso, "submode")
-    if mode and mode.upper() in MFSK_SUBMODES:
-        mode, submode = "MFSK", mode.upper()
+    if mode:
+        mode, submode = to_adif(mode, submode or "")
 
     # Nullable columns — only set when we have a value
     optional: dict = {

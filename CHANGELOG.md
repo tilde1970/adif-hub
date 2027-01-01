@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.19 — 2027-01-01
+
+### Fixes
+- VARA-QSOs erschienen doppelt (QLog: `DYNAMIC` + `VARA HF`, QRZ.com: `VARA HF`). Vorhandene Doppel werden beim Start zusammengeführt.
+- Alle Submodes aus ADIF 3.1.8 (u. a. FT2, JTTY, FREEDATA, PSK31, C4FM) werden in beiden Schreibweisen als dasselbe QSO erkannt und ADIF-konform als Mode + Submode exportiert.
+- HRDLog: Nach einem Timeout steht auch ein bereits vorhandenes QSO im Log.
+
 ## v0.9.18 — 2027-01-01
 
 ### Neu

@@ -32,6 +32,7 @@ from pathlib import Path
 
 from ..core.adif_parser import AdifWriter
 from ..core.hub import AdifHub, SourceStatus
+from ..core.adif_modes import tracking_mode
 from ..core.qso import QSO
 from ..core.store import _source_tier
 from .base import BaseOutput
@@ -104,7 +105,7 @@ def _qso_key(qso: QSO) -> str:
         time_str = str(time_val).replace(":", "")[:4].strip()
 
     band = str(qso.band or "").lower().strip()
-    mode = str(qso.mode or "").upper().strip()
+    mode = tracking_mode(str(qso.mode or "").strip()).upper()
     return "|".join([call, date_str, time_str, band, mode])
 
 

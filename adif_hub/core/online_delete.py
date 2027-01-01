@@ -25,6 +25,7 @@ from pathlib import Path
 from ..outputs.base import PendingUploads
 from .adif_parser import AdifParser, AdifWriter
 from .hub import _normalize_mode
+from .adif_modes import tracking_mode
 from .qso import QSO
 from .store import _GENERIC_MODES, _mode_key, _qso_to_row, _separate_contacts
 from .wavelog_v2 import WavelogV2
@@ -198,7 +199,7 @@ class HamQth:
         qso = item.qso
         params = {"call": qso.call, "qso_date": qso.qso_date.strftime("%Y%m%d"),
                   "time_on": qso.time_on.strftime("%H%M"), "band": qso.band.upper(),
-                  "mode": qso.mode.upper()}
+                  "mode": tracking_mode(qso.mode).upper()}
         if self._callsign != self._user.upper():
             params["callsign"] = self._callsign
         request = urllib.request.Request(

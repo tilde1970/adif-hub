@@ -35,6 +35,7 @@ from pathlib import Path
 
 from ..core.adif_parser import AdifWriter
 from ..core.hub import AdifHub, SourceStatus
+from ..core.adif_modes import tracking_mode
 from ..core.qso import QSO
 from ..core.store import _source_tier
 from .base import UploadOutput
@@ -51,7 +52,7 @@ _MAX_ERRORS = 5         # consecutive lookup errors before giving up for now
 def _track_key(qso: QSO) -> str:
     day = qso.qso_date.strftime("%Y%m%d") if qso.qso_date else ""
     at = qso.time_on.strftime("%H%M") if qso.time_on else ""
-    return f"{qso.call}|{day}|{at}|{qso.band}|{qso.mode}".upper()
+    return f"{qso.call}|{day}|{at}|{qso.band}|{tracking_mode(qso.mode)}".upper()
 
 
 class HamqthUploadOutput(UploadOutput):
@@ -135,7 +136,7 @@ class HamqthUploadOutput(UploadOutput):
         params = {"mycall": qso.call, "hiscall": self.callsign,
                   "date": qso.qso_date.isoformat(), "band": qso.band.upper()}
         if with_mode:
-            params["mode"] = qso.mode.upper()
+            params["mode"] = tracking_mode(qso.mode).upper()
         request = urllib.request.Request(
             _VERIFY_URL + "?" + urllib.parse.urlencode(params),
             headers={"User-Agent": _PRG_NAME})

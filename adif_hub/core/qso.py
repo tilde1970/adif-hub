@@ -9,13 +9,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field, fields
 from datetime import date, time, datetime
 
+from .adif_modes import to_adif, to_hub
+
 
 # Attribute name (same as QLog's column) → official ADIF field name
 ADIF_NAMES = {"qsl_rdate": "qslrdate", "qsl_sdate": "qslsdate"}
-
-# ADIF knows these as submodes of MFSK; the hub keeps them as the mode.
-MFSK_SUBMODES = frozenset({"FT4", "Q65", "FST4", "FST4W", "JS8"})
-
 
 def upload_key(qso: "QSO") -> str:
     """Identifies a QSO in upload queues.
@@ -23,9 +21,7 @@ def upload_key(qso: "QSO") -> str:
     Must be the same before and after the QSO was stored as ADIF, which
     writes FT4 & Co. as MFSK + submode and drops fractions of a second.
     """
-    mode, submode = (qso.mode or "").upper(), (qso.submode or "").upper()
-    if mode == "MFSK" and submode in MFSK_SUBMODES:
-        mode = submode
+    mode = to_hub(qso.mode or "", qso.submode or "")[0].upper()
     return "|".join((str(qso.call or "").upper(), str(qso.qso_date or ""),
                      str(qso.time_on or "")[:8], str(qso.band or "").upper(), mode))
 
@@ -276,9 +272,11 @@ class QSO:
         for internal, official in ADIF_NAMES.items():
             if internal in result:
                 result[official] = result.pop(internal)
-        if result.get("mode", "").upper() in MFSK_SUBMODES:
-            result["submode"] = result["mode"].upper()
-            result["mode"] = "MFSK"
+        mode, submode = to_adif(result.get("mode", ""), result.get("submode", ""))
+        if mode:
+            result["mode"] = mode
+        if submode:
+            result["submode"] = submode
         return result
 
     def __str__(self) -> str:
