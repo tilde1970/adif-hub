@@ -15,7 +15,7 @@ import struct
 import threading
 from datetime import date, time
 
-from ..core.hub import AdifHub
+from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO
 from .base import BaseSource
 

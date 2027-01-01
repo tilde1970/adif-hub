@@ -17,7 +17,7 @@ import logging
 import socket
 import threading
 
-from ..core.hub import AdifHub
+from ..core.hub import AdifHub, SourceStatus
 from .base import BaseSource
 from .wsjtx import _decode_qso_logged   # protocol is identical
 

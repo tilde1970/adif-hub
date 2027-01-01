@@ -1192,6 +1192,7 @@ class _HubSignalBridge(QObject):
     qso_received           = pyqtSignal(object)            # QSO
     status_changed         = pyqtSignal(str, object, str)  # source_id, SourceStatus, detail
     output_status_changed  = pyqtSignal(str, object, str)  # output_id, SourceStatus, detail
+    live_qso_posted        = pyqtSignal(str)               # _source of the sender
     lookup_results_ready   = pyqtSignal(object)            # list[tuple[key, QSO]]
     sync_result            = pyqtSignal(str)               # result message string
     loading_progress       = pyqtSignal(int, int)          # (done, total)
@@ -1883,6 +1884,7 @@ class MainWindow(QMainWindow):
 
     def _connect_signals(self) -> None:
         self._bridge.qso_received.connect(self._on_qso)
+        self._bridge.live_qso_posted.connect(self._mark_received)
         self._bridge.status_changed.connect(self._on_status_changed)
         self._bridge.output_status_changed.connect(self._on_output_status_changed)
         self._bridge.lookup_results_ready.connect(self._on_lookup_results)
@@ -1909,6 +1911,7 @@ class MainWindow(QMainWindow):
         self._qso_callback = self._bridge.qso_received.emit
         self.hub.add_output(self._qso_callback)
         self.hub.add_status_listener(self._bridge.status_changed.emit)
+        self.hub.add_received_listener(self._bridge.live_qso_posted.emit)
         self.hub.add_output_status_listener(
             self._bridge.output_status_changed.emit)
         self.hub.on_loading_progress(self._bridge.loading_progress.emit)
@@ -1937,7 +1940,7 @@ class MainWindow(QMainWindow):
         self._start_hint.setText(
             "Noch keine Quelle eingeschaltet. Zum Empfangen auf den Namen einer "
             "lokalen Quelle" + (" oder bei einem Online-Dienst auf ↓" if online else "")
-            + " klicken. Neue Quellen: Datei → Konfigurieren….")
+            + " klicken. Neue Quellen: Datei → Konfigurieren….".removesuffix("."))
 
         # radio software first, then logbooks, then online services
         for source in sorted(self.sources,
@@ -1988,6 +1991,7 @@ class MainWindow(QMainWindow):
                     output.output_id, output.label, remote=output.remote,
                     on_toggle=_out_toggle,
                     on_export=getattr(output, "write_now", None),
+                    counts_only=True,
                     initially_enabled=initially_enabled)
             status, detail = self.hub.get_output_status(output.output_id)
             self._show_output_status(output.output_id, status, detail)
@@ -2044,7 +2048,6 @@ class MainWindow(QMainWindow):
 
     def _on_qso(self, qso: QSO) -> None:
         if qso._live:
-            self._mark_received(qso)
             self._flush_pending()
             self._insert_rows([qso])
             self._table.scrollToTop()
@@ -2060,12 +2063,12 @@ class MainWindow(QMainWindow):
                 # Historical load — buffer for batch insert
                 self._pending.append(qso)
 
-    def _mark_received(self, qso: QSO) -> None:
+    def _mark_received(self, sender: str) -> None:
         """Note the time at the sidebar row of the source that sent *qso*."""
         def plain(name: str) -> str:
             return re.sub(r"[^a-z0-9.]", "", name.lower().removeprefix("adif:"))
 
-        senders = {plain(part) for part in (qso._source or "").split("+")}
+        senders = {plain(part) for part in sender.split("+")}
         for source in self.sources:
             if plain(source.source_id) in senders:
                 self._status_panel.mark_received(source.source_id)
@@ -2237,10 +2240,7 @@ class MainWindow(QMainWindow):
         delete_action = menu.addAction("Löschen" + suffix)
         online_delete_action = menu.addAction("Löschen (auch online)…" + suffix)
 
-        chosen = menu.exec(self._table.viewport().mapToGlobal(pos))
-        if chosen is None:
-            return
-
+        # Taken before the menu opens: rows move while it is open.
         qsos = []
         for row in rows:
             item = self._table.item(row, 0)
@@ -2248,6 +2248,10 @@ class MainWindow(QMainWindow):
                 qso = item.data(Qt.ItemDataRole.UserRole)
                 if qso:
                     qsos.append((row, qso))
+
+        chosen = menu.exec(self._table.viewport().mapToGlobal(pos))
+        if chosen is None:
+            return
 
         if chosen == udp_action and udp is not None:
             for _, qso in qsos:
@@ -2601,6 +2605,9 @@ class MainWindow(QMainWindow):
         if not path:
             return
         qsos = list(AdifParser.stream_file(Path(path), source="Wiederhergestellt"))
+        for qso in qsos:
+            qso._source = qso.extra.pop(
+                online_delete.SOURCE_FIELD, "") or qso._source
         self.hub.store.restore(qsos)
         for qso in qsos:
             qso._live = False        # nothing is uploaded again
@@ -3225,8 +3232,8 @@ class MainWindow(QMainWindow):
         from PyQt6.QtWidgets import QMessageBox
         from ..core.adif_parser import AdifWriter
 
-        chosen = self._choose_export()
-        if chosen is None:
+        ok, chosen = self._choose_export()
+        if not ok:
             return
         # not the file the running ADIF output writes to
         default_path = str(
@@ -3237,7 +3244,7 @@ class MainWindow(QMainWindow):
             return
 
         qsos = self.hub.store.get_all()
-        if chosen:
+        if chosen is not None:
             ids = {q._db_id for q in chosen}
             qsos = [q for q in qsos if q._db_id in ids]
         try:
@@ -3255,28 +3262,32 @@ class MainWindow(QMainWindow):
         )
         log.info("ADIF export: %d QSOs → %s", len(qsos), path)
 
-    def _choose_export(self) -> list[QSO] | None:
-        """The records to export: [] for all of them, None if cancelled."""
+    def _choose_export(self) -> tuple[bool, list[QSO] | None]:
+        """(False, …) if cancelled; the records to export, None for all."""
         from PyQt6.QtWidgets import QInputDialog
 
-        rows = range(self._table.rowCount())
-        shown = [r for r in rows if not self._table.isRowHidden(r)]
+        # The records are taken now: rows move while the question is open.
+        def records(rows) -> list[QSO]:
+            return [self._table.item(r, 0).data(Qt.ItemDataRole.UserRole)
+                    for r in rows]
+
+        shown = [r for r in range(self._table.rowCount())
+                 if not self._table.isRowHidden(r)]
         marked = sorted({i.row() for i in self._table.selectedIndexes()}
                         & set(shown))
-        choices = {"Alle QSOs": list[int]()}
-        if len(shown) < self._table.rowCount():
-            choices[f"Nur die angezeigten ({len(shown)})"] = shown
+        choices: dict[str, list[QSO] | None] = {"Alle QSOs": None}
+        if shown and len(shown) < self._table.rowCount():
+            choices[f"Nur die angezeigten ({len(shown)})"] = records(shown)
         if len(marked) > 1:
-            choices[f"Nur die markierten ({len(marked)})"] = marked
-        if len(choices) == 1:
-            return []
+            choices[f"Nur die markierten ({len(marked)})"] = records(marked)
+        if len(choices) == 1 and (shown or not self._table.rowCount()):
+            return True, None
         choice, ok = QInputDialog.getItem(
-            self, "ADIF exportieren", "Was soll exportiert werden?",
+            self, "ADIF exportieren",
+            "Was soll exportiert werden?" if shown else
+            "Die Suche zeigt kein QSO. Trotzdem alle exportieren?",
             list(choices), len(choices) - 1, False)
-        if not ok:
-            return None
-        return [self._table.item(r, 0).data(Qt.ItemDataRole.UserRole)
-                for r in choices[choice]]
+        return ok, choices.get(choice)
 
     def _on_deduplicate(self) -> None:
         """Merge duplicate hub-DB rows and reload the table."""
@@ -3350,6 +3361,9 @@ class MainWindow(QMainWindow):
 
     def _rebuild_columns(self) -> None:
         """Rebuild table columns and repopulate from _all_qsos."""
+        # first: changing the sort indicator below rebuilds the list from
+        # the (by then empty) table
+        all_qsos = list(self._all_qsos)
         self._table.setUpdatesEnabled(False)
         self._table.setSortingEnabled(False)
         self._table.clearContents()
@@ -3361,7 +3375,7 @@ class MainWindow(QMainWindow):
         self._apply_default_sort()
         self._table.setRowCount(0)
         # Repopulate from buffered QSOs
-        all_qsos, self._all_qsos = self._all_qsos, []
+        self._all_qsos = []
         self._row_by_key.clear()
         self._row_by_id.clear()
         self._qso_count = 0
@@ -3371,6 +3385,7 @@ class MainWindow(QMainWindow):
         self._insert_rows(all_qsos)
 
     def _on_configure(self) -> None:
+        from ..core import secrets
         from .config_dialog import ConfigDialog
         dlg = ConfigDialog(self._config, parent=self)
         if dlg.exec():

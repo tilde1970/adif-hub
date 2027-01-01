@@ -120,6 +120,9 @@ class SourceButton(QPushButton):
             )
 
 
+_DONE_RE = re.compile(r"[1-9]\d* (hochgeladen|gesendet|QSO)")
+
+
 class _StatusView:
     """Dot and time display shared by the panel rows and the service cells.
 
@@ -151,7 +154,8 @@ class _StatusView:
         self._dot.setStyleSheet(_dot_style(color))
         self._dot.setToolTip(detail)
         if (status == SourceStatus.ACTIVE and self.button.isChecked()
-                and not self._stamp_on_receive):
+                and not self._stamp_on_receive
+                and (not self._stamp_on_count or _DONE_RE.search(detail))):
             self._last_active = datetime.now(timezone.utc)
         if status == SourceStatus.THROTTLED:
             m = _THROTTLE_MINS_RE.search(detail)
@@ -165,6 +169,8 @@ class _StatusView:
 
     #: local sources: "active" only means listening, not that a QSO came
     _stamp_on_receive = False
+    #: outputs: "active" means ready, only a count says that something went out
+    _stamp_on_count = False
 
     def mark_received(self) -> None:
         self._last_active = datetime.now(timezone.utc)
@@ -276,12 +282,14 @@ class SourceStatusPanel(QWidget):
                    export_icon: str = "▶",
                    export_tooltip: str = "Jetzt in Datei schreiben",
                    initially_enabled: bool = True,
-                   stamp_on_receive: bool = False) -> None:
+                   stamp_on_receive: bool = False,
+                   counts_only: bool = False) -> None:
         row = _SourceRow(source_id, label, remote=remote, on_toggle=on_toggle,
                          on_export=on_export, export_icon=export_icon,
                          export_tooltip=export_tooltip,
                          initially_enabled=initially_enabled)
         row._stamp_on_receive = stamp_on_receive
+        row._stamp_on_count = counts_only
         self._rows[source_id] = row
         self._layout.addWidget(row)
 
@@ -350,6 +358,7 @@ class _Cell(_StatusView):
         self.button.setFixedSize(28, 22)
         self._label = label
         self._what = "Abrufen" if arrow == "↓" else "Hochladen"
+        self._stamp_on_count = arrow == "↑"
         self._detail = ""
         self._describe()
         self.button.clicked.connect(lambda _on: self._describe())

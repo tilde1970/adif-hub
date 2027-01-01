@@ -67,6 +67,8 @@ def parse_token(token: str) -> Term | None:
     if exact:
         token = token[1:]
     token = token.strip('"').lower()
+    if not field and re.fullmatch(r"\d{1,2}\.\d{1,2}\.\d{4}", token):
+        field = "datum"         # a German date needs no field name
     if field == "datum":
         token = "..".join(map(_iso, token.split("..")))
     return Term(field, token, negated, exact) if token else None
@@ -85,6 +87,18 @@ def _iso(text: str) -> str:
     return f"{year}-{int(month):02d}" + (f"-{int(day):02d}" if day else "")
 
 
+def _is_date(text: str) -> bool:
+    """A year, month or day that exists."""
+    if not _ISO.fullmatch(text):
+        return False
+    parts = [int(p) for p in text.split("-")] + [1, 1]
+    try:
+        date(*parts[:3])
+    except ValueError:
+        return False
+    return True
+
+
 def problems(text: str) -> list[str]:
     """Why a search may find nothing although the QSOs exist."""
     found = []
@@ -97,7 +111,7 @@ def problems(text: str) -> list[str]:
             found.append(f"Unbekanntes Feld „{unknown[1]}“")
         elif term.field == "datum":
             start, dots, end = term.value.partition("..")
-            if any(b and not _ISO.fullmatch(b) for b in (start, end)):
+            if any(b and not _is_date(b) for b in (start, end)):
                 found.append("Datum als 2026-12-31 oder 31.12.2026 schreiben")
             elif dots and start and end and start > end:
                 found.append("Der Zeitraum endet vor seinem Anfang")

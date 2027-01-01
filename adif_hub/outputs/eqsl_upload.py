@@ -83,7 +83,7 @@ class EqslUploadOutput(UploadOutput):
 
     def handle(self, qso: QSO) -> None:
         # not what is there already, nor what only online services know
-        if (qso.eqsl_qsl_sent.upper() == "Y"
+        if (qso.eqsl_qsl_sent.upper() in ("Y", "I")
                 or _source_tier(qso._source or "") == 3):
             return
         super().handle(qso)
@@ -135,7 +135,7 @@ class EqslUploadOutput(UploadOutput):
             "ADIFData": self._record(qso),
             "EQSL_USER": self.username,
             "EQSL_PSWD": self.password,
-        }).encode()
+        }, encoding="latin-1", errors="replace").encode()
         request = urllib.request.Request(
             _API_URL, data=data, method="POST",
             headers={"User-Agent": _USER_AGENT})
@@ -159,6 +159,9 @@ class EqslUploadOutput(UploadOutput):
                 "eqsl_qsl_sent": "Y",
                 "eqsl_qslsdate": date.today().strftime("%Y%m%d")})
             self._set_active(f"{self._uploaded} hochgeladen")
+            if self._paused_for:        # the server is back: send the rest
+                self._paused_for = ""
+                self._requeue_pending()
             return True
         message = re.search(r"(Error|Warning):[^\r\n]*", text)
         reason = message[0].strip() if message else "Antwort nicht lesbar"

@@ -279,7 +279,7 @@ Rechtsklick auf eine oder mehrere markierte Tabellenzeilen öffnet das Kontextme
 | Rufzeichen nachschlagen → QRZ.com | Fehlende Felder aus QRZ.com-XML-API befüllen |
 | Rufzeichen nachschlagen → HamQTH | Fehlende Felder aus HamQTH-XML-API befüllen |
 | Rufzeichen nachschlagen → QRZ.ru | Ohne Zugangsdaten nachschlagen |
-| Löschen | QSO aus der Datenbank entfernen (nicht rückgängig machbar) |
+| Löschen | QSO aus der Datenbank entfernen; vorher entsteht eine Sicherung (*Werkzeuge → Gelöschte QSOs wiederherstellen*) |
 | Löschen (auch online)… | QSO lokal und bei den Online-Diensten löschen, auch bei mehreren markierten Zeilen (siehe unten) |
 
 ### Zwei QSOs ausgewählt

@@ -14,7 +14,7 @@ from tests.test_wavelog_status import _qso, hub  # noqa: F401
 
 @pytest.mark.parametrize("call,base", [
     ("EA8/G4X", "G4X"), ("SV9/G3A", "G3A"), ("SV9/K1X/P", "K1X"),
-    ("OE/SQ5TDW/P", "SQ5TDW"), ("DL1ABC/QRP", "DL1ABC"), ("DL1ABC", "DL1ABC"),
+    ("OE/SQ5TDW/P", "SQ5TDW"), ("VP2E/K1A", "K1A"), ("DL1ABC/QRP", "DL1ABC"), ("DL1ABC", "DL1ABC"),
 ])
 def test_base_call(call, base):
     assert _base_call(call) == base
@@ -56,3 +56,27 @@ def test_peer_request_is_accepted_once_and_only_fresh():
     assert not replay.accept(request)
     assert not replay.accept({"ts": clock.time() - 3600, "nonce": "b"})
     assert not replay.accept({"qsos": ""})
+
+
+def test_pipe_survives_a_merge_and_ignore_stays(hub):  # noqa: F811
+    hub.store.insert_or_merge(_qso("DL4P", lotw_qsl_rcvd="I"))
+    hub.store.insert_or_merge(_qso("DL4P", _source="QLog", lotw_qsl_rcvd="Y",
+                                   extra={"app_x": "GP | 100W=max"}))
+    stored = hub.store.get_all()[0]
+    assert stored.extra == {"app_x": "GP | 100W=max"}
+    assert stored.lotw_qsl_rcvd == "I"
+
+
+def test_sync_request_is_remembered_across_restarts(tmp_path):
+    import time as clock
+    request = {"ts": clock.time(), "nonce": "n"}
+    assert _Replay(tmp_path / "seen.json").accept(request)
+    assert not _Replay(tmp_path / "seen.json").accept(request)
+
+
+def test_secret_stays_in_the_file_if_the_keyring_refuses(monkeypatch):
+    from adif_hub.core import secrets
+    monkeypatch.setattr(secrets, "is_available", lambda: True)
+    monkeypatch.setattr(secrets, "set", lambda path, value: False)
+    cfg = {"sources": {"eqsl": {"password": "pw"}}}
+    assert secrets.strip_and_persist(cfg)[0] == cfg

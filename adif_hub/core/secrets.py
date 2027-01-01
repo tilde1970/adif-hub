@@ -248,7 +248,8 @@ def strip_and_persist(cfg: dict) -> tuple[dict, int]:
         if not isinstance(value, str):
             continue
         if value:
-            if set(path, value):
-                moved += 1
+            if not set(path, value):
+                continue      # e.g. locked keyring: better in the file than lost
+            moved += 1
         _set_path(out, path, "")
     return out, moved

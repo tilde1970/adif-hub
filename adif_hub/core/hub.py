@@ -83,6 +83,7 @@ class AdifHub:
         self._queue: queue.Queue[QSO | None] = queue.Queue()
         self._outputs: list[QsoCallback] = []
         self._status_listeners: list[StatusCallback] = []
+        self._received_listeners: list[Callable[[str], None]] = []
         self._output_status: dict[str, tuple[SourceStatus, str]] = {}
         self._output_status_listeners: list[StatusCallback] = []
         self._source_status: dict[str, tuple[SourceStatus, str]] = {}
@@ -146,6 +147,11 @@ class AdifHub:
     def add_status_listener(self, callback: StatusCallback) -> None:
         """Register a function to be called whenever a source status changes."""
         self._status_listeners.append(callback)
+
+    def add_received_listener(self, callback: Callable[[str], None]) -> None:
+        """Register a function told the sender of every live QSO, even of one
+        that is already stored."""
+        self._received_listeners.append(callback)
 
     def add_output_status_listener(self, callback: StatusCallback) -> None:
         """Register a function to be called whenever an output status changes."""
@@ -400,6 +406,9 @@ class AdifHub:
         if qso._previous is not None:
             _normalize_mode(qso._previous)
             _repair_encoding(qso._previous)
+        if qso._live:
+            for listener in self._received_listeners:
+                listener(qso._source)
         stored_qso, action = self.store.insert_or_merge(qso)
 
         if action == "skipped":

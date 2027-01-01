@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
+from .plain_errors import plain_error
 from ..outputs.base import upload_key
 
 
@@ -59,6 +60,7 @@ class UploadQueueDialog(QDialog):
             for qso, reason in output.waiting():
                 if not output.enabled:
                     reason = "Ausgabe ist deaktiviert" + (f" – {reason}" if reason else "")
+                reason = plain_error(reason)
                 values = (output.label, qso.call,
                           f"{qso.qso_date} {str(qso.time_on or '')[:5]}",
                           qso.band, qso.mode, reason or "wartet auf den Versand")

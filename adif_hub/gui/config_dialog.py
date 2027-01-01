@@ -980,7 +980,8 @@ class ConfigDialog(QDialog):
         # QRZ.com Logbook (source)
         qrz_lb = src.get("qrz_logbook", {})
         self._qrz_lb_enabled.setChecked(qrz_lb.get("enabled", False))
-        self._set(self._qrz_lb_key,      qrz_lb.get("api_key"))
+        self._set(self._qrz_lb_key,      qrz_lb.get("api_key") or (self._cfg.get("outputs") or {}).get(
+            "qrz_upload", {}).get("api_key"))
         self._set(self._qrz_lb_call,     qrz_lb.get("callsign"))
         self._qrz_lb_hours.setValue(qrz_lb.get("poll_hours", 6.0))
         self._set(self._qrz_lb_user,     qrz_lb.get("username"))
@@ -1035,7 +1036,8 @@ class ConfigDialog(QDialog):
         wlcfg = out.get("wavelog", {})
         self._out_wl_enabled.setChecked(wlcfg.get("enabled", False))
         self._set(self._out_wl_url, wlcfg.get("base_url"))
-        self._set(self._out_wl_key, wlcfg.get("api_key"))
+        self._set(self._out_wl_key, wlcfg.get("api_key") or (
+            self._cfg.get("sources") or {}).get("wavelog", {}).get("api_key"))
         self._set(self._out_wl_v2, wlcfg.get("v2_token"))
         self._out_wl_station.setValue(wlcfg.get("station_profile_id", 1))
         self._out_wl_verify_ssl.setChecked(wlcfg.get("verify_ssl", True))

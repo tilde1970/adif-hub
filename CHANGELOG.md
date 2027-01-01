@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.9.30 — 2027-01-01
+
+### Fixes
+- Absturz bei „OK“ im Konfigurationsdialog (seit v0.9.29).
+- WSJT-X und MSHV empfingen per UDP nichts (seit v0.9.29).
+- Rechtsklick-Menü und Export konnten die falschen QSOs treffen, wenn sich die Tabelle bei offenem Fenster verschob.
+- Export „Nur die angezeigten (0)“ exportierte alles.
+- Nach Sortieren und Spaltenwechsel war die Tabelle leer.
+- Werte mit `|` wurden beim Zusammenführen abgeschnitten.
+- Peer-Sync: Schlüssel bleibt, auch wenn die Dateirechte nicht änderbar sind; Wiederholungsschutz gilt auch nach einem Neustart.
+- Passwörter bleiben erhalten, wenn der Schlüsselbund das Speichern ablehnt.
+- „I“ (ignorieren) wird nicht überschrieben; Rufzeichen wie `VP2E/K1A`.
+- Kleinigkeiten: „eben“ bei Ausgaben, Quelle nach dem Wiederherstellen, Datums-Hinweise in der Suche, deutsche Texte in „Wartende Uploads“, Umlaute im eQSL-QTH-Nickname.
+
 ## v0.9.29 — 2027-01-01
 
 ### Neu

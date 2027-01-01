@@ -64,7 +64,7 @@ class AdifFileOutput(BaseOutput):
                 with self.path.open("a", encoding="utf-8") as fh:
                     fh.write(record)
                 self._count += 1
-            self._set_active(f"{self._count} QSOs")
+            self._set_active(f"{self._count} QSO{'' if self._count == 1 else 's'}")
             log.debug("ADIF file: wrote %s", qso)
         except OSError as exc:
             log.error("ADIF file write error: %s", exc)

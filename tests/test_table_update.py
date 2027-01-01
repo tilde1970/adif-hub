@@ -71,3 +71,63 @@ def test_records_that_look_alike_stay_apart(window):
     window._on_qso(twin)
     window._flush_pending()
     assert window._table.rowCount() == 2
+
+
+def _mark(window, *calls):
+    window._table.clearSelection()
+    for row in range(window._table.rowCount()):
+        item = window._table.item(row, 0)
+        if item.data(Qt.ItemDataRole.UserRole).call in calls:
+            window._table.selectRow(row)
+
+
+def test_context_menu_keeps_the_marked_record(window, monkeypatch):
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtWidgets import QMenu
+
+    window._insert_rows([_qso("DL1AAA", 1), _qso("DL2BBB", 2)])
+    _mark(window, "DL1AAA")
+
+    def new_qso_arrives_then_delete(menu, *_args):
+        window._on_qso(_qso("DL3NEW", 3))
+        window._flush_pending()
+        return next(a for a in menu.actions()
+                    if a.text().startswith("Löschen  "))
+
+    deleted = []
+    monkeypatch.setattr(QMenu, "exec", new_qso_arrives_then_delete)
+    window._delete_qsos = lambda rows, qsos: deleted.extend(q.call for q in qsos)
+    window._on_table_context_menu(QPoint(0, 0))
+    assert deleted == ["DL1AAA"]
+
+
+def test_export_choices(window, monkeypatch):
+    from PyQt6.QtWidgets import QInputDialog
+
+    window._insert_rows([_qso("DL1AAA", 1), _qso("DL2BBB", 2)])
+    offered = []
+
+    def answer(_parent, _title, _text, choices, index, _editable):
+        offered.extend(choices)
+        window._on_qso(_qso("DL3NEW", 3))
+        window._flush_pending()
+        return choices[index], True
+
+    monkeypatch.setattr(QInputDialog, "getItem", answer)
+    _mark(window, "DL1AAA")
+    window._table.setRowHidden(1 - window._table.currentRow(), True)
+    ok, chosen = window._choose_export()
+    assert ok and [q.call for q in chosen] == ["DL1AAA"]
+    offered.clear()
+    for row in range(window._table.rowCount()):
+        window._table.setRowHidden(row, True)
+    assert window._choose_export() == (True, None)
+    assert offered == ["Alle QSOs"]          # no "nothing" that means all
+
+
+def test_column_change_keeps_the_rows(window):
+    window._insert_rows([_qso("AA1A", 1), _qso("BB1B", 2)])
+    window._table.sortItems(
+        [a for _, a in window._active_cols].index("call"))
+    window._rebuild_columns()
+    assert window._table.rowCount() == 2

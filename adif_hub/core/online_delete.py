@@ -10,6 +10,7 @@ each service has, the user picks from that, ``execute()`` deletes it.
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import re
@@ -372,12 +373,19 @@ def plan(services: list, qsos: list[QSO], progress=None,
     return items
 
 
+SOURCE_FIELD = "app_adifhub_source"
+
+
 def save_copy(qsos: list[QSO], folder: Path) -> Path:
     """Keep the records as ADIF before they are gone everywhere."""
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"geloescht_{datetime.now():%Y%m%d_%H%M%S_%f}.adi"
-    path.write_text(AdifWriter.header() + "".join(map(AdifWriter.record, qsos)),
-                    encoding="utf-8")
+    records = []
+    for qso in qsos:
+        kept = copy.copy(qso)     # which programs and services had it
+        kept.extra = {**qso.extra, SOURCE_FIELD: qso._source}
+        records.append(AdifWriter.record(kept))
+    path.write_text(AdifWriter.header() + "".join(records), encoding="utf-8")
     return path
 
 

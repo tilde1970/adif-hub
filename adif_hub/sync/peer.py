@@ -54,13 +54,21 @@ _MAX_AGE = 600                 # seconds a request stays valid
 # Key management
 # ---------------------------------------------------------------------------
 
+def _protect(path: Path) -> None:
+    """Readable by the owner only, where the file system allows it."""
+    try:
+        path.chmod(0o600)
+    except OSError as exc:
+        log.warning("Peer sync: Rechte von %s nicht änderbar: %s", path, exc)
+
+
 def load_or_create_key() -> str:
     """Return the persisted sync key, generating a new one if needed."""
     try:
         if _KEY_FILE.exists():
             key = _KEY_FILE.read_text().strip()
             if len(key) == 64:          # 32-byte hex
-                _KEY_FILE.chmod(0o600)  # older versions left it readable
+                _protect(_KEY_FILE)     # older versions left it readable
                 return key
     except OSError:
         pass
@@ -69,7 +77,7 @@ def load_or_create_key() -> str:
     try:
         _KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
         _KEY_FILE.touch(mode=0o600)
-        _KEY_FILE.chmod(0o600)
+        _protect(_KEY_FILE)
         _KEY_FILE.write_text(key)
         log.info("Peer sync: neuer Schlüssel generiert → %s", _KEY_FILE)
     except OSError as exc:
@@ -96,9 +104,17 @@ def _verify(key: str, body: bytes, signature: str) -> bool:
 class _Replay:
     """Accepts every signed request once, and only while it is fresh."""
 
-    def __init__(self) -> None:
+    def __init__(self, path: Path | None = None) -> None:
+        """*path* remembers the requests across restarts."""
+        self._path = path
         self._seen: dict[str, float] = {}
         self._lock = threading.Lock()
+        try:
+            if path:
+                self._seen = {str(n): float(t) for n, t
+                              in json.loads(path.read_text()).items()}
+        except (OSError, ValueError, AttributeError, TypeError):
+            pass
 
     def accept(self, payload: dict) -> bool:
         now = time.time()
@@ -112,6 +128,11 @@ class _Replay:
             if nonce in self._seen:
                 return False
             self._seen[nonce] = stamp
+            try:
+                if self._path:
+                    self._path.write_text(json.dumps(self._seen))
+            except OSError as exc:
+                log.warning("Peer sync: %s nicht schreibbar: %s", self._path, exc)
         return True
 
 
@@ -158,7 +179,7 @@ class PeerSyncServer:
     def _make_handler(self):
         hub = self.hub
         key = self.key
-        replay = _Replay()
+        replay = _Replay(Path(hub.store.db_path).parent / "sync_seen.json")
 
         class _Handler(BaseHTTPRequestHandler):
             timeout = _SOCKET_TIMEOUT

@@ -174,6 +174,15 @@ def _pack_extra(extra: dict) -> str | None:
                     for k, v in extra.items()) or None
 
 
+def _unpack_extra(packed: str | None) -> dict[str, str]:
+    extra = {}
+    for part in (packed or "").split("|"):
+        if "=" in part:
+            k, _, v = part.partition("=")
+            extra[k] = v.replace(_PIPE, "|")
+    return extra
+
+
 def _qso_to_row(qso: QSO) -> dict:
     row: dict = {}
     for name in _QSO_FIELDS:
@@ -212,11 +221,7 @@ def _row_to_qso(row: sqlite3.Row) -> QSO:
         else:
             setattr(qso, name, str(val))
     # Extra fields
-    extra_raw = d.get("_extra") or ""
-    for part in extra_raw.split("|"):
-        if "=" in part:
-            k, _, v = part.partition("=")
-            qso.extra[k] = v.replace(_PIPE, "|")
+    qso.extra.update(_unpack_extra(d.get("_extra")))
     qso._source = d.get("_source") or ""
     qso._db_id = d.get("id")
     qso._merged = int(d.get("_merged") or 0)
@@ -303,8 +308,8 @@ def _base_call(call: str | None) -> str:
     parts = (call or "").upper().split("/")
     # A prefix like EA8 or SV9 ends in a digit, a call in letters.
     calls = [p for p in parts if len(p) >= 3 and _CALL_END.search(p)] or parts
-    # of two equally long ones the later: the prefix comes first
-    return max(reversed(calls), key=len)
+    # of two the later: a prefix like VP2E comes before the call
+    return calls[-1]
 
 
 def _call_variant(a: dict, b: dict) -> bool:
@@ -404,7 +409,7 @@ def _fill_from_catchup(existing: dict, incoming: QSO) -> bool:
         if current is None or current == "":
             existing[name] = value
             changed = True
-        elif _is_status_field(name):
+        elif _is_status_field(name) and str(current).upper() != "I":
             old = _STATUS_RANK.get(str(current).upper())
             new = _STATUS_RANK.get(str(value).upper())
             if old is not None and new is not None and new > old:
@@ -479,6 +484,9 @@ def _merge_into(existing: dict, incoming: QSO,
             continue
 
         if name in _ALWAYS_UPDATE:
+            # "I" (ignore) stays until the user changes it in the logbook
+            if str(current).upper() == "I" and not is_update:
+                continue
             if current != str_val and not (
                     _is_status_field(name) and _is_downgrade(current, str_val)):
                 existing[name] = str_val
@@ -541,11 +549,7 @@ def _merge_into(existing: dict, incoming: QSO,
     # If a key matches a known QSO column that is currently NULL, promote it
     # to the proper column rather than (only) storing it in _extra.
     if incoming.extra:
-        existing_extra: dict = {}
-        for part in (existing.get("_extra") or "").split("|"):
-            if "=" in part:
-                k, _, v = part.partition("=")
-                existing_extra[k] = v
+        existing_extra = _unpack_extra(existing.get("_extra"))
         before = dict(existing_extra)
         for k, v in incoming.extra.items():
             if not v:
@@ -558,9 +562,7 @@ def _merge_into(existing: dict, incoming: QSO,
                   or (k == "app_qrzlog_status" and v.upper() == "C")):
                 existing_extra[k] = v   # a confirmation is never taken back
         if existing_extra != before:
-            existing["_extra"] = "|".join(
-                f"{k}={v}" for k, v in existing_extra.items()
-            )
+            existing["_extra"] = _pack_extra(existing_extra)
             changed = True
 
     # Track all contributing sources (e.g. "WSJT-X+QLog").
@@ -1161,14 +1163,10 @@ class QsoStore:
                     "SELECT _extra FROM qsos WHERE id = ?", (db_id,)
                 ).fetchone()
                 if row:
-                    extra: dict[str, str] = {}
-                    for part in (row[0] or "").split("|"):
-                        if "=" in part:
-                            k, v = part.split("=", 1)
-                            extra[k] = v
+                    extra = _unpack_extra(row[0])
                     for k in extra_keys:
                         extra.pop(k, None)
-                    new_extra = "|".join(f"{k}={v}" for k, v in extra.items()) or None
+                    new_extra = _pack_extra(extra)
                     self._conn.execute(
                         "UPDATE qsos SET _extra = ? WHERE id = ?",
                         (new_extra, db_id))
