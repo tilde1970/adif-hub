@@ -39,6 +39,7 @@ from .merge_rules import (
     _source_tier,
     _unpack_extra,
     status_upgrades,
+    _is_status_field,
 )
 from .store_maintenance import (
     StoreMaintenance,
@@ -458,6 +459,52 @@ class QsoStore(StoreMaintenance):
                     "DELETE FROM deleted WHERE call=? AND band=? AND mode=? "
                     "AND qso_date=? AND minute=?", self._deleted_key(_qso_to_row(qso)))
             self._conn.commit()
+
+    def put_back(self, qso: QSO, row_id: int, copies: list[QSO]) -> bool:
+        """Write *qso*, saved before an edit or merge, back into its row.
+
+        *copies* are all records of the same safety copy.  A value found in
+        none of them arrived later (a confirmation, say) and is not lost.
+        Returns False if the row now holds another contact.
+        """
+        wanted = _qso_to_row(qso)
+        saved = [_qso_to_row(q) for q in copies]
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM qsos WHERE id=?", (row_id,)).fetchone()
+            if row is None:                     # removed by the merge
+                columns = {**wanted, "id": row_id,
+                           "_priority": _source_tier(qso._source)}
+                names = ", ".join(f'"{k}"' for k in columns)
+                marks = ", ".join("?" for _ in columns)
+                self._conn.execute(f"INSERT INTO qsos ({names}) VALUES ({marks})",
+                                   list(columns.values()))
+                self._conn.commit()
+                self._invalidate_read_cache()
+                return True
+            if ((row["call"] or "").upper()
+                    not in {(c["call"] or "").upper() for c in saved}
+                    or row["qso_date"] != wanted["qso_date"]
+                    or (row["band"] or "").lower() != (wanted["band"] or "").lower()):
+                return False
+            columns = {}
+            for name in _QSO_FIELDS:
+                new, now = wanted[name], row[name]
+                later = now not in (None, "") and now not in [c[name] for c in saved]
+                if later and (new in (None, "") or _is_status_field(name)):
+                    continue
+                columns[name] = new
+            seen = set().union(*(_unpack_extra(c["_extra"]) for c in saved))
+            extra = {k: v for k, v in _unpack_extra(row["_extra"]).items()
+                     if k not in seen}
+            columns["_extra"] = _pack_extra({**extra, **qso.extra})
+            parts = [s for c in saved for s in (c["_source"] or "").split("+")]
+            sources = (qso._source.split("+")
+                       + [s for s in (row["_source"] or "").split("+")
+                          if s not in parts])
+            columns["_source"] = "+".join(dict.fromkeys(filter(None, sources)))
+            self._write_columns(row_id, columns)
+        return True
 
     def merge_records(self, keeper: QSO, dropped: QSO) -> QSO:
         """Store the user's merge result in *keeper*'s row and remove *dropped*."""

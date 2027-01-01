@@ -654,7 +654,7 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
 
         # Tools menu
         tools_menu = bar.addMenu("&Werkzeuge")
-        restore_action = QAction("Gelöschte QSOs &wiederherstellen…", self)
+        restore_action = QAction("Gelöschte oder geänderte QSOs &wiederherstellen…", self)
         restore_action.triggered.connect(self._on_restore_deleted)
         tools_menu.addAction(restore_action)
         export_now_action = QAction("Lokale Ausgaben jetzt &schreiben", self)

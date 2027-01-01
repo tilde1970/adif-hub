@@ -1,6 +1,7 @@
 """Actions on the marked rows: context menu, QLog, lookups, merging."""
 
 from __future__ import annotations
+
 import logging
 from pathlib import Path
 from PyQt6.QtCore import Qt
@@ -8,7 +9,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QMenu, QDialog,
     QDialogButtonBox, QListWidget, QListWidgetItem,
 )
-from ..core import wavelog_v2
+from ..core import online_delete, wavelog_v2
 from ..core.qso import QSO
 from .qso_table import qso_key, _COLUMN_LABELS
 from .qlog_overwrite_dialog import QlogOverwriteDialog
@@ -253,7 +254,8 @@ class RecordActions:
         n = len(qsos)
         layout.addWidget(QLabel(
             f"Felder zum Löschen wählen ({n} QSO{'s' if n != 1 else ''}):\n"
-            "Geschützte Felder (Rufzeichen, Datum, Band, Mode) sind nicht aufgeführt."
+            "Geschützte Felder (Rufzeichen, Datum, Band, Mode) sind nicht aufgeführt.\n"
+            "Vorher wird eine Sicherung gespeichert."
         ))
 
         lst = QListWidget()
@@ -299,6 +301,9 @@ class RecordActions:
         if not to_clear:
             return
 
+        if not self._save_before_change(qsos, "Felder löschen"):
+            return
+
         # Apply to all selected QSOs
         changed_count = 0
         for qso in qsos:
@@ -334,6 +339,23 @@ class RecordActions:
             self.statusBar().showMessage(
                 f"{len(to_clear)} Feld(er) bei {changed_count} QSO(s) gelöscht.",
                 4000)
+
+    def _save_before_change(self, qsos: list[QSO], title: str) -> bool:
+        """Keep the stored state of *qsos*; False if that is not possible."""
+        from PyQt6.QtWidgets import QMessageBox
+
+        stored = self.hub.store.get_by_ids(
+            [q._db_id for q in qsos if q._db_id is not None])
+        try:
+            online_delete.save_copy(
+                stored, Path(self.hub.store.db_path).parent / "backups",
+                changed=True)
+        except OSError as exc:
+            QMessageBox.critical(
+                self, title,
+                f"Keine Sicherung möglich, nichts geändert:\n{exc}")
+            return False
+        return True
 
     def _merge_two_qsos(
         self, row_a: int, qso_a: QSO, row_b: int, qso_b: QSO
@@ -377,6 +399,8 @@ class RecordActions:
                     setattr(base_qso, fname, val)
 
         # Persist the chosen values and remove the other record
+        if not self._save_before_change([*stored.values()], "Zusammenführen"):
+            return
         updated_qso = self.hub.store.merge_records(base_qso, del_qso)
 
         # Remove the other record's row, then refresh the keeper's. The rows

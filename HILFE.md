@@ -74,7 +74,7 @@ Das Splitter-Trennstück zwischen Panel und Tabelle ist mit der Maus verschiebba
 | Ansicht | Seitenleiste anzeigen | Quellen und Ausgaben ein-/ausblenden |
 | Ansicht | Design → System / Hell / Dunkel | Farben wie das Betriebssystem oder fest hell bzw. dunkel |
 | Quellen | Alle Quellen starten / stoppen | Alle Quellen ein- oder ausschalten |
-| Werkzeuge | Gelöschte QSOs wiederherstellen… | Sicherung `geloescht_….adi` wieder einlesen |
+| Werkzeuge | Gelöschte oder geänderte QSOs wiederherstellen… | Sicherung `geloescht_….adi` oder `geaendert_….adi` wieder einlesen |
 | Werkzeuge | Lokale Ausgaben jetzt schreiben | ADIF/UAAC sofort schreiben (`Strg+E`) |
 | Werkzeuge | Datenbank neu aufbauen… | Siehe unten |
 | Werkzeuge | Wartende Uploads… | Siehe unten |
@@ -283,7 +283,7 @@ Rechtsklick auf eine oder mehrere markierte Tabellenzeilen öffnet das Kontextme
 | Rufzeichen nachschlagen → QRZ.com | Fehlende Felder aus QRZ.com-XML-API befüllen |
 | Rufzeichen nachschlagen → HamQTH | Fehlende Felder aus HamQTH-XML-API befüllen |
 | Rufzeichen nachschlagen → QRZ.ru | Ohne Zugangsdaten nachschlagen |
-| Löschen | QSO aus der Datenbank entfernen; vorher entsteht eine Sicherung (*Werkzeuge → Gelöschte QSOs wiederherstellen*) |
+| Löschen | QSO aus der Datenbank entfernen; vorher entsteht eine Sicherung (*Werkzeuge → Gelöschte oder geänderte QSOs wiederherstellen*) |
 | Löschen (auch online)… | QSO lokal und bei den Online-Diensten löschen, auch bei mehreren markierten Zeilen (siehe unten) |
 
 ### Zwei QSOs ausgewählt
@@ -322,7 +322,7 @@ Der Hub sucht die markierten QSOs zuerst bei den Diensten, für die Zugangsdaten
 - Schlägt Suche oder Löschen bei einem Dienst fehl, bleibt das QSO lokal erhalten, samt seinen wartenden Uploads.
 - **behalten?** (ohne Haken): Der Online-Eintrag passt auch zu einem QSO, das du nicht löschst. Haken nur setzen, wenn er wirklich weg soll.
 - Enter bricht den Dialog ab; gelöscht wird nur mit Klick auf „… endgültig löschen“.
-- Versehentlich gelöscht: **Werkzeuge → Gelöschte QSOs wiederherstellen…** holt die QSOs in den Hub zurück. Bei den Online-Diensten bleiben sie gelöscht.
+- Versehentlich gelöscht: **Werkzeuge → Gelöschte oder geänderte QSOs wiederherstellen…** holt die QSOs in den Hub zurück. Bei den Online-Diensten bleiben sie gelöscht.
 - Vorher wird eine ADIF-Kopie nach `~/.local/share/adif_hub/backups/geloescht_….adi` geschrieben (mit den lokalen Daten).
 - Logbuchprogramme (QLog, Log4OM, CQRLOG) und bereits geschriebene ADIF-Dateien bleiben unverändert.
 
@@ -336,13 +336,17 @@ Wenn genau zwei Zeilen ausgewählt sind, öffnet „Zeilen zusammenführen…" e
 
 Haben die beiden QSOs verschiedene Rufzeichen, warnt der Dialog.
 
+### Rückgängig machen
+
+Vor **Felder löschen** und **Zusammenführen** speichert der Hub den alten Stand nach `~/.local/share/adif_hub/backups/geaendert_….adi`. **Werkzeuge → Gelöschte oder geänderte QSOs wiederherstellen…** schreibt genau diesen Stand zurück; Bestätigungen, die erst danach dazugekommen sind, bleiben erhalten.
+
 ### Wann gelten zwei QSOs als dasselbe?
 
 Gleiches Rufzeichen, Band und Mode innerhalb von zwei Minuten. Unterscheiden sich eigenes Rufzeichen, eigener Locator (erste 4 Zeichen), Satellit oder Ausbreitungsart, bleiben es zwei Kontakte.
 
 Ausnahme: Stammt ein Eintrag nur aus Online-Diensten und unterscheidet sich allein im Mode, wird er zusammengeführt, wenn auch beide Rapporte und die Frequenz (±1 kHz) passen. Der Mode aus dem Logbuch gilt. Vorhandene Dubletten räumt die Schaltfläche **Duplikate bereinigen** unter der Tabelle auf; vorher sichert sie die Datenbank.
 
-Korrekturen in QLog (auch Rapport, Frequenz, Locator, und bei laufendem Hub das Rufzeichen) übernimmt der Hub. Ein Status wie LoTW `Y` wird dabei nie auf `N` zurückgesetzt.
+Korrekturen in QLog (auch Rufzeichen, Mode, Rapport, Frequenz und Locator) übernimmt der Hub, auch wenn er währenddessen geschlossen war. Ein Status wie LoTW `Y` wird dabei nie auf `N` zurückgesetzt.
 
 ### Gelöschte QSOs
 

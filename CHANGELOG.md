@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.36 — 2027-01-01
+
+### Neu
+- Vor **Felder löschen** und **Zeilen zusammenführen** wird der alte Stand gesichert. **Werkzeuge → Gelöschte oder geänderte QSOs wiederherstellen…** holt ihn zurück; später eingetroffene Bestätigungen bleiben erhalten.
+
 ## v0.9.35 — 2027-01-01
 
 ### Fixes

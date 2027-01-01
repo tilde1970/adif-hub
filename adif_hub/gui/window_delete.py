@@ -30,8 +30,8 @@ class DeleteActions:
             self,
             "QSOs löschen",
             f"{n} QSO{'s' if n != 1 else ''} löschen? Vorher wird eine "
-            "Sicherung gespeichert (Werkzeuge → Gelöschte QSOs "
-            "wiederherstellen).\n\nBeim erneuten Einlesen der Logs werden "
+            "Sicherung gespeichert (Werkzeuge → Gelöschte oder geänderte "
+            "QSOs wiederherstellen).\n\nBeim erneuten Einlesen der Logs werden "
             "gelöschte Kontakte nicht wieder übernommen. In den Logprogrammen "
             "selbst bleiben sie stehen.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -78,8 +78,8 @@ class DeleteActions:
         from PyQt6.QtWidgets import QFileDialog, QMessageBox
         folder = Path(self.hub.store.db_path).parent / "backups"
         path, _ = QFileDialog.getOpenFileName(
-            self, "Gelöschte QSOs wiederherstellen", str(folder),
-            "Sicherungen gelöschter QSOs (geloescht_*.adi);;ADIF (*.adi *.adif)")
+            self, "QSOs wiederherstellen", str(folder),
+            "Sicherungen (geloescht_*.adi geaendert_*.adi);;ADIF (*.adi *.adif)")
         if not path:
             return
         qsos = list(AdifParser.stream_file(Path(path), source="Wiederhergestellt"))
@@ -87,9 +87,17 @@ class DeleteActions:
             qso._source = qso.extra.pop(
                 online_delete.SOURCE_FIELD, "") or qso._source
         self.hub.store.restore(qsos)
-        for qso in qsos:
+        rows = [qso.extra.pop(online_delete.ROW_FIELD, "") for qso in qsos]
+        written = False
+        for qso, row in zip(qsos, rows):
             qso._live = False        # nothing is uploaded again
-            self.hub.post(qso)
+            # saved before an edit or merge: back into the same row
+            if row.isdigit() and self.hub.store.put_back(qso, int(row), qsos):
+                written = True
+            else:
+                self.hub.post(qso)
+        if written:
+            self._reload_table()
         QMessageBox.information(
             self, "Wiederherstellen",
             f"{len(qsos)} QSO(s) werden wieder in den Hub übernommen.\n\n"

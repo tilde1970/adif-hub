@@ -374,16 +374,24 @@ def plan(services: list, qsos: list[QSO], progress=None,
 
 
 SOURCE_FIELD = "app_adifhub_source"
+ROW_FIELD = "app_adifhub_row"
 
 
-def save_copy(qsos: list[QSO], folder: Path) -> Path:
-    """Keep the records as ADIF before they are gone everywhere."""
+def save_copy(qsos: list[QSO], folder: Path, changed: bool = False) -> Path:
+    """Keep the records as ADIF before they are gone everywhere.
+
+    *changed*: they are about to be edited or merged; remember their rows so
+    that exactly this state can be written back.
+    """
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"geloescht_{datetime.now():%Y%m%d_%H%M%S_%f}.adi"
+    prefix = "geaendert" if changed else "geloescht"
+    path = folder / f"{prefix}_{datetime.now():%Y%m%d_%H%M%S_%f}.adi"
     records = []
     for qso in qsos:
         kept = copy.copy(qso)     # which programs and services had it
         kept.extra = {**qso.extra, SOURCE_FIELD: qso._source}
+        if changed and qso._db_id is not None:
+            kept.extra[ROW_FIELD] = str(qso._db_id)
         records.append(AdifWriter.record(kept))
     path.write_text(AdifWriter.header() + "".join(records), encoding="utf-8")
     return path
