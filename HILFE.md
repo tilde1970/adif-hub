@@ -173,7 +173,7 @@ Das Suchfeld oben rechts filtert die Tabelle nach allen sichtbaren Feldern. Die 
 
 ### Source-Badges (Quellen-Kennzeichen)
 
-Die **Source**-Spalte zeigt für jedes QSO farbige Mini-Badges, die alle Quellen anzeigen, die zu diesem QSO beigetragen haben:
+Die **Source**-Spalte zeigt für jedes QSO farbige Mini-Badges, die zeigen, wo das QSO liegt: in lokalen Programmen und bei Online-Diensten. Bei Online-Diensten zählt, ob das QSO dort hochgeladen ist (bzw. im eigenen Logbuch dort gefunden wurde); ob es bestätigt ist, zeigen nur die QSL-Spalten:
 
 | Badge | Quelle | Bedeutung |
 |-------|--------|-----------|
@@ -185,11 +185,13 @@ Die **Source**-Spalte zeigt für jedes QSO farbige Mini-Badges, die alle Quellen
 | `QL` 🔵 | QLog | SQLite-Datenbankpoll |
 | `L4` 🔵 | Log4OM | SQLite-Datenbankpoll |
 | `CQ` 🔵 | CQRLOG | MySQL-Datenbankpoll |
-| `LT` 🟠 | LoTW | ARRL Logbook of the World |
-| `EQ` 🟡 | eQSL | eQSL.cc |
+| `LT` 🟠 | LoTW | Bei ARRL Logbook of the World hochgeladen |
+| `EQ` 🟡 | eQSL | Bei eQSL.cc hochgeladen |
 | `QR` 🔴 | QRZ.com | QRZ.com Logbuch |
 | `WL` | Wavelog | Wavelog-Logbuch |
 | `HQ` 🟣 | HamQTH | QSO liegt bei HamQTH (hochgeladen oder dort gefunden; HamQTH kann nicht abgerufen werden) |
+| `HR` 🟤 | HRDLog | Bei HRDLog.net hochgeladen |
+| `CL` ⚫ | Club Log | Bei Club Log hochgeladen |
 
 QSOs, die nur Online-Dienste kennen, werden nicht zu HRDLog hochgeladen. Fehlt online nur ein Rufzeichen-Zusatz (`/P`, `OE/` …), wird der Eintrag mit dem lokalen zusammengeführt; es gilt das Rufzeichen aus dem lokalen Log.
 

@@ -86,6 +86,8 @@ _SOURCE_BADGE_MAP: dict[str, tuple[str, str]] = {
     "QRZ.com":     ("QR", "#7a1a4a"),
     "Wavelog":     ("WL", "#1a6a7a"),
     "HamQTH":      ("HQ", "#4a3a7a"),
+    "HRDLog":      ("HR", "#7a3a1a"),
+    "Club Log":    ("CL", "#3a5a6a"),
 }
 _SOURCE_ORDER = {name: i for i, name in enumerate(_SOURCE_BADGE_MAP)}
 
@@ -99,6 +101,34 @@ def _sorted_sources(source: str) -> str:
     parts = (s.strip() for s in source.split("+") if s.strip())
     return "+".join(sorted(
         parts, key=lambda s: (_SOURCE_ORDER.get(s, len(_SOURCE_ORDER)), s)))
+
+
+# Online services: badge → upload status field.  "Y" = uploaded, "M" = changed
+# since the upload; either way the QSO is there.
+_UPLOAD_FIELDS = {
+    "LoTW":     "lotw_qsl_sent",
+    "eQSL":     "eqsl_qsl_sent",
+    "QRZ.com":  "qrzcom_qso_upload_status",
+    "Wavelog":  "wavelog_qso_upload_status",
+    "HamQTH":   "hamqth_qso_upload_status",
+    "HRDLog":   "hrdlog_qso_upload_status",
+    "Club Log": "clublog_qso_upload_status",
+}
+# Fetched from one's own logbook there, so the QSO is in it.  Not so for LoTW
+# and eQSL: what they send is about the other station's upload.
+_OWN_LOGBOOKS = {"QRZ.com", "Wavelog", "HamQTH"}
+
+
+def _badge_sources(qso: QSO) -> str:
+    """Where the QSO is stored — whether it is confirmed plays no role."""
+    parts = {s.strip() for s in (qso._source or "").split("+") if s.strip()}
+    held = {s for s in parts if s not in _UPLOAD_FIELDS or s in _OWN_LOGBOOKS}
+    held |= {service for service, attr in _UPLOAD_FIELDS.items()
+             if str(getattr(qso, attr, "")).upper() in ("Y", "M")}
+    # LoTW only confirms what was uploaded
+    if qso.lotw_qsl_rcvd.upper() in ("Y", "V"):
+        held.add("LoTW")
+    return _sorted_sources("+".join(held))
 
 
 _BADGE_H        = 14   # badge height in pixels
@@ -1916,7 +1946,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Lade… {self._qso_count} QSOs", 1500)
 
     def _cell_text(self, qso: QSO, attr: str) -> str:
-        val = _sorted_sources(qso._source or "") if attr == "_source" else (
+        val = _badge_sources(qso) if attr == "_source" else (
             getattr(qso, attr, "") or qso.extra.get(attr, ""))
         if hasattr(val, "strftime"):
             val = val.strftime("%H:%M:%S") if hasattr(val, "hour") \

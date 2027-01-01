@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.22 — 2027-01-01
+
+### Neu
+- Spalte „Source“: Badges für HRDLog (`HR`) und Club Log (`CL`).
+
+### Fixes
+- Spalte „Source“ zeigt, wo das QSO liegt: Bei Online-Diensten zählt der Upload, nicht die Bestätigung.
+
 ## v0.9.21 — 2027-01-01
 
 ### Fixes
