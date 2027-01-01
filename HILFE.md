@@ -169,7 +169,21 @@ Klick auf den Spaltenkopf sortiert auf- oder absteigend. Standard: nach Datum ab
 
 ### Suche / Filter
 
-Das Suchfeld oben rechts filtert die Tabelle nach allen sichtbaren Feldern. Die Suche ist Groß-/Kleinschreibung-unabhängig und beginnt 300 ms nach dem letzten Tastendruck.
+Das Suchfeld über der Tabelle filtert nach **allen Feldern**, auch nach ausgeblendeten. Groß-/Kleinschreibung spielt keine Rolle. Mehrere Begriffe müssen alle zutreffen.
+
+| Eingabe | findet |
+|---------|--------|
+| `krefeld` | in allen Feldern |
+| `band:40m` `mode:ft8` `call:dl` `grid:jo31` `land:japan` | nur im genannten Feld (auch `name`, `qth`, `freq`, `kommentar`, `dxcc`, `cq`, `itu`, `pota`, `sota`, `wwff`, `iota` oder ein ADIF-Feldname) |
+| `-ft8` | alles ohne diesen Begriff |
+| `"bad bentheim"` | genau diese Wortfolge |
+| `datum:2026-12` | Jahr, Monat oder Tag |
+| `datum:2026-01-01..2026-06-30` | Zeitraum, ein Ende darf offen bleiben |
+| `quelle:qrz` `-quelle:lotw` | liegt dort bzw. nicht dort (Name oder Badge-Kürzel) |
+
+Die eigenen Stationsdaten (eigenes Rufzeichen, `my_…`-Felder) werden ohne Feldangabe nicht durchsucht, sonst träfe z. B. das eigene Präfix jedes QSO. Mit Feldangabe geht es: `my_gridsquare:jo41`.
+
+**Filter…** neben dem Suchfeld (`Strg+Umschalt+F`) öffnet ein Auswahlfenster für Zeitraum (mit Kalender), Band, Mode, Land und Quelle. Es schreibt die passenden Begriffe ins Suchfeld.
 
 **Ansicht → Nur ohne Bestätigung** (`Strg+Umschalt+B`) zeigt nur QSOs, für die noch nirgends eine Bestätigung vorliegt: weder LoTW noch eQSL, QRZ.com oder Papier-QSL. Die Suche lässt sich damit kombinieren.
 

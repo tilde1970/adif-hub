@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
 from ..core.adif_parser import AdifParser
 from ..core import backup, online_delete, wavelog_v2
 from ..core.hub import AdifHub, SourceStatus
+from ..core import search
 from ..core.qso import QSO, upload_key
 from . import theme
 from .file_dialog import ask_path
@@ -225,6 +226,17 @@ def _is_confirmed(qso: QSO) -> bool:
     """Confirmed anywhere: LoTW, eQSL, QRZ.com or by card."""
     return any(value.upper() in ("Y", "V") for value in (
         qso.lotw_qsl_rcvd, qso.eqsl_qsl_rcvd, qso.qsl_rcvd, qso.qrz_qsl_rcvd))
+
+
+def _band_order(band: str) -> float:
+    """Sort key: longest wavelength first ("160m" … "2m", "70cm")."""
+    for suffix, factor in (("mm", 0.001), ("cm", 0.01), ("m", 1.0)):
+        if band.endswith(suffix):
+            try:
+                return -float(band[:-len(suffix)]) * factor
+            except ValueError:
+                break
+    return 0.0
 
 
 class _DateTimeItem(QTableWidgetItem):
@@ -1378,7 +1390,15 @@ class MainWindow(QMainWindow):
         # Search bar
         search_row = QHBoxLayout()
         self._search_box = QLineEdit()
-        self._search_box.setPlaceholderText("Rufzeichen suchen…  (Ctrl+F)")
+        self._search_box.setPlaceholderText(
+            "Suchen…  z. B. DL1ABC, band:40m, datum:2026-12, -quelle:lotw  (Ctrl+F)")
+        self._search_box.setToolTip(
+            "Alle Begriffe müssen zutreffen.\n"
+            "krefeld – in allen Feldern\n"
+            "band:40m, mode:ft8, call:dl, grid:jo31, land:japan – in einem Feld\n"
+            "-ft8 – ohne · \"bad bentheim\" – genau so\n"
+            "datum:2026-12 oder datum:2026-01..2026-06\n"
+            "quelle:qrz, -quelle:lotw – liegt (nicht) dort")
         self._search_box.setClearButtonEnabled(True)
         self._search_box.textChanged.connect(self._on_search_changed)
 
@@ -1397,6 +1417,11 @@ class MainWindow(QMainWindow):
         self._sidebar_btn.setToolTip("Seitenleiste ein-/ausblenden (F9)")
         search_row.insertWidget(0, self._sidebar_btn)
         search_row.addWidget(self._search_box)
+        filter_btn = QToolButton()
+        filter_btn.setText("Filter…")
+        filter_btn.setToolTip("Zeitraum, Band, Mode, Land, Quelle (Ctrl+Shift+F)")
+        filter_btn.clicked.connect(self._on_filter_dialog)
+        search_row.addWidget(filter_btn)
         right_layout.addLayout(search_row)
 
         self._search_timer = QTimer(self)
@@ -1561,43 +1586,60 @@ class MainWindow(QMainWindow):
         self._search_box.selectAll()
 
     def _on_search_changed(self, text: str) -> None:
-        self._search_text = text.strip().upper()
+        self._search_text = text.strip()
         self._search_timer.start()
 
+    def _search_record(self, qso: QSO) -> search.Record:
+        record = qso.__dict__.get("_search_record")
+        if record is None:
+            names = [n for n in _badge_sources(qso).split("+") if n]
+            record = search.Record(qso, [
+                (n, _SOURCE_BADGE_MAP.get(n, ("", ""))[0]) for n in names])
+            qso.__dict__["_search_record"] = record
+        return record
+
     def _apply_search_filter(self) -> None:
-        needle = self._search_text
+        terms = search.parse(self._search_text)
         total = self._table.rowCount()
         visible = 0
         self._table.setUpdatesEnabled(False)
         for row in range(total):
-            if self._only_unconfirmed:
+            show = True
+            if terms or self._only_unconfirmed:
                 first = self._table.item(row, 0)
                 qso = first.data(Qt.ItemDataRole.UserRole) if first else None
-                if qso is not None and _is_confirmed(qso):
-                    self._table.setRowHidden(row, True)
-                    continue
-            if not needle:
-                self._table.setRowHidden(row, False)
-                visible += 1
-                continue
-            # Check every column for a match
-            match = False
-            for col in range(self._table.columnCount()):
-                item = self._table.item(row, col)
-                if item and needle in item.text().upper():
-                    match = True
-                    break
-            self._table.setRowHidden(row, not match)
-            if match:
-                visible += 1
+                show = qso is not None and not (
+                    self._only_unconfirmed and _is_confirmed(qso)
+                ) and (not terms or self._search_record(qso).matches(terms))
+            self._table.setRowHidden(row, not show)
+            visible += show
         self._table.setUpdatesEnabled(True)
         if self._only_unconfirmed:
             self._count_label.setText(
                 f"{visible} / {total} QSOs (ohne Bestätigung)")
-        elif needle:
+        elif terms:
             self._count_label.setText(f"{visible} / {total} QSOs")
         else:
             self._count_label.setText(f"{self._qso_count} QSOs")
+
+    def _on_filter_dialog(self) -> None:
+        from .filter_dialog import FilterDialog
+
+        qsos = []
+        for row in range(self._table.rowCount()):
+            item = self._table.item(row, 0)
+            if item:
+                qsos.append(item.data(Qt.ItemDataRole.UserRole))
+        bands = {q.band.lower() for q in qsos if q.band}
+        choices = {
+            "band": sorted(bands, key=_band_order),
+            "mode": sorted({q.mode for q in qsos if q.mode}),
+            "land": sorted({q.country for q in qsos if q.country}, key=str.lower),
+            "source": list(_SOURCE_BADGE_MAP),
+        }
+        dialog = FilterDialog(self._search_box.text(), choices, parent=self)
+        if dialog.exec():
+            self._search_box.setText(dialog.query())
 
     def _on_toggle_unconfirmed(self, only: bool) -> None:
         self._only_unconfirmed = only
@@ -1637,6 +1679,10 @@ class MainWindow(QMainWindow):
         search_action.setShortcut("Ctrl+F")
         search_action.triggered.connect(self._focus_search)
         view_menu.addAction(search_action)
+        filter_action = QAction("&Filter…", self)
+        filter_action.setShortcut("Ctrl+Shift+F")
+        filter_action.triggered.connect(self._on_filter_dialog)
+        view_menu.addAction(filter_action)
         unconfirmed_action = QAction("Nur ohne &Bestätigung", self)
         unconfirmed_action.setShortcut("Ctrl+Shift+B")
         unconfirmed_action.setCheckable(True)
@@ -2003,7 +2049,8 @@ class MainWindow(QMainWindow):
                 if col == 0:
                     new_item.setData(Qt.ItemDataRole.UserRole, qso)
                 self._table.setItem(row, col, new_item)
-        if self._only_unconfirmed:     # a confirmation may just have arrived
+        qso.__dict__.pop("_search_record", None)
+        if self._search_text or self._only_unconfirmed:   # may (not) match now
             self._search_timer.start()
 
     def _insert_rows(self, qsos: list) -> None:

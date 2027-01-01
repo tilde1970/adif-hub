@@ -25,6 +25,10 @@ Damit beantwortet er vor allem drei Fragen:
 - **Zusammenführen statt überschreiben.** Die Radio-Software gilt für Mode, Frequenz und Rapport, das Logbuch ergänzt Name und QTH, die Online-Dienste liefern Bestätigungen.
 - **Gelöscht wird nur auf deinen Befehl.** Auf Wunsch auch beim Online-Dienst, mit Sicherungskopie vorher.
 
+## Bitte vorher lesen
+
+> **ADIF Hub ist ein Hobbyprojekt.** Die Nutzung erfolgt **ohne jede Gewähr** und auf eigenes Risiko. Probiere das Programm nur mit Daten aus, die du **vorher gesichert** hast: dein Logbuch (Datenbank oder ADIF-Export) und, wenn du Uploads oder das Löschen nutzt, auch die Logs bei den Online-Diensten. Was einmal online hochgeladen oder gelöscht ist, lässt sich nicht immer zurücknehmen.
+
 ## Schnellstart
 
 1. Paket von den [Releases](https://github.com/tilde1970/adif-hub/releases/latest) laden und starten (siehe [Installation](#installation)).

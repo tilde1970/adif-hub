@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.27 — 2027-01-01
+
+### Neu
+- Die Suche geht über alle Felder und versteht mehrere Begriffe, Feldangaben (`band:40m`), Ausschlüsse (`-quelle:lotw`) und Zeiträume (`datum:2026-01..2026-06`).
+- **Filter…** (`Strg+Umschalt+F`): Auswahlfenster für Zeitraum, Band, Mode, Land und Quelle.
+- README: Hinweis, dass ADIF Hub ein Hobbyprojekt ohne Gewähr ist.
+
 ## v0.9.26 — 2027-01-01
 
 ### Neu
