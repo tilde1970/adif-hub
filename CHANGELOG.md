@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.9.24 — 2027-01-01
+
+### Fixes
+- Wavelog: Upload- und QSL-Status, den Wavelog erst später setzt (z. B. LoTW-Upload), wird bei jedem Abruf übernommen.
+- Eine LoTW-Bestätigung setzt auch „an LoTW gesendet“.
+
 ## v0.9.23 — 2027-01-01
 
 ### Fixes

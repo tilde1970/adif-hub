@@ -25,7 +25,9 @@ import urllib.request
 from pathlib import Path
 
 from ..core.adif_parser import AdifParser
-from ..core.hub import AdifHub, SourceStatus
+from ..core.hub import AdifHub, SourceStatus, _normalize_mode
+from ..core.qso import QSO
+from ..core.store import status_upgrades
 from .base import BaseSource
 
 log = logging.getLogger(__name__)
@@ -130,8 +132,8 @@ class WavelogSource(BaseSource):
     # Fetch
     # ------------------------------------------------------------------
 
-    def _fetch_page(self, fetchfromid: int) -> tuple[int, int]:
-        """Fetch one page. Returns (qso_count, new_lastfetchedid)."""
+    def _export(self, fetchfromid: int) -> tuple[int, int, str]:
+        """Ask for one page. Returns (count, new_lastfetchedid, adif)."""
         url = f"{self.base_url}/index.php/api/get_contacts_adif"
         payload = json.dumps({
             "key": self.api_key,
@@ -174,6 +176,11 @@ class WavelogSource(BaseSource):
         new_last = int(data.get("lastfetchedid") or fetchfromid)
         adif_data = data.get("adif") or ""
 
+        return exported, new_last, adif_data
+
+    def _fetch_page(self, fetchfromid: int) -> tuple[int, int]:
+        """Fetch one page. Returns (qso_count, new_lastfetchedid)."""
+        exported, new_last, adif_data = self._export(fetchfromid)
         if exported == 0 or not adif_data:
             return 0, new_last
 
@@ -201,6 +208,51 @@ class WavelogSource(BaseSource):
                 break   # nothing new / cursor didn't advance → done
             cursor = new_cursor
         return total
+
+    # ------------------------------------------------------------------
+    # Status of what was fetched earlier
+    # ------------------------------------------------------------------
+
+    def _refresh_status(self) -> int:
+        """Take over "sent" and "confirmed" for contacts fetched earlier.
+
+        Wavelog uploads to LoTW & Co. some time after a contact was logged,
+        and fetchfromid never delivers that contact again: read the whole log.
+        """
+        known: dict[tuple, list[QSO]] = {}
+        for q in self.hub.store.get_all():
+            known.setdefault(self._contact_key(q), []).append(q)
+        posted, cursor = 0, 0
+        for _ in range(_MAX_PAGES):
+            if not self._active:
+                break
+            exported, new_cursor, adif_data = self._export(cursor)
+            if exported == 0 or not adif_data or new_cursor <= cursor:
+                break
+            for qso in AdifParser.stream_string(adif_data, source="Wavelog"):
+                _normalize_mode(qso)
+                # only what would change something goes to the hub
+                near = [q for q in known.get(self._contact_key(qso), ())
+                        if q.mode.upper() == qso.mode.upper()
+                        and self._seconds_apart(q, qso) <= self.hub.store.time_window_s]
+                if near and status_upgrades(
+                        min(near, key=lambda q: self._seconds_apart(q, qso)), qso):
+                    self.hub.post_status_upgrade(qso)
+                    posted += 1
+            cursor = new_cursor
+        return posted
+
+    @staticmethod
+    def _seconds_apart(a: QSO, b: QSO) -> float:
+        if not (a.time_on and b.time_on):
+            return 0
+        return abs((a.datetime_on - b.datetime_on).total_seconds())
+
+    @staticmethod
+    def _contact_key(qso: QSO) -> tuple:
+        """Coarse match; the store decides which record it really is."""
+        return (max(qso.call.upper().split("/"), key=len), qso.qso_date,
+                qso.band.lower())
 
     # ------------------------------------------------------------------
     # Poll loop
@@ -232,6 +284,10 @@ class WavelogSource(BaseSource):
                         first_run = False
                 if total:
                     log.info("Wavelog source: %d QSO(s) abgerufen", total)
+                updates = self._refresh_status()
+                if updates:
+                    log.info("Wavelog source: Status-Abgleich, %d QSO(s) "
+                             "mit neuem Upload-/QSL-Status", updates)
                 _save_poll_time(self._poll_file)
                 self._set_status(SourceStatus.ACTIVE,
                                  f"Zuletzt: {total} QSO(s)")

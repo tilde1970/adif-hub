@@ -66,3 +66,33 @@ def test_initial_sync_without_baseline_marks_nothing(tmp_path, monkeypatch, hub)
     out._schedule_initial_sync()
     time.sleep(0.2)
     assert not _status(hub)["DL1AAA"]
+
+
+def test_later_upload_status_is_taken_over(tmp_path, monkeypatch, hub):
+    """Wavelog sends to LoTW after the contact was fetched."""
+    hub.store.insert_or_merge(_qso("DL1AAA", _source="QLog", lotw_qsl_sent="N",
+                                   eqsl_qsl_sent="Y", lotw_qsl_rcvd="N"))
+    adif = (AdifWriter.record(_qso("DL1AAA", lotw_qsl_sent="Y", eqsl_qsl_sent="N"))
+            + AdifWriter.record(_qso("DL9GONE", lotw_qsl_sent="Y")))
+
+    def export(*_a, **_kw):
+        body = io.BytesIO(json.dumps(
+            {"exported_qsos": 2, "lastfetchedid": 2, "adif": adif}).encode())
+        body.status = 200
+        return body
+
+    monkeypatch.setattr(wavelog_src, "_STATE_DIR", tmp_path)
+    monkeypatch.setattr(wavelog_src.urllib.request, "urlopen", export)
+    source = wavelog_src.WavelogSource(hub, "http://127.0.0.1:1", "key")
+    source._active = True
+    assert source._refresh_status() == 1
+    assert _wait(lambda: hub.store.get_all()[0].lotw_qsl_sent == "Y")
+    rows = hub.store.get_all()
+    assert [q.call for q in rows] == ["DL1AAA"]          # nothing is added
+    assert rows[0].eqsl_qsl_sent == "Y"                  # nothing is taken back
+
+
+def test_lotw_confirmation_means_sent(hub):
+    hub.post(_qso("DL1AAA", lotw_qsl_sent="N", lotw_qsl_rcvd="Y"))
+    assert _wait(lambda: hub.store.get_all()
+                 and hub.store.get_all()[0].lotw_qsl_sent == "Y")

@@ -316,6 +316,36 @@ def _adopt_logged_call(existing: dict, incoming: "QSO") -> bool:
     return True
 
 
+# Status another logbook may know earlier than the hub, with the date of each.
+_UPGRADABLE = {
+    "lotw_qsl_sent": "lotw_qslsdate", "lotw_qsl_rcvd": "lotw_qslrdate",
+    "eqsl_qsl_sent": "eqsl_qslsdate", "eqsl_qsl_rcvd": "eqsl_qslrdate",
+    "qsl_rcvd": "qsl_rdate",
+    "qrzcom_qso_upload_status": "qrzcom_qso_upload_date",
+    "hrdlog_qso_upload_status": "hrdlog_qso_upload_date",
+    "clublog_qso_upload_status": "clublog_qso_upload_date",
+    "hamqth_qso_upload_status": "hamqth_qso_upload_date",
+}
+
+
+def status_upgrades(current: "QSO", incoming: "QSO") -> dict[str, str]:
+    """Fields that *incoming* reports as sent or confirmed and *current* lacks.
+
+    Only ever towards "yes": "V" and "M" already say more than "Y".
+    """
+    fields: dict[str, str] = {}
+    for name, date_name in _UPGRADABLE.items():
+        value = str(getattr(incoming, name, "") or "").upper()
+        if (value not in ("Y", "V")
+                or str(getattr(current, name, "") or "").upper() in ("Y", "V", "M")):
+            continue
+        fields[name] = value
+        day = getattr(incoming, date_name, "")
+        if day and not getattr(current, date_name, ""):
+            fields[date_name] = day
+    return fields
+
+
 def _closest_match(rows, qso: "QSO") -> dict | None:
     """The row nearest in time that can be the same contact as *qso*."""
     wanted = _qso_to_row(qso)
@@ -682,6 +712,7 @@ class QsoStore:
         self._migrate_qsl_dates()
         self._migrate_submodes()
         self._migrate_calls_and_bands()
+        self._migrate_lotw_sent()
         with self._lock:
             self._conn.execute(
                 "CREATE TABLE IF NOT EXISTS deleted "
@@ -892,6 +923,23 @@ class QsoStore:
                 return None
             self._write_columns(row["id"], changes)
             row.update(changes)
+            return _row_to_qso(row)
+
+    def upgrade_status(self, qso: QSO) -> QSO | None:
+        """Take over "sent" and "confirmed" that *qso* reports for its record.
+
+        Never inserts.  Returns the updated record, or None if nothing changed.
+        """
+        with self._lock:
+            found = self._find_duplicate(qso)
+            if found is None:
+                return None
+            row_id, row = found
+            fields = status_upgrades(_row_to_qso(row), qso)
+            if not fields:
+                return None
+            self._write_columns(row_id, fields)
+            row.update(fields)
             return _row_to_qso(row)
 
     def confirm_qrz(self, qso: QSO) -> QSO | None:
@@ -1445,6 +1493,20 @@ class QsoStore:
             if removed:
                 log.info("Store: %d doppelte Zeile(n) mit abweichendem "
                          "Rufzeichen-Zusatz zusammengeführt", removed)
+
+    def _migrate_lotw_sent(self) -> None:
+        """One-time: what LoTW confirmed was sent there."""
+        with self._lock:
+            if self._conn.execute(
+                    "SELECT 1 FROM meta WHERE key='lotw_sent'").fetchone():
+                return
+            self._conn.execute(
+                "UPDATE qsos SET lotw_qsl_sent='Y' "
+                "WHERE UPPER(lotw_qsl_rcvd) IN ('Y','V') "
+                "AND UPPER(COALESCE(lotw_qsl_sent,'')) != 'Y'")
+            self._conn.execute("INSERT INTO meta VALUES ('lotw_sent', '1')")
+            self._conn.commit()
+            self._invalidate_read_cache()
 
     def _migrate_source_names(self) -> None:
         """Normalise legacy filename-based _source values to proper labels.

@@ -38,6 +38,9 @@ def _normalize_mode(qso: QSO) -> None:
     # PSK31 → PSK + PSK31.
     qso.mode, qso.submode = to_hub(qso.mode, qso.submode)
     qso.band = qso.band.lower()      # services send "80M"
+    # LoTW only confirms what was uploaded to it.
+    if qso.lotw_qsl_rcvd.upper() in ("Y", "V"):
+        qso.lotw_qsl_sent = "Y"
 
     canonical = _MODE_ALIASES.get(qso.mode.upper())
     if canonical:
@@ -315,6 +318,19 @@ class AdifHub:
         *source* adds a label to the record's sources.
         """
         self._queue.put(functools.partial(self._apply_status, qso, fields, source))
+
+    def post_status_upgrade(self, qso: QSO) -> None:
+        """Thread-safe: take over "sent" and "confirmed" from another logbook.
+
+        Like post_status() this never inserts, and it never takes anything back.
+        """
+        self._queue.put(functools.partial(self._apply_status_upgrade, qso))
+
+    def _apply_status_upgrade(self, qso: QSO) -> None:
+        _normalize_mode(qso)
+        updated = self.store.upgrade_status(qso)
+        if updated is not None:
+            self._notify(updated)
 
     def hold(self, qsos: list[QSO]) -> None:
         """Do not upload *qsos* for now (they are about to be deleted)."""
