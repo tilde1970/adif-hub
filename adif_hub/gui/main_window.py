@@ -28,6 +28,7 @@ from ..core import backup, online_delete, wavelog_v2
 from ..core.hub import AdifHub, SourceStatus
 from ..core import search
 from ..core.qso import QSO, upload_key
+from ..core.store import _source_tier
 from . import theme
 from .file_dialog import ask_path
 from .qlog_overwrite_dialog import QlogOverwriteDialog
@@ -1374,9 +1375,9 @@ class MainWindow(QMainWindow):
         self._online_panel = OnlinePanel()
         self._status_panel = SourceStatusPanel()
         self._output_panel = SourceStatusPanel()
-        _box("Online-Dienste  (↓ abrufen, ↑ hochladen)", self._online_panel)
         _box("Lokale Quellen", self._status_panel)
         _box("Lokale Ausgaben", self._output_panel)
+        _box("Online-Dienste  (↓ abrufen, ↑ hochladen)", self._online_panel)
 
         self._left_layout.addStretch()
         left.setFixedWidth(300)
@@ -1893,7 +1894,9 @@ class MainWindow(QMainWindow):
             "lokalen Quelle" + (" oder bei einem Online-Dienst auf ↓" if online else "")
             + " klicken. Neue Quellen: Datei → Konfigurieren….")
 
-        for source in self.sources:
+        # radio software first, then logbooks, then online services
+        for source in sorted(self.sources,
+                             key=lambda s: _source_tier(s.source_id)):
             initially_enabled = source.source_id in enabled_sources
 
             def _src_toggle(enabled: bool, src=source) -> None:

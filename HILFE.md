@@ -87,7 +87,22 @@ Das Splitter-Trennstück zwischen Panel und Tabelle ist mit der Maus verschiebba
 
 ## Quellen-Panel
 
-Das linke Panel hat drei Kästen: **Online-Dienste**, **Lokale Quellen** und **Lokale Ausgaben**.
+Das linke Panel hat drei Kästen: **Lokale Quellen**, **Lokale Ausgaben** und ganz unten **Online-Dienste**.
+
+### Lokale Quellen
+
+Sortiert nach Vorrang: zuerst Funksoftware und ADIF-Dateien (WSJT-X, MSHV, FLdigi), darunter die Logbuchprogramme (QLog, Log4OM, CQRLOG).
+
+### Aufbau einer Zeile (lokal)
+
+```
+● ADIF → log.adi  [▶]  eben
+▲   ▲              ▲    ▲
+│   │              │    └── Zeitstempel (letzter Empfang)
+│   │              └─────── Export-Schaltfläche (nur bei Datei-Ausgaben: sofort schreiben)
+│   └────────────────────── Name der Quelle (Klick = Ein/Aus)
+└────────────────────────── Farbiger Status-Punkt
+```
 
 ### Online-Dienste
 
@@ -108,17 +123,6 @@ HamQTH         –            ● [↑] 2 Std.
 - **↻** ruft sofort ab, ohne die Wartezeit abzuwarten.
 - Maus über dem Pfeil zeigt Status oder Fehlermeldung.
 - Ein Dienst erscheint, sobald mindestens eine Richtung eingerichtet ist.
-
-### Aufbau einer Zeile (lokal)
-
-```
-● ADIF → log.adi  [▶]  eben
-▲   ▲              ▲    ▲
-│   │              │    └── Zeitstempel (letzter Empfang)
-│   │              └─────── Export-Schaltfläche (nur bei Datei-Ausgaben: sofort schreiben)
-│   └────────────────────── Name der Quelle (Klick = Ein/Aus)
-└────────────────────────── Farbiger Status-Punkt
-```
 
 ### Status-Punkt Farben
 

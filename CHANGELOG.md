@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.28 — 2027-01-01
+
+### Neu
+- Seitenleiste: lokale Quellen nach Vorrang (Funksoftware vor Logbuchprogrammen), die Online-Dienste stehen ganz unten.
+
 ## v0.9.27 — 2027-01-01
 
 ### Neu
