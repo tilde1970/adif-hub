@@ -44,6 +44,9 @@ class RecordActions:
         udp_action = None
         if udp is not None:
             udp_action = menu.addAction("Via UDP senden" + suffix)
+            if not udp.enabled:
+                udp_action.setText("Via UDP senden  (Ausgabe ist aus)")
+                udp_action.setEnabled(False)
 
         qlog_action = None
         if qlog_enabled:
@@ -98,8 +101,11 @@ class RecordActions:
             return
 
         if chosen == udp_action and udp is not None:
-            for _, qso in qsos:
-                udp.handle(qso)
+            sent = sum(udp.send(qso) for _, qso in qsos)
+            text = f"{sent} QSO(s) per UDP gesendet."
+            if sent < len(qsos):
+                text += f" {len(qsos) - sent} fehlgeschlagen, siehe Log (Strg+L)."
+            self.statusBar().showMessage(text, 8000)
 
         elif chosen == lotw_action and lotw is not None:
             self._upload_to_lotw(lotw, [q for _, q in qsos])

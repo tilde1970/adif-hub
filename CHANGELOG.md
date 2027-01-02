@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.38 — 2027-01-02
+
+### Neu
+- Solange eine Quelle oder Ausgabe einen Fehler hat, steht unten rechts **⚠ n Fehler**; ein Klick listet die Fehler auf.
+
+### Fixes
+- Die Log4OM-2-Quelle liest Datenbanken von Log4OM wieder: Sie bricht nicht mehr ab, übernimmt Datum und Uhrzeit, rechnet die Frequenz von kHz in MHz um und liest Stationsrufzeichen und QSL-Bestätigungen. Gegen eine echte Log4OM-Datei noch nicht getestet.
+- **Alle Quellen starten/stoppen** schaltet auch die Schalter in der Seitenleiste um.
+- **Via UDP senden** sendet auch gespeicherte QSOs und ist bei ausgeschalteter UDP-Ausgabe ausgegraut.
+
 ## v0.9.37 — 2027-01-02
 
 ### Fixes

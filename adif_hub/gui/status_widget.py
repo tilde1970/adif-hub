@@ -145,6 +145,12 @@ class _StatusView:
             self._last_active = self._throttle_until = None
             self._refresh_label()
 
+    def set_checked(self, enabled: bool) -> None:
+        """Move the switch without calling its callback."""
+        self.button.setChecked(enabled)
+        self.button._apply_style()
+        self._update_dot_for_enabled(enabled)
+
     def set_status(self, status: SourceStatus, detail: str = "") -> None:
         self.button.set_status(status, detail)
         if self.button.isChecked():
@@ -302,6 +308,10 @@ class SourceStatusPanel(QWidget):
         if source_id in self._rows:
             self._rows[source_id].set_status(status, detail)
 
+    def set_checked(self, source_id: str, enabled: bool) -> None:
+        if source_id in self._rows:
+            self._rows[source_id].set_checked(enabled)
+
     def _refresh_all_timestamps(self) -> None:
         for row in self._rows.values():
             row.refresh_timestamp()
@@ -368,6 +378,10 @@ class _Cell(_StatusView):
         font.setPointSize(max(font.pointSize() - 2, 7))
         self._sync_label.setFont(font)
         self._sync_label.setStyleSheet("color:#888;")
+
+    def set_checked(self, enabled: bool) -> None:
+        super().set_checked(enabled)
+        self._describe()
 
     def set_status(self, status: SourceStatus, detail: str = "") -> None:
         super().set_status(status, detail)
@@ -478,6 +492,11 @@ class OnlinePanel(QWidget):
         dot, _button, time_label = self._COLUMNS["up"]
         self._placeholders[service, "up"] = hint
         self._grid.addWidget(hint, row, dot, 1, time_label - dot + 1)
+
+    def set_checked(self, direction: str, item_id: str, enabled: bool) -> None:
+        cell = self._cells.get((direction, item_id))
+        if cell:
+            cell.set_checked(enabled)
 
     def update_status(self, direction: str, item_id: str,
                       status: SourceStatus, detail: str = "") -> None:

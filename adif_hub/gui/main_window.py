@@ -457,6 +457,15 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
         self._load_progress.hide()
         sb.addPermanentWidget(self._load_progress)
 
+        # Stays as long as something is wrong; messages in the bar do not.
+        self._errors: dict[tuple[str, str], str] = {}
+        self._error_btn = QPushButton()
+        self._error_btn.setFlat(True)
+        self._error_btn.setStyleSheet("color:#cc3333; font-weight:bold;")
+        self._error_btn.clicked.connect(self._on_show_errors)
+        self._error_btn.hide()
+        sb.addPermanentWidget(self._error_btn)
+
         # Timer that hides the progress bar a few seconds after loading completes
         # so the "✓ Bereit" state stays visible long enough to read.
         self._load_hide_timer = QTimer(self)
@@ -1044,10 +1053,14 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
             self._load_progress.setFormat("Lade… %v / %m")
         else:
             # All sources finished — show a clear "done" state for 10 s.
-            self._load_progress.setFormat("✓ Bereit")
+            self._load_progress.setFormat(self._done_text())
             self._load_hide_timer.start()
+            loaded = "Laden beendet" if self._errors else "Alle Quellen geladen"
             self.statusBar().showMessage(
-                f"Alle Quellen geladen — {self._model.rowCount()} QSOs", 0)
+                f"{loaded} — {self._model.rowCount()} QSOs", 0)
+
+    def _done_text(self) -> str:
+        return "Geladen, mit Fehlern" if self._errors else "✓ Bereit"
 
     # "wavelog" is both a source and an output id, so the direction matters
     def _show_source_status(self, source_id: str, status: SourceStatus,
@@ -1056,6 +1069,7 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
             detail = plain_error(detail)
         self._status_panel.update_source(source_id, status, detail)
         self._online_panel.update_status("down", source_id, status, detail)
+        self._note_status("source", source_id, status, detail)
 
     def _show_output_status(self, output_id: str, status: SourceStatus,
                             detail: str) -> None:
@@ -1063,6 +1077,38 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
             detail = plain_error(detail)
         self._output_panel.update_source(output_id, status, detail)
         self._online_panel.update_status("up", output_id, status, detail)
+        self._note_status("output", output_id, status, detail)
+
+    def _note_status(self, kind: str, item_id: str,
+                     status: SourceStatus, detail: str) -> None:
+        """Keep the list of current errors and its button up to date."""
+        if status == SourceStatus.CONNECTING:   # a retry: not yet known better
+            return
+        if status == SourceStatus.ERROR:
+            self._errors[kind, item_id] = detail or "Fehler"
+        elif self._errors.pop((kind, item_id), None) is None:
+            return
+        self._error_btn.setVisible(bool(self._errors))
+        self._error_btn.setText(f"⚠ {len(self._errors)} Fehler")
+        self._error_btn.setToolTip("\n".join(self._error_lines()))
+        if self._load_progress.value() >= self._load_progress.maximum():
+            self._load_progress.setFormat(self._done_text())
+
+    def _error_lines(self) -> list[str]:
+        lines = []
+        for (kind, item_id), detail in self._errors.items():
+            items = self.sources if kind == "source" else self.outputs
+            name = next((i.label for i in items
+                         if getattr(i, f"{kind}_id") == item_id), item_id)
+            lines.append(f"{name}: {detail}")
+        return lines
+
+    def _on_show_errors(self) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+        QMessageBox.warning(
+            self, "Aktuelle Fehler",
+            "\n\n".join(self._error_lines())
+            + "\n\nDie technischen Meldungen stehen im Log (Strg+L).")
 
     def _on_status_changed(self, source_id: str,
                            status: SourceStatus, detail: str) -> None:
@@ -1212,15 +1258,20 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
         enabled.extend(sorted(activated(new) - activated(old) - set(enabled)))
 
     def _on_start_all_sources(self) -> None:
-        for src in self.sources:
-            src.start()
-            self._update_enabled_list("enabled_sources", src.source_id, True)
+        self._switch_all_sources(True)
 
     def _on_stop_all_sources(self) -> None:
-        for src in self.sources:
-            src.stop()
-            self._update_enabled_list("enabled_sources", src.source_id, False)
+        self._switch_all_sources(False)
 
+    def _switch_all_sources(self, enabled: bool) -> None:
+        for src in self.sources:
+            # the switch first: the status dot follows it
+            self._status_panel.set_checked(src.source_id, enabled)
+            self._online_panel.set_checked("down", src.source_id, enabled)
+            src.start() if enabled else src.stop()
+            self._show_source_status(
+                src.source_id, *self.hub.get_source_status(src.source_id))
+            self._update_enabled_list("enabled_sources", src.source_id, enabled)
 
 
     def _start_sync_server(self) -> None:
@@ -1358,6 +1409,8 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
             setattr(self, attr, type(panel)())
             layout.addWidget(getattr(self, attr))
 
+        self._errors.clear()
+        self._error_btn.hide()
         self.sources = build_sources(cfg, self.hub)
         self.outputs = build_outputs(cfg, self.hub)
         self._add_to_panels(cfg.get("ui", {}))

@@ -142,6 +142,8 @@ HamQTH         –            ● [↑] 2 Std.
 | 🔴 Rot | Fehler — Details im Tooltip (Maus über Schaltfläche) |
 | ⚫ Grau (dunkel) | Manuell deaktiviert |
 
+Solange eine Quelle oder Ausgabe einen Fehler hat, steht unten rechts **⚠ n Fehler**. Ein Klick darauf listet die Fehler auf.
+
 ### Quelle ein- und ausschalten
 
 Klick auf den Namen schaltet die Quelle ein (☑) oder aus (☐). Wer eine Quelle im Konfigurationsdialog neu aktiviert, hat sie damit auch eingeschaltet; Ausgaben werden immer von Hand eingeschaltet. Der Zustand wird beim Beenden gespeichert und beim nächsten Start wiederhergestellt.
@@ -277,7 +279,7 @@ Rechtsklick auf eine oder mehrere markierte Tabellenzeilen öffnet das Kontextme
 
 | Eintrag | Funktion |
 |---------|---------|
-| Via UDP senden | QSO erneut an den UDP-Feed schicken |
+| Via UDP senden | QSO erneut an den UDP-Feed schicken (nur bei eingeschalteter UDP-Ausgabe) |
 | Felder löschen… | Dialog zum Leeren einzelner Felder |
 | In QLog schreiben | QSO direkt in QLog-Datenbank exportieren |
 | Rufzeichen nachschlagen → QRZ.com | Fehlende Felder aus QRZ.com-XML-API befüllen |

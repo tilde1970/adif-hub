@@ -47,8 +47,11 @@ class UdpFeedOutput(BaseOutput):
         return "UDP Feed"
 
     def handle(self, qso: QSO) -> None:
-        if not qso._live:
-            return
+        if qso._live:
+            self.send(qso)
+
+    def send(self, qso: QSO) -> bool:
+        """Send *qso*, also a stored one (GUI).  True if every target got it."""
         payload = AdifWriter.record(qso).encode("utf-8")
         errors = []
         for target in self._targets:
@@ -64,6 +67,7 @@ class UdpFeedOutput(BaseOutput):
         else:
             self._count += 1
             self._set_active(f"{self._count} gesendet")
+        return not errors
 
     def close(self) -> None:
         self._sock.close()

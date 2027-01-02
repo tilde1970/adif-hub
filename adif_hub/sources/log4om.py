@@ -6,16 +6,21 @@ Typical Windows location:
 
 The table name defaults to ``qso_data`` but is auto-detected at startup
 if not specified.  Column names are mapped case-insensitively to ADIF
-fields via ``_LOG4OM_RENAME``.
+fields via ``_LOG4OM_RENAME``, or by their name without underscores.
+
+Log4OM 2 keeps the log in the table ``Log``: date and time together in
+``qsodate`` ("2026-12-30 12:00:15Z"), ``freq`` in kHz, the QSL states as JSON
+in ``qsoconfirmations``, and a text key ``qsoid``.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import threading
 from dataclasses import fields as _dc_fields
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from ..core.hub import AdifHub, SourceStatus
@@ -30,6 +35,22 @@ _QSO_FIELD_NAMES: frozenset[str] = frozenset(
     if not f.name.startswith("_") and f.name != "extra"
 )
 
+# "stationcallsign" → "station_callsign", "mycqzone" → "my_cq_zone", …
+_SQUASHED_NAMES: dict[str, str] = {
+    name.replace("_", ""): name for name in _QSO_FIELD_NAMES
+}
+
+# qsoconfirmations: CT → (field set by "S": "Yes", field set by "R": "Yes")
+_CONFIRMATIONS: dict[str, tuple[str, str]] = {
+    "QSL":     ("qsl_sent", "qsl_rcvd"),
+    "LOTW":    ("lotw_qsl_sent", "lotw_qsl_rcvd"),
+    "EQSL":    ("eqsl_qsl_sent", "eqsl_qsl_rcvd"),
+    "QRZCOM":  ("qrzcom_qso_upload_status", ""),
+    "CLUBLOG": ("clublog_qso_upload_status", ""),
+    "HRDLOG":  ("hrdlog_qso_upload_status", ""),
+    "HAMQTH":  ("hamqth_qso_upload_status", ""),
+}
+
 # Log4OM column name (lowercase) → QSO field name
 # Handles the many naming variations found across Log4OM versions.
 _LOG4OM_RENAME: dict[str, str] = {
@@ -42,6 +63,7 @@ _LOG4OM_RENAME: dict[str, str] = {
     "qso_date":         "qso_date",
     "timeon":           "time_on",
     "time_on":          "time_on",
+    "qsoenddate":       "qso_date_off",
     "timeoff":          "time_off",
     "time_off":         "time_off",
     # Frequency / band
@@ -125,11 +147,10 @@ def _detect_log_table(conn: sqlite3.Connection) -> str | None:
 
 
 def _detect_id_col(conn: sqlite3.Connection, table: str) -> str:
-    """Return the primary-key / row-id column name."""
-    for r in conn.execute(f"PRAGMA table_info({table})").fetchall():
-        if r[5] == 1:           # pk flag
-            return r[1]
-    return "id"
+    """The column that identifies a row: the key, if it is a single column."""
+    keys = [r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()
+            if r[5]]            # pk flag
+    return keys[0] if len(keys) == 1 else "rowid"
 
 
 def _parse_date(s: str | None) -> date | None:
@@ -168,6 +189,31 @@ def _parse_time(s: str | None):
     return None
 
 
+def _parse_timestamp(s: str) -> datetime | None:
+    """A value carrying date and time, as UTC.  None for a date alone."""
+    s = s.strip()
+    if len(s) <= 10:
+        return None
+    try:
+        stamp = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return stamp.astimezone(timezone.utc) if stamp.tzinfo else stamp
+
+
+def _apply_confirmations(qso: QSO, text: str) -> None:
+    """Take over every "Yes"; anything else leaves the field empty."""
+    try:
+        entries = json.loads(text)
+        for entry in entries:
+            sent, rcvd = _CONFIRMATIONS.get(entry.get("CT"), ("", ""))
+            for name, key in ((sent, "S"), (rcvd, "R")):
+                if name and entry.get(key) == "Yes":
+                    setattr(qso, name, "Y")
+    except (ValueError, TypeError, AttributeError):
+        log.warning("Log4OM: qsoconfirmations of %s not readable", qso.call)
+
+
 def _row_to_qso(row: sqlite3.Row, col_map: dict[str, str]) -> QSO:
     """Convert a Log4OM row to a QSO using the pre-built column map."""
     d = dict(row)
@@ -179,6 +225,9 @@ def _row_to_qso(row: sqlite3.Row, col_map: dict[str, str]) -> QSO:
         col_lower = col.lower()
         if col_lower in _SKIP_COLS:
             continue
+        if col_lower == "qsoconfirmations":
+            _apply_confirmations(qso, str(raw_val))
+            continue
 
         qso_field = col_map.get(col_lower)
         if qso_field is None:
@@ -186,15 +235,20 @@ def _row_to_qso(row: sqlite3.Row, col_map: dict[str, str]) -> QSO:
 
         val = str(raw_val)
 
-        if qso_field == "qso_date":
-            qso.qso_date = _parse_date(val)
+        if qso_field in ("qso_date", "qso_date_off"):
+            stamp = _parse_timestamp(val)
+            setattr(qso, qso_field, stamp.date() if stamp else _parse_date(val))
+            if stamp:
+                name = "time_on" if qso_field == "qso_date" else "time_off"
+                if getattr(qso, name) is None:
+                    setattr(qso, name, stamp.time())
         elif qso_field == "time_on":
             qso.time_on = _parse_time(val)
         elif qso_field == "time_off":
             qso.time_off = _parse_time(val)
         elif qso_field in ("freq", "freq_rx"):
             try:
-                setattr(qso, qso_field, float(raw_val))
+                setattr(qso, qso_field, float(raw_val) / 1000)    # kHz
             except (ValueError, TypeError):
                 pass
         elif qso_field in _QSO_FIELD_NAMES:
@@ -214,9 +268,9 @@ def _build_col_map(conn: sqlite3.Connection, table: str) -> dict[str, str]:
         if col_lower in _SKIP_COLS:
             continue
         # Try rename map first, then direct match
-        qso_field = _LOG4OM_RENAME.get(col_lower) or (
-            col_lower if col_lower in _QSO_FIELD_NAMES else None
-        )
+        qso_field = (_LOG4OM_RENAME.get(col_lower)
+                     or (col_lower if col_lower in _QSO_FIELD_NAMES else None)
+                     or _SQUASHED_NAMES.get(col_lower))
         if qso_field:
             col_map[col_lower] = qso_field
     return col_map
@@ -226,7 +280,7 @@ class Log4omSource(BaseSource):
     """Polls a Log4OM 2 SQLite database for new QSO records.
 
     Auto-detects the log table name and column mapping on first connection.
-    Polls incrementally by primary-key value (like the QLog source).
+    Polls for keys it has not seen yet (the key is a text, not a counter).
     """
 
     loads_history = True
@@ -240,7 +294,7 @@ class Log4omSource(BaseSource):
         self.poll_interval = poll_interval
         self._table_name = table_name   # empty = auto-detect
         self._thread: threading.Thread | None = None
-        self._last_id: int = 0
+        self._seen: set | None = None      # row keys; None: history unread
 
     @property
     def label(self) -> str:
@@ -288,29 +342,30 @@ class Log4omSource(BaseSource):
 
                     # Startup: always read the history to catch up on QSOs
                     # logged while the Hub was closed.
-                    if self._last_id == 0:
+                    if self._seen is None:
                         known = self.hub.store.history_known("Log4OM")
                         self._set_status(SourceStatus.CONNECTING,
                                          "Lade History…")
                         self._begin_loading()
+                        seen = set()
                         try:
                             cur = conn.execute(
-                                f"SELECT * FROM {table} ORDER BY {id_col} ASC"
+                                f"SELECT {id_col} AS hub_key, * FROM {table} "
+                                f"ORDER BY {id_col} ASC"
                             )
                             count = 0
                             for row in cur:
                                 if not self._active:
-                                    self._last_id = 0   # read all again when restarted
                                     break
-                                rid = row[id_col]
-                                self._last_id = max(self._last_id, rid)
+                                seen.add(row["hub_key"])
                                 qso = _row_to_qso(row, col_map)
                                 if qso.call:
                                     qso._live = False
                                     qso._catchup = known
                                     self.hub.post(qso)
                                     count += 1
-                            if self._active:
+                            if self._active:    # else: read all again
+                                self._seen = seen
                                 self.hub.history_read("Log4OM")
                             log.info("Log4OM: %d historische QSOs gelesen",
                                      count)
@@ -320,14 +375,19 @@ class Log4omSource(BaseSource):
                     self._set_active()
 
                     while self._active:
-                        cur = conn.execute(
-                            f"SELECT * FROM {table} "
-                            f"WHERE {id_col} > ? ORDER BY {id_col} ASC",
-                            (self._last_id,)
-                        )
-                        for row in cur.fetchall():
-                            rid = row[id_col]
-                            self._last_id = max(self._last_id, rid)
+                        if self._seen is None:
+                            break
+                        keys = [r[0] for r in conn.execute(
+                            f"SELECT {id_col} FROM {table}")]
+                        for key in keys:
+                            if key in self._seen:
+                                continue
+                            row = conn.execute(
+                                f"SELECT * FROM {table} WHERE {id_col} = ?",
+                                (key,)).fetchone()
+                            if row is None:
+                                continue
+                            self._seen.add(key)
                             qso = _row_to_qso(row, col_map)
                             if qso.call:
                                 log.info("Log4OM QSO (live): %s", qso)
