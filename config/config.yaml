@@ -64,6 +64,7 @@ sources:
     poll_hours: 6.0          # how often to check for new/confirmed QSOs
     username: ""             # QRZ.com username (for callsign lookup, requires XML subscription)
     password: ""             # QRZ.com password (for callsign lookup)
+    complete_qsos: false     # name and QTH of new QSOs from QRZ.com (needs username/password)
 
   log4om:
     enabled: false

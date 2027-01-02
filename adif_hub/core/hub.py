@@ -111,6 +111,8 @@ class AdifHub:
         # sources have called end_loading().  Tier 2 sources wait for tier 1
         # and tier 3 sources wait for all via on_loading_complete().
         self._lost = False      # a QSO could not be stored, see after_stored()
+        # fills in name and QTH of new QSOs, see builder.build_outputs()
+        self.completer: QsoCallback | None = None
         self._tier_loading: dict[int, set[str]] = {}
         self._tier_complete_cbs: dict[int, list[Callable[[], None]]] = {}
 
@@ -492,6 +494,11 @@ class AdifHub:
         if qso._live:
             for listener in self._received_listeners:
                 listener(qso._source)
+        if (self.completer and qso._live and qso._previous is None
+                and not self._stopping):
+            # Before storing, so that every output gets the completed QSO.
+            # Only newly logged ones: this waits for the network.
+            self.completer(qso)
         if qso._previous is None:
             stored_qso, action = self.store.insert_or_merge(qso)
         else:

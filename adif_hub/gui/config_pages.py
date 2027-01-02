@@ -233,6 +233,11 @@ class ConfigPages:
         self._qrz_lb_pass_xml.setPlaceholderText("QRZ.com Passwort")
         _add_reveal_toggle(self._qrz_lb_pass_xml)
         sf.addRow("Passwort:", self._qrz_lb_pass_xml)
+        self._qrz_complete = QCheckBox("Name und QTH neuer QSOs ergänzen")
+        self._qrz_complete.setToolTip(
+            "Fragt beim Loggen QRZ.com ab, bevor das QSO gespeichert und "
+            "hochgeladen wird. Vorhandene Angaben bleiben.")
+        sf.addRow(self._qrz_complete)
         layout.addWidget(src_box)
 
         up_box = QGroupBox("QRZ.com Logbuch — Upload (Output)")

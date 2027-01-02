@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.48 — noch nicht veröffentlicht
+
+### Neu
+- Name und QTH neu geloggter QSOs lassen sich automatisch von QRZ.com ergänzen, bevor das QSO gespeichert und hochgeladen wird (Einstellungen → QRZ.com, braucht Benutzername und Passwort).
+
 ## v0.9.47 — 2027-01-02
 
 ### Fixes

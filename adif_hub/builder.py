@@ -157,6 +157,14 @@ def build_outputs(cfg: dict, hub: AdifHub) -> list:
     from .outputs.hamqth_upload import HamqthUploadOutput
     from .outputs.hrdlog_upload import HrdlogUploadOutput
     from .outputs.eqsl_upload import EqslUploadOutput
+    from .core.completer import NameQthCompleter
+    from .utils.callsign_lookup import QrzXmlLookup
+
+    hub.completer = None
+    qrz = cfg.get("sources", {}).get("qrz_logbook", {})
+    if qrz.get("complete_qsos") and qrz.get("username") and qrz.get("password"):
+        hub.completer = NameQthCompleter(
+            QrzXmlLookup(qrz["username"], qrz["password"], timeout=5.0))
 
     outputs = []
     out = cfg.get("outputs", {})

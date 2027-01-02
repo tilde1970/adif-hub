@@ -220,6 +220,7 @@ class ConfigDialog(ConfigPages, QDialog):
         self._qrz_lb_hours.setValue(qrz_lb.get("poll_hours", 6.0))
         self._set(self._qrz_lb_user,     qrz_lb.get("username"))
         self._set(self._qrz_lb_pass_xml, qrz_lb.get("password"))
+        self._qrz_complete.setChecked(qrz_lb.get("complete_qsos", False))
 
         # QRZ.com Upload (output)
         qrz_up = out.get("qrz_upload", {})
@@ -399,6 +400,7 @@ class ConfigDialog(ConfigPages, QDialog):
                 "poll_hours": self._qrz_lb_hours.value(),
                 "username":   self._qrz_lb_user.text().strip(),
                 "password":   self._qrz_lb_pass_xml.text(),
+                "complete_qsos": self._qrz_complete.isChecked(),
             },
             "wavelog": {
                 "enabled":    self._src_wl_enabled.isChecked(),
