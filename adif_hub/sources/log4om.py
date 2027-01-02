@@ -147,9 +147,16 @@ def _detect_log_table(conn: sqlite3.Connection) -> str | None:
 
 
 def _detect_id_col(conn: sqlite3.Connection, table: str) -> str:
-    """The column that identifies a row: the key, if it is a single column."""
-    keys = [r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()
-            if r[5]]            # pk flag
+    """The column that identifies a row.
+
+    Log4OM has a unique "qsoid" beside a composite key.  The rowid would not
+    do: SQLite gives it out again after the last row was deleted.
+    """
+    info = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    for r in info:
+        if r[1].lower() == "qsoid":
+            return r[1]
+    keys = [r[1] for r in info if r[5]]            # pk flag
     return keys[0] if len(keys) == 1 else "rowid"
 
 

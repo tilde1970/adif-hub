@@ -15,7 +15,7 @@ from PyQt6.QtGui import (
     QKeySequence, QShortcut, QAction, QActionGroup, QPalette,
 )
 from PyQt6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QTableView,
+    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QTableView,
     QLabel, QStatusBar, QSplitter, QPushButton, QHeaderView, QAbstractItemView,
     QMenu, QSystemTrayIcon, QApplication, QLineEdit, QToolButton,
 )
@@ -32,6 +32,7 @@ from .qso_table import (
 )
 from .upload_queue_dialog import UploadQueueDialog
 from .plain_errors import plain_error
+from .sidebar import MovableBox, box_order
 from .status_widget import (
     SourceButton,
     OUTPUT_SERVICES, SOURCE_SERVICES, OnlinePanel, SourceStatusPanel)
@@ -313,19 +314,21 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
         self._start_hint.setStyleSheet("color:#b07800;")
         self._left_layout.addWidget(self._start_hint)
 
-        def _box(title: str, panel: QWidget) -> None:
-            box = QGroupBox(title)
-            inner = QVBoxLayout(box)
-            inner.setContentsMargins(4, 4, 4, 4)
-            inner.addWidget(panel)
-            self._left_layout.addWidget(box)
-
         self._online_panel = OnlinePanel()
         self._status_panel = SourceStatusPanel()
         self._output_panel = SourceStatusPanel()
-        _box("Lokale Quellen", self._status_panel)
-        _box("Lokale Ausgaben", self._output_panel)
-        _box("Online-Dienste  (↓ abrufen, ↑ hochladen)", self._online_panel)
+        boxes = {
+            "sources": ("Lokale Quellen", self._status_panel),
+            "outputs": ("Lokale Ausgaben", self._output_panel),
+            "online": ("Online-Dienste  (↓ abrufen, ↑ hochladen)",
+                       self._online_panel),
+        }
+        saved = self._config.get("ui", {}).get("sidebar_order") or []
+        for key in dict.fromkeys([*saved, *boxes]):     # unsaved ones last
+            if key in boxes:
+                box = MovableBox(key, *boxes[key])
+                box.moved.connect(self._on_sidebar_moved)
+                self._left_layout.addWidget(box)
 
         self._left_layout.addStretch()
         left.setFixedWidth(300)
@@ -597,6 +600,11 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
     def _on_toggle_sidebar(self, visible: bool) -> None:
         self._show_sidebar(visible)
         self._config.setdefault("ui", {})["sidebar_visible"] = visible
+        self._save_config()
+
+    def _on_sidebar_moved(self) -> None:
+        order = box_order(self._left_layout)
+        self._config.setdefault("ui", {})["sidebar_order"] = order
         self._save_config()
 
     def _build_menu(self) -> None:

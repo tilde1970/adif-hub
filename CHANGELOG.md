@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.9.42 — 2027-01-02
+
+### Neu
+- QSO-Karte neu gestaltet: Band und Mode im Kopf, Angaben als Kacheln, Entfernung mit Kompass. Sie folgt dem hellen oder dunklen Design.
+- Die Bereiche der Seitenleiste lassen sich an der Überschrift in eine eigene Reihenfolge ziehen.
+
+### Fixes
+- Eine in QLog korrigierte gesendete Seriennummer ändert das QSO, statt ein zweites anzulegen.
+- Sind die Wavelog-Stationsprofile oder TQSL-Standorte gerade nicht lesbar, wird nicht mit dem Heimatstandort hochgeladen und nicht „Abgelehnt“ gemeldet.
+- Log4OM: Ein neues QSO wird auch nach dem Löschen des letzten erkannt.
+
 ## v0.9.41 — 2027-01-02
 
 ### Fixes

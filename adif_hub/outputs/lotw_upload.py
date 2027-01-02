@@ -98,12 +98,15 @@ def _station_data_path() -> Path:
     return Path.home() / ".tqsl" / "station_data"
 
 
-def _station_locations(path: Path) -> list[Site]:
+def _station_locations(path: Path) -> list[Site] | None:
+    """[] if there is no such file, None if it cannot be read at the moment."""
     try:
         root = ET.parse(path).getroot()
+    except FileNotFoundError:
+        return []
     except (OSError, ET.ParseError) as exc:
         log.warning("TQSL station locations not readable: %s", exc)
-        return []
+        return None
     sites = []
     for entry in root.iter("StationData"):
         call = (entry.findtext("CALL") or "").strip()
@@ -226,7 +229,11 @@ class LotwUploadOutput(UploadOutput):
         groups: dict[str, list[QSO]] = {}
         unplaced: list[tuple[QSO, str]] = []
         for qso in qsos:
-            location = select_site(qso, sites, self.station_location)
+            if sites is None and (qso.station_callsign or qso.my_gridsquare):
+                unplaced.append((qso, "TQSL-Standorte nicht lesbar — wird "
+                                      "später erneut versucht"))
+                continue
+            location = select_site(qso, sites or [], self.station_location)
             if location is None:
                 reason = (f"{REJECTED}Kein TQSL-Standort für {describe(qso)} — "
                           "in TQSL anlegen, dann erneut versuchen")

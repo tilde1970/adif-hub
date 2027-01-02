@@ -5,6 +5,7 @@ import time
 from adif_hub.core.hub import AdifHub
 from adif_hub.core.qso import QSO
 from adif_hub.core.station import Site, select_site
+from adif_hub.outputs import lotw_upload
 from adif_hub.outputs.lotw_upload import LotwUploadOutput
 from adif_hub.outputs.wavelog import WavelogOutput
 
@@ -84,3 +85,26 @@ def test_wavelog_uses_matching_profile_or_holds(tmp_path, monkeypatch):
     assert sent == [("1", "DL1AAA"), ("2", "DL2BBB")]
     assert [q.call for q, _ in out.waiting()] == ["DL3CCC"]
     assert not out._is_uploaded(_qso("DL3CCC", "DL4YM/P", "JN58AA"))
+
+
+def test_unreadable_profiles_hold_instead_of_guessing(tmp_path, monkeypatch):
+    monkeypatch.setattr("adif_hub.outputs.wavelog._STATE_DIR", tmp_path)
+    out = WavelogOutput(AdifHub(db_path=tmp_path / "q.db"), "http://x", "k",
+                        station_profile_id=1, upload_delay=0)
+    out._fetch_sites = lambda: None
+    sent = []
+    out._post = lambda qso, station: sent.append((station, qso.call)) or "ok"
+
+    out.handle(_qso("DL1AAA", "DL4YM/P", "JO33AA"))
+    out.handle(_qso("DL2BBB", "", ""))
+    assert _wait(lambda: sent and out.waiting())
+    assert sent == [("1", "DL2BBB")]
+    assert not any(r.startswith("Abgelehnt") for _, r in out.waiting())
+
+
+def test_unreadable_tqsl_locations_hold(tmp_path):
+    out = lotw_upload.LotwUploadOutput(AdifHub(db_path=tmp_path / "q.db"), "Zuhause")
+    out.station_data = tmp_path / "station_data"
+    out.station_data.write_text("<half")
+    groups, unplaced = out._by_location([_qso("DL1AAA", "DL4YM/P", "JO33AA")])
+    assert not groups and not unplaced[0][1].startswith("Abgelehnt")

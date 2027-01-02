@@ -27,9 +27,10 @@ def test_history_and_live(tmp_path):
     path = tmp_path / "log.SQLite"
     conn = sqlite3.connect(path)
     conn.execute(
-        "CREATE TABLE Log (qsoid VARCHAR(17) NOT NULL PRIMARY KEY, callsign, band,"
+        "CREATE TABLE Log (qsoid VARCHAR(17) NOT NULL UNIQUE, callsign, band,"
         " mode, qsodate DATETIME, qsoenddate DATETIME, freq, stationcallsign,"
-        " mygridsquare, qsoconfirmations TEXT)")
+        " mygridsquare, qsoconfirmations TEXT,"
+        " PRIMARY KEY (band, callsign, mode, qsodate))")
     _add(conn, "20261230120015000", "K1ABC", "2026-12-30 12:00:15Z",
          '[{"CT":"LOTW","S":"Yes","R":"No"},{"CT":"QSL","S":"No","R":"Yes"}]')
 
@@ -50,6 +51,11 @@ def test_history_and_live(tmp_path):
         # a lower key, and the same station an hour later
         _add(conn, "20261230000000000", "K1ABC", "2026-12-30 13:00:00Z")
         assert _wait(lambda: hub.store.count() == 2)
+
+        # the last one deleted, another logged: SQLite reuses the rowid
+        conn.execute("DELETE FROM Log WHERE qsoid='20261230000000000'")
+        _add(conn, "20261230140000000", "K2XYZ", "2026-12-30 14:00:00Z")
+        assert _wait(lambda: hub.store.count() == 3)
     finally:
         source.stop()
         hub.stop()

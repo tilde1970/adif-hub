@@ -52,7 +52,7 @@ log = logging.getLogger(__name__)
 # What identifies a contact; remembered per contact of a local log
 _ORIGIN_FIELDS = (
     "call", "band", "mode", "submode", "qso_date", "time_on",
-    "station_callsign", "my_gridsquare", "sat_name", "prop_mode")
+    "station_callsign", "my_gridsquare", "sat_name", "prop_mode", "stx")
 
 _DB_VERSION = 1
 
@@ -350,6 +350,9 @@ class QsoStore(StoreMaintenance):
         changes.update({n: new[n] for n in (
             "station_callsign", "my_gridsquare", "sat_name", "prop_mode")
             if new[n] != old[n]})
+        # only a corrected number: an added one separates nothing
+        if old["stx"] and new["stx"] and old["stx"] != new["stx"]:
+            changes["stx"] = new["stx"]
         if new["mode"] and (new["mode"], new["submode"]) != (old["mode"],
                                                             old["submode"]):
             changes.update(mode=new["mode"], submode=new["submode"])

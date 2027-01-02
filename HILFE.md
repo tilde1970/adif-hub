@@ -88,6 +88,8 @@ Das Splitter-Trennstück zwischen Panel und Tabelle ist mit der Maus verschiebba
 | Hilfe | Nach Updates suchen… | Neue Version suchen |
 | Hilfe | Über ADIF Hub | Versionsinformation |
 
+Die Bereiche der Seitenleiste (*Lokale Quellen*, *Lokale Ausgaben*, *Online-Dienste*) lassen sich an der Überschrift nach oben oder unten ziehen. Die Reihenfolge bleibt gespeichert.
+
 ---
 
 ## Quellen-Panel
@@ -178,7 +180,7 @@ Spalten sind per Drag & Drop im Tabellenkopf umsortierbar. Breiten werden automa
 
 ### QSO-Karte
 
-Ein **Doppelklick** auf eine Zeile zeigt das QSO kompakt auf einer Karte: Rufzeichen, Name und QTH, Zeit, Band, Mode, Rapporte, Locator mit Entfernung und Richtung, Bestätigungen und wo das QSO liegt. Leere Angaben werden weggelassen. `Esc` schließt die Karte.
+Ein **Doppelklick** auf eine Zeile zeigt das QSO kompakt auf einer Karte: Rufzeichen, Name und QTH, Band und Mode im Kopf, Zeit, Frequenz, Rapporte, Locator, Entfernung und Richtung mit Kompass (wenn beide Locator bekannt sind), Bestätigungen und wo das QSO liegt. Die Karte folgt dem hellen oder dunklen Design. Leere Angaben werden weggelassen. `Esc` schließt die Karte.
 
 ### Sortierung
 

@@ -111,6 +111,10 @@ def _qso_key(qso: QSO) -> str:
     return "|".join([call, date_str, time_str, band, mode])
 
 
+class _SitesUnreadable(Exception):
+    pass
+
+
 class WavelogOutput(BaseOutput):
     """Posts each incoming QSO to a Wavelog REST API."""
 
@@ -223,7 +227,8 @@ class WavelogOutput(BaseOutput):
     # Station profiles
     # ------------------------------------------------------------------
 
-    def _fetch_sites(self) -> list[Site]:
+    def _fetch_sites(self) -> list[Site] | None:
+        """The profiles, [] if Wavelog offers none, None if not readable now."""
         url = f"{self.base_url}/index.php/api/station_info/{self.api_key}"
         try:
             with urllib.request.urlopen(
@@ -236,18 +241,31 @@ class WavelogOutput(BaseOutput):
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             log.warning("Wavelog station profiles not readable: %s",
                         str(exc).replace(self.api_key or "\0", "***"))
-            return []
+            # an old Wavelog without this function
+            if getattr(exc, "code", None) == 404:
+                return []
+            return None
 
     def _station_for(self, qso: QSO) -> str | None:
-        """Station profile for *qso*, None if the account has no fitting one."""
+        """Station profile for *qso*, None if the account has no fitting one.
+
+        Raises _SitesUnreadable if that cannot be told at the moment.
+        """
         configured = str(self.station_profile_id)
         fetched = not self._sites
         if fetched:
             self._sites = self._fetch_sites()
-        station = select_site(qso, self._sites, configured)
+        station = (None if self._sites is None
+                   else select_site(qso, self._sites, configured))
         if station is None and not fetched:
             self._sites = self._fetch_sites()     # a profile may be new
-            station = select_site(qso, self._sites, configured)
+            station = (None if self._sites is None
+                       else select_site(qso, self._sites, configured))
+        if self._sites is None:
+            self._sites = []
+            if qso.station_callsign or qso.my_gridsquare:
+                raise _SitesUnreadable
+            return configured           # nothing that could differ
         return station
 
     def retry(self, keys: set[str] | None = None) -> None:
@@ -432,7 +450,14 @@ class WavelogOutput(BaseOutput):
                 continue   # dropped — queue was drained but race; discard
             if self._blocked(qso):
                 continue
-            station = self._station_for(qso)
+            try:
+                station = self._station_for(qso)
+            except _SitesUnreadable:
+                self._set_error("Wavelog-Stationsprofile nicht abrufbar — "
+                                "nicht gesendet, bitte erneut versuchen")
+                self._note_failure(qso)
+                time.sleep(current_delay)
+                continue
             if station is None:
                 reason = (f"{REJECTED}Kein Wavelog-Stationsprofil für "
                           f"{describe(qso)} — in Wavelog anlegen, dann erneut "
