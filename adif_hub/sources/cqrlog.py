@@ -180,6 +180,8 @@ class CqrlogSource(BaseSource):
                     if not self._active:
                         break       # or the query below posts the log as new QSOs
                     self._set_active()
+                else:               # restarted: nothing left to load
+                    self._end_loading()
 
                 with conn.cursor() as cur:
                     cur.execute(_QUERY, (self._last_id,))

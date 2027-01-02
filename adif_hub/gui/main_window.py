@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
+from datetime import datetime, timezone
 import re
 from functools import partial
 import threading
@@ -12,6 +14,7 @@ from typing import TYPE_CHECKING
 import yaml
 from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer
 from PyQt6.QtGui import (
+    QColor, QFontMetrics,
     QKeySequence, QShortcut, QAction, QActionGroup, QPalette,
 )
 from PyQt6.QtWidgets import (
@@ -32,6 +35,8 @@ from .qso_table import (
 )
 from .upload_queue_dialog import UploadQueueDialog
 from .plain_errors import plain_error
+from . import design
+from .dashboard import ChipBar, KpiBar, figures
 from .sidebar import MovableBox, box_order
 from .status_widget import (
     SourceButton,
@@ -263,20 +268,34 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
     # ------------------------------------------------------------------
 
     def _shade_table_rows(self) -> None:
-        """Alternating row colour that is visible in light and dark."""
+        """Table colours of the current design."""
         # from the application: the table's own palette is the previous theme
         palette = QPalette(QApplication.palette())
-        base = palette.color(QPalette.ColorRole.Base)
-        palette.setColor(QPalette.ColorRole.AlternateBase,
-                         base.lighter(130) if base.lightness() < 128
-                         else base.darker(103))
+        c = design.colors()
+        palette.setColor(QPalette.ColorRole.Base, QColor(c["card"]))
+        palette.setColor(QPalette.ColorRole.AlternateBase, QColor(c["stripe"]))
+        # a soft selection, so that the pills keep their colours
+        palette.setColor(QPalette.ColorRole.Highlight, QColor(design.mix(
+            QColor(c["card"]), QColor(design.BLUE), 0.22)))
+        palette.setColor(QPalette.ColorRole.HighlightedText, QColor(c["text"]))
         self._table.setPalette(palette)
-
+        self._search_box.setStyleSheet(
+            f"QLineEdit {{ background:{c['card']}; border:1px solid {c['line']};"
+            " border-radius:8px; padding:6px 10px; }"
+            f"QLineEdit:focus {{ border-color:{design.BLUE}; }}")
+        self._table.horizontalHeader().setStyleSheet(
+            f"QHeaderView::section {{ background:{c['card']}; color:{c['muted']};"
+            f" border:none; border-bottom:1px solid {c['line']};"
+            " padding:6px 4px; font-weight:bold; }")
 
     def _set_theme(self, name: str) -> None:
         theme.apply(name)
         self._shade_table_rows()
-        self._table.viewport().update()     # QSL colours follow the theme
+        self._table.viewport().update()     # cell colours follow the theme
+        self._kpis.restyle()
+        self._mark_chips()
+        for box in self._sidebar.findChildren(MovableBox):
+            box.restyle()
         for button in self.findChildren(SourceButton):
             button.restyle()
         self._config.setdefault("ui", {})["theme"] = name
@@ -334,10 +353,13 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
         left.setFixedWidth(300)
         splitter.addWidget(left)
 
-        # Right: QSO table
+        # Right: figures, search, chips, QSO table
         right = QWidget()
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
+        self._kpis = KpiBar()
+        self._kpis.setVisible(self._config.get("ui", {}).get("show_figures", True))
+        right_layout.addWidget(self._kpis)
 
         # Search bar
         search_row = QHBoxLayout()
@@ -369,12 +391,10 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
         self._sidebar_btn.setToolTip("Seitenleiste ein-/ausblenden (F9)")
         search_row.insertWidget(0, self._sidebar_btn)
         search_row.addWidget(self._search_box)
-        filter_btn = QToolButton()
-        filter_btn.setText("Filter…")
-        filter_btn.setToolTip("Zeitraum, Band, Mode, Land, Quelle (Strg+Umschalt+F)")
-        filter_btn.clicked.connect(self._on_filter_dialog)
-        search_row.addWidget(filter_btn)
         right_layout.addLayout(search_row)
+        self._chips = ChipBar()
+        self._chips.clicked.connect(self._on_chip)
+        right_layout.addWidget(self._chips)
 
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
@@ -386,6 +406,17 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
         self._model = QsoTableModel(self._active_cols, self)
         self._table = QTableView()
         self._table.setModel(self._model)
+        self._table.setShowGrid(False)
+        self._table.setFrameShape(QTableView.Shape.NoFrame)
+        self._table.verticalHeader().setDefaultSectionSize(32)
+        # figures and chips follow the records, a moment after changes
+        self._figures_timer = QTimer(self)
+        self._figures_timer.setSingleShot(True)
+        self._figures_timer.setInterval(300)
+        self._figures_timer.timeout.connect(self._refresh_dashboard)
+        for signal in (self._model.rowsInserted, self._model.rowsRemoved,
+                       self._model.modelReset, self._model.dataChanged):
+            signal.connect(lambda *_: self._figures_timer.start())
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._table.doubleClicked.connect(self._on_show_card)
@@ -476,6 +507,60 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
         self._load_hide_timer.setSingleShot(True)
         self._load_hide_timer.setInterval(10_000)
         self._load_hide_timer.timeout.connect(self._load_progress.hide)
+        self._refresh_dashboard()
+
+    # -- figures and chips ---------------------------------------------
+
+    def _refresh_dashboard(self) -> None:
+        records = self._model.records()
+        self._kpis.show_figures(figures(records, _is_confirmed))
+        chips = [("all", "Alle"), ("today", "Heute"),
+                 ("unconfirmed", "Ohne Bestätigung")]
+        for field in ("band", "mode"):
+            # the two in most use
+            common = Counter(getattr(q, field) for q in records
+                             if getattr(q, field)).most_common(2)
+            chips += [(f"{field}:{value.lower()}", value) for value, _ in common]
+        self._chips.set_chips(chips + [("filter", "+ Filter…")])
+        self._mark_chips()
+
+    def _today_term(self) -> str:
+        return f"datum:{datetime.now(timezone.utc):%Y-%m-%d}"
+
+    def _mark_chips(self) -> None:
+        words = self._search_box.text().lower().split()
+        active = {key for key in self._chips.chips if key in words}
+        if self._today_term() in words:
+            active.add("today")
+        if self._only_unconfirmed:
+            active.add("unconfirmed")
+        if not words and not self._only_unconfirmed:
+            active.add("all")
+        self._chips.set_active(active)
+
+    def _on_chip(self, key: str) -> None:
+        """A chip writes its term into the search box, or takes it out."""
+        if key == "filter":
+            self._on_filter_dialog()
+            return
+        if key == "unconfirmed":
+            self._unconfirmed_action.toggle()
+            return
+        if key == "all":
+            self._search_box.clear()
+            self._unconfirmed_action.setChecked(False)
+            return
+        term = self._today_term() if key == "today" else key
+        group = term.split(":")[0] + ":"     # one band, one mode, one date
+        words = self._search_box.text().split()
+        on = term in [w.lower() for w in words]
+        words = [w for w in words if not w.lower().startswith(group)]
+        self._search_box.setText(" ".join(words + ([] if on else [term])))
+
+    def _on_toggle_figures(self, visible: bool) -> None:
+        self._kpis.setVisible(visible)
+        self._config.setdefault("ui", {})["show_figures"] = visible
+        self._save_config()
 
     def _apply_column_widths(self) -> None:
         saved = self._config.get("column_widths") or {}
@@ -494,7 +579,9 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
         """
         header = self._table.horizontalHeader()
         text = self._model.headerData(col, Qt.Orientation.Horizontal)
-        width = header.fontMetrics().horizontalAdvance(text) + 14
+        bold = header.font()
+        bold.setBold(True)
+        width = QFontMetrics(bold).horizontalAdvance(text) + 14
         if header.sortIndicatorSection() == col:
             width += 18
         return width
@@ -535,6 +622,7 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
     def _on_search_changed(self, text: str) -> None:
         self._search_text = text.strip()
         self._search_timer.start()
+        self._mark_chips()
 
     def _search_record(self, qso: QSO) -> search.Record:
         record = qso.__dict__.get("_search_record")
@@ -592,6 +680,7 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
     def _on_toggle_unconfirmed(self, only: bool) -> None:
         self._only_unconfirmed = only
         self._apply_search_filter()
+        self._mark_chips()
 
     def _show_sidebar(self, visible: bool) -> None:
         self._sidebar.setVisible(visible)
@@ -636,7 +725,14 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
         filter_action.setShortcut("Ctrl+Shift+F")
         filter_action.triggered.connect(self._on_filter_dialog)
         view_menu.addAction(filter_action)
-        unconfirmed_action = QAction("Nur ohne &Bestätigung", self)
+        figures_action = QAction("&Kennzahlen anzeigen", self)
+        figures_action.setCheckable(True)
+        figures_action.setChecked(
+            self._config.get("ui", {}).get("show_figures", True))
+        figures_action.toggled.connect(self._on_toggle_figures)
+        view_menu.addAction(figures_action)
+        unconfirmed_action = self._unconfirmed_action = QAction(
+            "Nur ohne &Bestätigung", self)
         unconfirmed_action.setShortcut("Ctrl+Shift+B")
         unconfirmed_action.setCheckable(True)
         unconfirmed_action.toggled.connect(self._on_toggle_unconfirmed)

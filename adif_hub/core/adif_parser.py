@@ -21,7 +21,9 @@ Usage:
 from __future__ import annotations
 
 import mmap
+import os
 import re
+import shutil
 from datetime import date, time
 from dataclasses import fields as dc_fields
 from io import StringIO
@@ -127,10 +129,31 @@ def _raw_fields_to_qso(raw: dict[str, str], source: str = "") -> QSO:
     return qso
 
 
+def complete_size(path: Path) -> int:
+    """Bytes of *path* up to the end of its last finished record."""
+    end = path.read_bytes().lower().rfind(b"<eor>")
+    return 0 if end < 0 else end + 5
+
+
+def read_new_records(path: Path, pos: int) -> tuple[str, int]:
+    """(the records finished since byte *pos*, where to continue).
+
+    A record still being written stays for the next call.
+    """
+    with path.open("rb") as fh:
+        fh.seek(pos)
+        data = fh.read()
+    end = data.lower().rfind(b"<eor>")
+    if end < 0:
+        return "", pos
+    return data[:end + 5].decode("utf-8", errors="replace"), pos + end + 5
+
+
 def _stream_bytes(
     data: bytes | mmap.mmap,
     encoding: str,
     source: str,
+    complete_only: bool = False,
 ) -> Generator[QSO, None, None]:
     """Core ADIF parser that works directly on a bytes-like object.
 
@@ -217,7 +240,7 @@ def _stream_bytes(
         raw[tag_name] = value
 
     # Tolerate files that lack a final <EOR>
-    if raw:
+    if not complete_only and raw:
         yield _raw_fields_to_qso(raw, source)
 
 
@@ -236,7 +259,7 @@ class AdifParser:
 
     @staticmethod
     def stream_file(
-        path: str | Path, source: str = ""
+        path: str | Path, source: str = "", complete_only: bool = False
     ) -> Generator[QSO, None, None]:
         """Lazily yield QSOs from an ADIF file.
 
@@ -261,7 +284,7 @@ class AdifParser:
 
             fh.seek(0)
             with mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as mm:
-                yield from _stream_bytes(mm, encoding, source)
+                yield from _stream_bytes(mm, encoding, source, complete_only)
 
     @staticmethod
     def stream_string(text: str, source: str = "") -> Generator[QSO, None, None]:
@@ -329,11 +352,21 @@ class AdifWriter:
         version: str = _APP_VERSION,
     ) -> int:
         """Write QSOs to an ADIF file. Returns the number of records written."""
-        path = Path(path)
+        path = Path(path).resolve()     # keep a symlink a symlink
+        part = path.with_name(path.name + ".part")
         count = 0
-        with path.open("w", encoding="utf-8") as fh:
-            fh.write(AdifWriter.header(program_id, version))
-            for qso in qsos:
-                fh.write(AdifWriter.record(qso))
-                count += 1
+        # the old file stays until the new one is complete
+        try:
+            with part.open("w", encoding="utf-8") as fh:
+                fh.write(AdifWriter.header(program_id, version))
+                for qso in qsos:
+                    fh.write(AdifWriter.record(qso))
+                    count += 1
+                fh.flush()
+                os.fsync(fh.fileno())
+            if path.exists():
+                shutil.copymode(path, part)
+            os.replace(part, path)
+        finally:
+            part.unlink(missing_ok=True)
         return count

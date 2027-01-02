@@ -71,9 +71,9 @@ def test_start_and_stop_all_move_the_switches():
                window._online_panel._cells["down", "lotw"].button)
 
     window._on_start_all_sources()
-    assert all(b.isChecked() for b in buttons) and buttons[0].text().startswith("☑")
+    assert all(b.isChecked() for b in buttons)
     assert "ist ein" in buttons[1].toolTip()
     window._on_stop_all_sources()
     assert not any(b.isChecked() for b in buttons)
-    assert buttons[0].text().startswith("☐") and "ist aus" in buttons[1].toolTip()
+    assert not buttons[0].isChecked() and "ist aus" in buttons[1].toolTip()
     assert calls == []      # switched once, by the menu action itself

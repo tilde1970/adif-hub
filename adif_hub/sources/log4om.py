@@ -378,6 +378,8 @@ class Log4omSource(BaseSource):
                                      count)
                         finally:
                             self._end_loading()
+                    else:           # restarted: nothing left to load
+                        self._end_loading()
 
                     self._set_active()
 

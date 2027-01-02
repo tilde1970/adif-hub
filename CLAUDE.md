@@ -66,7 +66,7 @@ Data flow is **Source → Hub → Store → Outputs**, all mediated by `AdifHub`
 
 ## GUI specifics
 
-- `main_window.py` builds the window and keeps the table in step with the hub; its menu actions live in mixins (`window_records.py`, `window_delete.py`, `window_online.py`, `window_database.py`, `window_help.py`). The table is a `QTableView` on `QsoTableModel` (`qso_table.py`), which sorts itself; the search hides rows in the view. QSL status cells use `_QSL_COLORS_*`. The Source column renders per-source badges via `_SourceBadgeDelegate` — add new sources to `_SOURCE_BADGE_MAP` to get a badge. The config dialog's pages are in `config_pages.py`.
+- `main_window.py` builds the window and keeps the table in step with the hub; its menu actions live in mixins (`window_records.py`, `window_delete.py`, `window_online.py`, `window_database.py`, `window_help.py`). The table is a `QTableView` on `QsoTableModel` (`qso_table.py`), which sorts itself; the search hides rows in the view. QSL status cells show marks (`_QSL_MARKS`), band and mode are drawn as pills; colours come from `design.py`, which derives them from the palette for light and dark. Key figures and filter chips above the table are in `dashboard.py`. The Source column renders per-source badges via `_SourceBadgeDelegate` — add new sources to `_SOURCE_BADGE_MAP` to get a badge. The config dialog's pages are in `config_pages.py`.
 - System tray: if available, a click on the icon hides/shows the window. Closing the window (X) quits the application.
 - Log viewer (`Strg+L`) tails the RotatingFileHandler set up in `main.py:setup_logging`. Subsequent calls to `setup_logging` (from config reloads) only adjust levels — they don't re-attach handlers.
 

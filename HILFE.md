@@ -148,7 +148,7 @@ Solange eine Quelle oder Ausgabe einen Fehler hat, steht unten rechts **⚠ n Fe
 
 ### Quelle ein- und ausschalten
 
-Klick auf den Namen schaltet die Quelle ein (☑) oder aus (☐). Wer eine Quelle im Konfigurationsdialog neu aktiviert, hat sie damit auch eingeschaltet; Ausgaben werden immer von Hand eingeschaltet. Der Zustand wird beim Beenden gespeichert und beim nächsten Start wiederhergestellt.
+Klick auf den Namen oder den Schiebeschalter schaltet die Quelle ein oder aus. Wer eine Quelle im Konfigurationsdialog neu aktiviert, hat sie damit auch eingeschaltet; Ausgaben werden immer von Hand eingeschaltet. Der Zustand wird beim Beenden gespeichert und beim nächsten Start wiederhergestellt.
 
 ### Zeitstempel
 
@@ -203,7 +203,9 @@ Das Suchfeld über der Tabelle filtert nach **allen Feldern**, auch nach ausgebl
 
 Die eigenen Stationsdaten (eigenes Rufzeichen, `my_…`-Felder) werden ohne Feldangabe nicht durchsucht, sonst träfe z. B. das eigene Präfix jedes QSO. Mit Feldangabe geht es: `my_gridsquare:jo41`.
 
-**Filter…** neben dem Suchfeld (`Strg+Umschalt+F`) öffnet ein Auswahlfenster für Zeitraum (mit Kalender), Band, Mode, Land und Quelle. Es schreibt die passenden Begriffe ins Suchfeld. Daten gehen auch deutsch (`datum:31.12.2026`, `datum:12.2026`); bei Tippfehlern steht ein Hinweis neben der Trefferzahl.
+Unter dem Suchfeld liegen Filter zum Anklicken: **Alle**, **Heute** (UTC), **Ohne Bestätigung** sowie die zwei häufigsten Bänder und Modes. Darüber stehen Kennzahlen zu allen angezeigten QSOs (abschaltbar unter *Ansicht → Kennzahlen anzeigen*).
+
+**+ Filter…** (`Strg+Umschalt+F`) öffnet ein Auswahlfenster für Zeitraum (mit Kalender), Band, Mode, Land und Quelle. Es schreibt die passenden Begriffe ins Suchfeld. Daten gehen auch deutsch (`datum:31.12.2026`, `datum:12.2026`); bei Tippfehlern steht ein Hinweis neben der Trefferzahl.
 
 **Anzeige leeren** leert nur die Tabelle, **Neu laden** holt alles zurück. **ADIF exportieren…** fragt bei aktivem Filter oder mehreren markierten Zeilen, was exportiert werden soll.
 
@@ -237,17 +239,17 @@ Grüne Badges = Tier-1 (Radio-Software), Blaue = Tier-2 (Logbuch-Programme), War
 
 Hovern über eine Source-Zelle zeigt den vollständigen Quelltext als Tooltip.
 
-### QSL-Status-Farben
+### QSL-Status-Zeichen
 
-QSL-Statusfelder (QSL Sent/Rcvd, LoTW, eQSL, Wavelog, ClubLog …) werden farbig hinterlegt:
+Die QSL-Statusspalten (QSL Sent/Rcvd, LoTW, eQSL, Wavelog, ClubLog …) zeigen Zeichen; der Tooltip nennt die Bedeutung:
 
-| Farbe | ADIF-Wert | Bedeutung |
-|-------|-----------|-----------|
-| 🟢 Grün | `Y` | Bestätigt / Empfangen |
-| 🟩 Dunkelgrün | `V` | Verifiziert |
-| 🟡 Amber | `R` | Angefragt |
-| ⚫ Grau | `N` | Nicht gesendet / nicht empfangen |
-| 🔴 Rot | `I` | Ungültig |
+| Zeichen | ADIF-Wert | Bedeutung |
+|---------|-----------|-----------|
+| ✓ grün | `Y` | Ja / bestätigt |
+| ✓✓ grün | `V` | Verifiziert |
+| ? orange | `R` | Angefragt |
+| · grau | `N` | Nicht gesendet / nicht empfangen |
+| ✕ rot | `I` | Ungültig |
 
 ### Zeilen auswählen
 
@@ -597,3 +599,5 @@ Beispiel für headless-Betrieb auf einem Server:
 ```bash
 python main.py --no-gui --log-level INFO
 ```
+
+Ohne Fenster laufen die Quellen und Ausgaben, die zuletzt im Fenster eingeschaltet waren. Wurde die Konfiguration nie mit Fenster benutzt, laufen alle eingerichteten.

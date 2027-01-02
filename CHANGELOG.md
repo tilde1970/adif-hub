@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.9.46 — 2027-01-02
+
+### Neu
+- Neues Aussehen: Seitenleiste als Karten mit Schiebeschaltern, ruhigere Tabelle, Band und Mode als farbige Etiketten, QSL-Status als Zeichen (✓ ja, ? angefordert, ✕ ungültig, · nein).
+- Kennzahlen über der Tabelle: QSOs, heute, Anteil bestätigt, Länder (abschaltbar unter Ansicht → Kennzahlen anzeigen).
+- Filter zum Anklicken unter dem Suchfeld: Alle, Heute, Ohne Bestätigung, die häufigsten Bänder und Modes.
+
+### Fixes
+- Ohne Fenster (`--no-gui`) laufen nur noch die eingeschalteten Quellen und Ausgaben; bisher wurde auch Abgeschaltetes gestartet.
+- ADIF-Dateien und FLdigi-Log: Ein gerade halb geschriebenes QSO wird erst gelesen, wenn es vollständig ist.
+- ADIF-Export: Die bisherige Datei bleibt erhalten, bis die neue vollständig geschrieben ist.
+- Wird QLog, Log4OM oder CQRLOG aus- und wieder eingeschaltet, warten die Online-Dienste nicht mehr endlos auf das Laden.
+
 ## v0.9.44 — 2027-01-02
 
 ### Fixes

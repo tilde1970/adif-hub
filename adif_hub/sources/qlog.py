@@ -301,6 +301,8 @@ class QlogSource(BaseSource):
                             log.info("QLog: %d historische QSOs gelesen", count)
                         finally:
                             self._end_loading()
+                    else:           # restarted: nothing left to load
+                        self._end_loading()
 
                     self._set_active()
 

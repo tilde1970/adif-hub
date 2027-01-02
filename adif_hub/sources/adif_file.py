@@ -11,7 +11,8 @@ import logging
 import threading
 from pathlib import Path
 
-from ..core.adif_parser import AdifParser
+from ..core.adif_parser import (AdifParser, complete_size,
+                                read_new_records)
 from ..core.hub import AdifHub, SourceStatus
 from .base import BaseSource
 
@@ -92,10 +93,11 @@ class AdifFileSource(BaseSource):
             self._begin_loading()
             try:
                 # Size taken before reading, so later appends are tailed.
-                self._last_pos = self.file_path.stat().st_size
+                self._last_pos = complete_size(self.file_path)
                 count = 0
                 for qso in AdifParser.stream_file(self.file_path,
-                                                  source=source_name):
+                                                  source=source_name,
+                                                  complete_only=True):
                     if not self._active:
                         break
                     qso._live = False
@@ -130,11 +132,8 @@ class AdifFileSource(BaseSource):
                 if size < self._last_pos:
                     self._last_pos = 0
                 if size > self._last_pos:
-                    with self.file_path.open("r", encoding="utf-8",
-                                             errors="replace") as fh:
-                        fh.seek(self._last_pos)
-                        chunk = fh.read()
-                        self._last_pos = fh.tell()
+                    chunk, self._last_pos = read_new_records(self.file_path,
+                                                             self._last_pos)
                     for qso in AdifParser.stream_string(
                             chunk, source=source_name):
                         self.hub.post(qso)

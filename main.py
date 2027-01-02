@@ -173,11 +173,20 @@ def main() -> None:
 
     if args.no_gui:
         log.info("Running headless — press Ctrl+C to stop")
+        # As switched in the window last time; a config that never saw the
+        # window starts everything.
+        ui = cfg.get("ui", {})
+        on_sources = ui.get("enabled_sources")
+        on_outputs = ui.get("enabled_outputs")
         for source in sources:
-            source.start()
+            if on_sources is None or source.source_id in on_sources:
+                source.start()
         # Activate outputs (triggers deferred initial sync for outputs like Wavelog).
         for output in outputs:
-            output.set_enabled(True)
+            enabled = on_outputs is None or output.output_id in on_outputs
+            if not enabled:
+                hub.remove_output(output.handle)
+            output.set_enabled(enabled)
         try:
             import time
             while True:

@@ -7,9 +7,11 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt, QRectF, QTimer
+from PyQt6.QtGui import QColor, QPainter
 from PyQt6.QtWidgets import (
-    QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton, QGridLayout,
+    QAbstractButton, QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton,
+    QGridLayout,
 )
 
 from ..core.hub import SourceStatus
@@ -100,8 +102,8 @@ class SourceButton(QPushButton):
         self._apply_style()
 
     def _apply_style(self) -> None:
-        # A visible box, so that the name is recognised as a switch.
-        self.setText(("☑ " if self.isChecked() else "☐ ") + self._name)
+        self.setText(self._name)
+        self.setMinimumHeight(24)
         if self.isChecked():
             self.setStyleSheet(
                 "QPushButton {"
@@ -118,6 +120,31 @@ class SourceButton(QPushButton):
                 "}"
                 "QPushButton:hover { text-decoration:underline; }"
             )
+
+
+class _Switch(QAbstractButton):
+    """Sliding switch showing and clicking *button*."""
+
+    def __init__(self, button: QPushButton) -> None:
+        super().__init__()
+        self._button = button
+        self.setFixedSize(38, 22)
+        self.clicked.connect(lambda _=False: button.click())
+        button.toggled.connect(lambda _: self.update())
+
+    def paintEvent(self, _event) -> None:
+        on = self._button.isChecked()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#2a7ab8" if on else "#a8b0ba"))
+        painter.drawRoundedRect(QRectF(2, 2, 34, 18), 9, 9)
+        painter.setBrush(QColor("white"))
+        painter.drawEllipse(QRectF(20 if on else 4, 4, 14, 14))
+        if self.hasFocus():
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QColor("#2a7ab8"))
+            painter.drawRoundedRect(QRectF(0.5, 0.5, 37, 21), 10, 10)
 
 
 _DONE_RE = re.compile(r"[1-9]\d* (hochgeladen|gesendet|QSO)")
@@ -240,6 +267,18 @@ class _SourceRow(_StatusView, QWidget):
         )
         layout.addWidget(self.button, stretch=1)
 
+        self._sync_label = QLabel()
+        self._sync_label.setFixedWidth(44)
+        self._sync_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        font = self._sync_label.font()
+        font.setPointSize(max(font.pointSize() - 2, 7))
+        self._sync_label.setFont(font)
+        self._sync_label.setStyleSheet("color:#888;")
+        self._sync_label.setToolTip("Zuletzt aktiv")
+        layout.addWidget(self._sync_label)
+
         if on_export is not None:
             export_btn = QPushButton(export_icon)
             export_btn.setFixedSize(22, 22)
@@ -253,17 +292,8 @@ class _SourceRow(_StatusView, QWidget):
             export_btn.clicked.connect(on_export)
             layout.addWidget(export_btn)
 
-        self._sync_label = QLabel()
-        self._sync_label.setFixedWidth(44)
-        self._sync_label.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-        )
-        font = self._sync_label.font()
-        font.setPointSize(max(font.pointSize() - 2, 7))
-        self._sync_label.setFont(font)
-        self._sync_label.setStyleSheet("color:#888;")
-        self._sync_label.setToolTip("Zuletzt aktiv")
-        layout.addWidget(self._sync_label)
+        self.switch = _Switch(self.button)
+        layout.addWidget(self.switch)
 
 
 class SourceStatusPanel(QWidget):
@@ -338,11 +368,11 @@ class DirectionButton(SourceButton):
 
     def _apply_style(self) -> None:
         self.setText(self._name)
-        colors = ("#2a5a8a", "white", "#4a8aca") if self.isChecked() else (
+        colors = ("#2a7ab8", "white", "#2a7ab8") if self.isChecked() else (
             "transparent", "#888888", "#888888")
         self.setStyleSheet(
             "QPushButton {{ background:{}; color:{}; border:1px solid {};"
-            " border-radius:3px; font-weight:bold; }}".format(*colors)
+            " border-radius:11px; font-weight:bold; }}".format(*colors)
             + "QPushButton:disabled { color:rgba(128,128,128,130);"
               " border:1px dashed rgba(128,128,128,110);"
               " background:transparent; }")

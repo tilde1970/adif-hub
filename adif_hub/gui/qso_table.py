@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QApplication, QStyledItemDelegate, QStyleOptionViewItem, QStyle, QToolTip)
 
 from ..core.qso import QSO
+from . import design
 
 # QSL status fields that get traffic-light background colours
 _QSL_STATUS_ATTRS = frozenset({
@@ -27,23 +28,17 @@ _QSL_STATUS_ATTRS = frozenset({
 })
 
 
-# ADIF QSL status value → (background, foreground), per design
-_QSL_COLORS_DARK: dict[str, tuple] = {
-    "Y": (QColor(60,  140,  60), QColor(255, 255, 255)),  # green  — confirmed
-    "V": (QColor(20,   90,  20), QColor(255, 255, 255)),  # dark green — verified
-    "R": (QColor(200, 150,   0), QColor(  0,   0,   0)),  # amber  — requested
-    "N": (QColor( 90,  90,  90), QColor(210, 210, 210)),  # grey   — not sent/rcvd
-    "I": (QColor(160,  40,  40), QColor(255, 255, 255)),  # red    — invalid
+# ADIF QSL status value → (symbol, colour or "" for muted, meaning)
+_QSL_MARKS: dict[str, tuple[str, str, str]] = {
+    "Y": ("✓", "#2e8b57", "ja / bestätigt"),
+    "V": ("✓✓", "#2e8b57", "verifiziert"),
+    "R": ("?", "#d98200", "angefordert"),
+    "N": ("·", "", "nein"),
+    "I": ("✕", "#cc3333", "ungültig"),
 }
 
-
-_QSL_COLORS_LIGHT: dict[str, tuple] = {       # clear fill, "N" stays quiet
-    "Y": (QColor("#8fd28f"), QColor("#0b3d0b")),
-    "V": (QColor("#5cb85c"), QColor("#062606")),
-    "R": (QColor("#ffd24d"), QColor("#4a3500")),
-    "N": (QColor("#f4f4f4"), QColor("#9a9a9a")),
-    "I": (QColor("#f09090"), QColor("#4a0a0a")),
-}
+# shown in the muted colour: they only place the contact
+_MUTED_ATTRS = frozenset({"qso_date", "time_on", "country"})
 
 
 # Source label → (badge abbreviation, background colour hex)
@@ -138,7 +133,8 @@ class _SourceBadgeDelegate(QStyledItemDelegate):
 
     def paint(self, painter: QPainter, option, index) -> None:
         if index.column() != self.source_col or self.source_col < 0:
-            super().paint(painter, option, index)
+            self._paint_cell(painter, option, index)
+            self._paint_line(painter, option)
             return
 
         text = index.data(Qt.ItemDataRole.DisplayRole) or ""
@@ -178,6 +174,72 @@ class _SourceBadgeDelegate(QStyledItemDelegate):
             if x > option.rect.right() - _BADGE_MARGIN_X:
                 break
 
+        painter.restore()
+        self._paint_line(painter, option)
+
+    @staticmethod
+    def _paint_line(painter: QPainter, option) -> None:
+        """Thin line under the row instead of a grid."""
+        painter.save()
+        painter.setPen(QColor(design.colors()["line"]))
+        painter.drawLine(option.rect.bottomLeft(), option.rect.bottomRight())
+        painter.restore()
+
+    def _paint_cell(self, painter: QPainter, option, index) -> None:
+        """Band and mode as pills, QSL status as marks."""
+        attr = index.model().headerData(
+            index.column(), Qt.Orientation.Horizontal, Qt.ItemDataRole.UserRole)
+        text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+        mark = (_QSL_MARKS.get(text.strip().upper())
+                if attr in _QSL_STATUS_ATTRS else None)
+        pill = attr in ("band", "mode") and bool(text)
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        selected = bool(opt.state & QStyle.StateFlag.State_Selected)
+        if not (pill or mark):
+            if attr == "call":
+                opt.font.setBold(True)
+            elif attr in _MUTED_ATTRS and not selected:
+                opt.palette.setColor(QPalette.ColorRole.Text,
+                                     QColor(design.colors()["muted"]))
+            style = opt.widget.style() if opt.widget else QApplication.style()
+            style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt,
+                              painter, opt.widget)
+            return
+
+        opt.text = ""
+        style = opt.widget.style() if opt.widget else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter,
+                          opt.widget)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        font = painter.font()
+        font.setBold(True)
+        rect = QRectF(option.rect)
+        if mark:
+            symbol, color, _meaning = mark
+            if not color:
+                color = design.colors()["muted"]
+            painter.setFont(font)
+            painter.setPen(QColor(color))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, symbol)
+        else:
+            font.setPointSize(max(font.pointSize() - 1, 7))
+            painter.setFont(font)
+            metrics = painter.fontMetrics()
+            width = min(max(metrics.horizontalAdvance(text) + 16, 44),
+                        rect.width() - 6)
+            height = min(20.0, rect.height() - 4)
+            badge = QRectF(rect.left() + 3,
+                           rect.center().y() - height / 2, width, height)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(design.band_color(text) if attr == "band"
+                                    else design.mode_color(text)))
+            painter.drawRoundedRect(badge, height / 2, height / 2)
+            painter.setPen(QColor("white"))
+            painter.drawText(badge, Qt.AlignmentFlag.AlignCenter,
+                             metrics.elidedText(text, Qt.TextElideMode.ElideRight,
+                                                int(width) - 8))
         painter.restore()
 
     def helpEvent(self, event, view, option, index) -> bool:
@@ -558,18 +620,10 @@ class QsoTableModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.ToolTipRole:
             if attr == "_source":
                 return _cell_text(qso, attr).replace("+", "  +  ") or None
+            if attr in _QSL_STATUS_ATTRS:
+                mark = _QSL_MARKS.get(_cell_text(qso, attr).strip().upper())
+                return mark[2] if mark else None
             return None
-        if role in (Qt.ItemDataRole.BackgroundRole,
-                    Qt.ItemDataRole.ForegroundRole):
-            # Traffic-light colours of the QSL status cells
-            if attr not in _QSL_STATUS_ATTRS:
-                return None
-            dark = QApplication.palette().color(
-                QPalette.ColorRole.Base).lightness() < 128
-            palette = _QSL_COLORS_DARK if dark else _QSL_COLORS_LIGHT
-            colors = palette.get(_cell_text(qso, attr).strip().upper())
-            if colors:
-                return colors[role == Qt.ItemDataRole.ForegroundRole]
         return None
 
     def sort(self, column, order=Qt.SortOrder.AscendingOrder) -> None:
