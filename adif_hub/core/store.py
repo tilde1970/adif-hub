@@ -285,6 +285,15 @@ class QsoStore(StoreMaintenance):
             'merged'    — existing record updated with new fields
             'duplicate' — exact duplicate, nothing changed
         """
+        try:
+            return self._store(qso)
+        except sqlite3.Error:
+            # nothing half-written: the caller may try again
+            with self._lock:
+                self._conn.rollback()
+            raise
+
+    def _store(self, qso: QSO) -> tuple[QSO, str]:
         moved = False
         if qso.call and qso._previous is not None:
             with self._lock:

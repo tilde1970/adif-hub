@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ..core.adif_parser import AdifParser, AdifWriter
 from ..core.hub import AdifHub, SourceStatus
+from ..core.merge_rules import _base_call
 from ..core.qso import QSO, upload_key
 
 log = logging.getLogger(__name__)
@@ -25,6 +26,9 @@ class BaseOutput(ABC):
 
     #: True for outputs that send data over the internet (LoTW upload).
     remote: bool = False
+
+    #: identifies a QSO in this output's queue
+    _key = staticmethod(upload_key)
 
     def __init__(self, hub: AdifHub, output_id: str) -> None:
         self.hub = hub
@@ -68,6 +72,29 @@ class BaseOutput(ABC):
 
     def _note_success(self, qso: QSO) -> None:
         self._errors.pop(upload_key(qso), None)
+
+    def corrected(self, previous: QSO, qso: QSO) -> None:
+        """The logbook corrected a contact: what still waits is outdated."""
+        waiting = self._errors.pop(upload_key(previous), None)
+        if not self._swap_queued(previous, qso) and waiting and self._enabled:
+            self._enqueue(qso)
+
+    def _swap_queued(self, previous: QSO, qso: QSO) -> bool:
+        """Replace *previous* in the queue; False if it is not in it."""
+        waiting = getattr(self, "_queue", None)
+        if waiting is None:
+            return False
+        old, swapped = self._key(previous), False
+        with waiting.mutex:
+            for i, item in enumerate(waiting.queue):
+                if self._key(item) == old:
+                    waiting.queue[i] = qso
+                    swapped = True
+        queued = getattr(self, "_queued", None)
+        if swapped and queued is not None:
+            queued.discard(old)
+            queued.add(self._key(qso))
+        return swapped
 
     def _blocked(self, qso: QSO) -> bool:
         """True if *qso* must not be sent (now): check right before sending."""
@@ -161,6 +188,18 @@ class PendingUploads:
         with self._lock, self._conn:
             self._conn.execute("DELETE FROM pending WHERE key=?", (upload_key(qso),))
 
+    def correct(self, previous: QSO, qso: QSO) -> None:
+        """Queue *qso* in place of *previous*, for every output that waits.
+
+        A rejected one gets a new chance: the user has just changed it.
+        """
+        with self._lock, self._conn:
+            outputs = [r[0] for r in self._conn.execute(
+                "SELECT output FROM pending WHERE key=?", (upload_key(previous),))]
+        for output in outputs:
+            self.remove(output, previous)
+            self.add(output, qso)
+
     def set_error(self, output: str, qso: QSO, error: str) -> None:
         with self._lock, self._conn:
             self._conn.execute("UPDATE pending SET error=? WHERE output=? AND key=?",
@@ -193,6 +232,14 @@ class UploadOutput(BaseOutput):
         self._queued: set[str] = set()
         self._pending = PendingUploads(
             Path(hub.store.db_path).parent / "pending_uploads.db")
+
+    def corrected(self, previous: QSO, qso: QSO) -> None:
+        # the hub has rewritten the stored queue already
+        if self._swap_queued(previous, qso) or not self._enabled:
+            return
+        key = upload_key(qso)
+        if any(upload_key(q) == key for q in self._pending.load(self.output_id)):
+            self._enqueue(qso)
 
     def handle(self, qso: QSO) -> None:
         if not (qso._live or qso._catchup):
@@ -264,3 +311,13 @@ class UploadOutput(BaseOutput):
                 log.exception("%s: upload error", self.output_id)
                 done = False
             self._done(qso) if done else self._failed(qso)
+
+
+def own_contact(qso: QSO, callsign: str) -> bool:
+    """False for a contact made under a call that is not the account's.
+
+    A logbook account belongs to one callsign; /P and the like are the same.
+    A contact or an account without a callsign says nothing.
+    """
+    call = (qso.station_callsign or "").strip()
+    return not call or not callsign or _base_call(call) == _base_call(callsign)

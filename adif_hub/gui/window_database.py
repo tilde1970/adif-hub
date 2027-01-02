@@ -109,7 +109,14 @@ class DatabaseActions:
                 self, "Duplikate bereinigen",
                 f"Keine Sicherung möglich, nichts geändert:\n{exc}")
             return
-        removed = self.hub.store.deduplicate()
+        try:
+            removed = self.hub.store.deduplicate()
+        except Exception as exc:
+            log.exception("Deduplicate failed")
+            QMessageBox.critical(
+                self, "Duplikate bereinigen",
+                f"Abgebrochen, nichts geändert:\n{exc}")
+            return
         after = self.hub.store.count()
 
         # Reload display from the cleaned store.

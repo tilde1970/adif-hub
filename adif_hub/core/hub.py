@@ -11,6 +11,7 @@ import copy
 import functools
 import logging
 import queue
+import sqlite3
 import threading
 from enum import Enum, auto
 from pathlib import Path
@@ -18,10 +19,15 @@ from typing import Callable
 
 from . import mojibake
 from .adif_modes import to_hub
+from .adif_parser import AdifWriter
 from .qso import QSO, upload_key
 from .merge_rules import _GENERIC_MODES, _MODE_ALIASES
 
 log = logging.getLogger(__name__)
+
+# sqlite errors that pass: worth waiting for
+_TEMPORARY_ERRORS = ("locked", "busy", "disk is full", "disk I/O")
+_RETRY_FIRST_S = 1.0
 
 def _normalize_mode(qso: QSO) -> None:
     """Normalise the MODE field before dedup.
@@ -90,6 +96,7 @@ class AdifHub:
         self._worker: threading.Thread | None = None
         self._running = False
         self._stopping = False
+        self._wake = threading.Event()
         self._held: set[str] = set()     # upload keys, see hold()
         self._lock = threading.Lock()
         # Loading barrier — tracks sources that are still bulk-importing history.
@@ -116,6 +123,7 @@ class AdifHub:
                 return
             self._running = True
             self._stopping = False
+            self._wake.clear()
             self._worker = threading.Thread(
                 target=self._run, name="adif-hub-worker", daemon=True
             )
@@ -128,6 +136,7 @@ class AdifHub:
                 return
             self._running = False
         self._stopping = True
+        self._wake.set()       # do not sit out a retry delay
         self._queue.put(None)  # poison pill
         if self._worker:
             self._worker.join(timeout=5)
@@ -308,12 +317,65 @@ class AdifHub:
             if self._stopping and self._can_skip(item):
                 continue
             try:
+                self._process(item)
+            except Exception:
+                log.exception("Hub worker: error processing %r", item)
+
+    def _process(self, item) -> None:
+        """Handle one queue item; waits while the database cannot be written.
+
+        A QSO received by UDP exists nowhere else, so it is not dropped
+        because another program holds the database for a moment.
+        """
+        delay = _RETRY_FIRST_S
+        while True:
+            try:
                 if callable(item):
                     item()
                 else:
                     self._dispatch(item)
-            except Exception:
-                log.exception("Hub worker: error processing %r", item)
+                return
+            except sqlite3.OperationalError as exc:
+                if not any(text in str(exc) for text in _TEMPORARY_ERRORS):
+                    raise
+                if self._stopping:
+                    if isinstance(item, QSO):
+                        log.error("QSO nicht gespeichert: %s",
+                                  AdifWriter.record(item).strip())
+                    raise
+                log.warning("Datenbank nicht beschreibbar (%s), neuer Versuch "
+                            "in %g s", exc, delay)
+                self._wake.wait(delay)
+                delay = min(delay * 2, 30)
+
+    def _store_correction(self, qso: QSO) -> tuple[QSO, str]:
+        """Store a logbook edit and bring the waiting uploads up to date."""
+        old = self.store.find_existing(qso._previous)
+        if old is None:
+            return self.store.insert_or_merge(qso)
+        self.hold([old])        # not to be dropped as "deleted" meanwhile
+        try:
+            stored, action = self.store.insert_or_merge(qso)
+        finally:
+            self.release([old])
+        if action == "merged":
+            self._correct_uploads(old, stored)
+        return stored, action
+
+    def _correct_uploads(self, old: QSO, new: QSO) -> None:
+        from ..outputs.base import PendingUploads
+        new = copy.copy(new)
+        new._live = False
+        # also for outputs that are switched off at the moment
+        PendingUploads(Path(self.store.db_path).parent
+                       / "pending_uploads.db").correct(old, new)
+        for output in list(self._outputs):
+            corrected = getattr(getattr(output, "__self__", None), "corrected", None)
+            if corrected is not None:
+                try:
+                    corrected(old, new)
+                except Exception:
+                    log.exception("Output error for %s", new)
 
     def post_status(self, qso: QSO, fields: dict[str, str],
                     source: str = "") -> None:
@@ -409,7 +471,10 @@ class AdifHub:
         if qso._live:
             for listener in self._received_listeners:
                 listener(qso._source)
-        stored_qso, action = self.store.insert_or_merge(qso)
+        if qso._previous is None:
+            stored_qso, action = self.store.insert_or_merge(qso)
+        else:
+            stored_qso, action = self._store_correction(qso)
 
         if action == "skipped":
             return

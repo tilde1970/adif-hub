@@ -179,6 +179,8 @@ class WavelogOutput(BaseOutput):
         conn.commit()
         return conn
 
+    _key = staticmethod(_qso_key)
+
     def _enqueue(self, qso: QSO) -> None:
         """Queue once — catch-up and initial sync may both report a QSO."""
         key = _qso_key(qso)

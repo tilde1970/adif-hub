@@ -44,7 +44,7 @@ from ..core.hub import AdifHub, SourceStatus
 from ..core.merge_rules import _source_tier
 from ..core.adif_modes import tracking_mode
 from ..core.qso import QSO
-from .base import BaseOutput
+from .base import BaseOutput, own_contact
 
 log = logging.getLogger(__name__)
 
@@ -150,6 +150,8 @@ class HrdlogUploadOutput(BaseOutput):
         conn.commit()
         return conn
 
+    _key = staticmethod(_qso_key)
+
     def _enqueue(self, qso: QSO) -> None:
         """Queue once — catch-up and initial sync may both report a QSO."""
         key = _qso_key(qso)
@@ -173,7 +175,9 @@ class HrdlogUploadOutput(BaseOutput):
     def _wanted(self, qso: QSO) -> bool:
         """Still to be uploaded?  Never what only online services know: that
         can be a listener report or a wrong call, not a logged contact."""
-        return _source_tier(qso._source or "") < 3 and not self._is_uploaded(qso)
+        return (_source_tier(qso._source or "") < 3
+                and own_contact(qso, self.callsign)
+                and not self._is_uploaded(qso))
 
     def _mark_uploaded(self, qso: QSO) -> None:
         key = _qso_key(qso)

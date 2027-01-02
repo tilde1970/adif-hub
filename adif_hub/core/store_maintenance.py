@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import logging
+from contextlib import contextmanager
 from .adif_modes import ADIF_VERSION, to_hub
 from .merge_rules import (
     _DEFAULT_TIER,
@@ -29,6 +30,21 @@ log = logging.getLogger(__name__)
 class StoreMaintenance:
     """Duplicate clean-up and database migrations of the store."""
 
+    @contextmanager
+    def _all_or_nothing(self):
+        """Hold the write lock; commit everything at the end or nothing."""
+        with self._lock:
+            self._in_transaction = True
+            try:
+                yield
+                self._conn.commit()
+            except BaseException:
+                self._conn.rollback()
+                raise
+            finally:
+                self._in_transaction = False
+                self._invalidate_read_cache()
+
     def deduplicate(self) -> int:
         """Find and merge near-duplicate rows using the same ±time_window_s
         logic as insert_or_merge().
@@ -42,7 +58,7 @@ class StoreMaintenance:
 
         Returns the number of rows removed.
         """
-        with self._lock:
+        with self._all_or_nothing():
             # Load all rows sorted so near-duplicates are adjacent.
             rows = self._conn.execute(
                 f"""SELECT * FROM qsos
@@ -93,8 +109,6 @@ class StoreMaintenance:
             removed += self._merge_wrong_modes()
             removed += self._merge_call_variants()
 
-            self._conn.commit()
-            self._invalidate_read_cache()
             log.info("Deduplicate: %d row(s) removed", removed)
             return removed
 

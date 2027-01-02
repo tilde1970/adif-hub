@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.44 — 2027-01-02
+
+### Fixes
+- Ist die Datenbank kurz gesperrt (oder die Platte voll), geht ein gerade empfangenes QSO nicht mehr verloren: Der Hub versucht es erneut.
+- „Duplikate bereinigen“ läuft ganz oder gar nicht; ein Abbruch mittendrin lässt die Datenbank unverändert.
+- Wird ein QSO in QLog korrigiert, während sein Upload noch wartet, geht die korrigierte Fassung raus; bisher konnte der Upload verloren gehen.
+- HamQTH und HRDLog.net: QSOs unter einem fremden Stationsrufzeichen (etwa Clubstation) werden nicht mehr ins eigene Log hochgeladen. /P und Ähnliches zählen als eigenes Rufzeichen.
+
 ## v0.9.43 — 2027-01-02
 
 ### Fixes

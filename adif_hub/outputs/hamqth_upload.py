@@ -38,7 +38,7 @@ from ..core.hub import AdifHub, SourceStatus
 from ..core.adif_modes import tracking_mode
 from ..core.qso import QSO
 from ..core.merge_rules import _source_tier
-from .base import REJECTED, UploadOutput
+from .base import REJECTED, UploadOutput, own_contact
 
 log = logging.getLogger(__name__)
 
@@ -97,8 +97,14 @@ class HamqthUploadOutput(UploadOutput):
             self._sync_requested = True
             self.hub.on_loading_complete(self._sync)
 
+    def handle(self, qso: QSO) -> None:
+        if own_contact(qso, self.callsign):
+            super().handle(qso)
+
     def _worker(self) -> None:
         def post(qso: QSO) -> bool:
+            if not own_contact(qso, self.callsign):     # queued earlier
+                return True
             done = self._post(qso)
             time.sleep(_DELAY_S)
             return done
