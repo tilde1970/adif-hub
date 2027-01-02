@@ -32,7 +32,9 @@ from .merge_rules import (
     _fill_from_catchup,
     _merge_into,
     _mode_key,
+    _online_grid,
     _pack_extra,
+    _seconds_apart,
     _qso_to_row,
     _row_to_qso,
     _same_exchange,
@@ -921,6 +923,10 @@ class QsoStore(StoreMaintenance):
         if match is None and qso.time_on and qso.band:
             wanted = _qso_to_row(qso)
             wanted["_source"] = qso._source
+            match = next(iter(sorted(
+                (dict(r) for r in rows if _online_grid(dict(r), wanted)),
+                key=lambda r: _seconds_apart(r, wanted))), None)
+        if match is None and qso.time_on and qso.band:
             others = self._conn.execute(
                 f"""SELECT * FROM qsos WHERE UPPER(call) = UPPER(?)
                     {band_clause} AND ({time_clause})""",

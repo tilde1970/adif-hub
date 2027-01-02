@@ -38,7 +38,7 @@ There is no lint/format config in the repo — don't introduce one unless asked.
 
 - User config: `~/.config/adif_hub/config.yaml` (auto-seeded from `config/config.yaml` on first run by `_bootstrap_config` in `main.py`).
 - QSO store: `~/.local/share/adif_hub/qsos.db` (SQLite).
-- Log: `~/.local/share/adif_hub/adif_hub.log` (rotating).
+- Log: `~/adif_hub.log` (rotating; `logging.file` in the config, `~/.local/share/adif_hub/adif_hub.log` only if that is empty).
 - Peer sync key: `~/.config/adif_hub/sync_key.txt`.
 - Sources/outputs all start **inactive** on launch; the GUI toggles them on and persists state back to `config.yaml`. The config file is the runtime state file, not just a seed — the GUI writes to it.
 

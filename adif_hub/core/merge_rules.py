@@ -242,7 +242,8 @@ def _separate_contacts(a: dict, b: dict) -> bool:
     """True if two rows were clearly made under different circumstances.
 
     A different own callsign, own locator (4 characters), satellite or
-    propagation mode means two contacts, even at the same time. A value
+    propagation mode means two contacts, even at the same time. So does
+    another sent serial number (a contest dupe is logged too). A value
     missing on one side says nothing.
     """
     for name, length in (("station_callsign", None), ("my_gridsquare", 4),
@@ -251,7 +252,9 @@ def _separate_contacts(a: dict, b: dict) -> bool:
         two = str(b.get(name) or "").upper()[:length]
         if one and two and one != two:
             return True
-    return False
+    # "001" and "1" are the same number
+    one, two = (str(r.get("stx") or "").strip().lstrip("0") for r in (a, b))
+    return bool(one and two and one != two)
 
 
 def _seconds_apart(a: dict, b: dict) -> float:
@@ -315,6 +318,28 @@ def _call_variant(a: dict, b: dict) -> bool:
             and not _separate_contacts(a, b))
 
 
+def _online_grid(a: dict, b: dict) -> bool:
+    """One contact for which an online service has another own locator.
+
+    Services file a QSO under the station location set up there.  Holds if
+    exactly one side is known only to them and nothing else separates the two.
+    """
+    return (_online_only(a.get("_source")) != _online_only(b.get("_source"))
+            and not _separate_contacts({**a, "my_gridsquare": ""}, b))
+
+
+def _adopt_logged_grid(existing: dict, incoming: "QSO") -> bool:
+    """The own locator of the local log counts."""
+    old = str(existing.get("my_gridsquare") or "").upper()
+    new = (incoming.my_gridsquare or "").upper()
+    if (not old or not new or old[:4] == new[:4]
+            or not _online_only(existing.get("_source"))
+            or _online_only(incoming._source)):
+        return False
+    existing["my_gridsquare"] = incoming.my_gridsquare
+    return True
+
+
 def _adopt_logged_call(existing: dict, incoming: "QSO") -> bool:
     """The call of the local log counts, not the one of an online service."""
     old = (existing.get("call") or "").upper()
@@ -374,6 +399,7 @@ def _fill_from_catchup(existing: dict, incoming: QSO) -> bool:
     Returns True if *existing* was changed.
     """
     changed = _adopt_logged_call(existing, incoming)
+    changed = _adopt_logged_grid(existing, incoming) or changed
     changed = _prefer_ft4(existing, existing.get("mode"), incoming.mode) or changed
     # the log knows the mode better than the service the record came from
     if (_online_only(existing.get("_source")) and not _online_only(incoming._source)
@@ -422,6 +448,7 @@ def _merge_into(existing: dict, incoming: QSO,
       6. Everything else   → fill if existing is empty
     """
     changed = _adopt_logged_call(existing, incoming)
+    changed = _adopt_logged_grid(existing, incoming) or changed
 
     # Core identity fields — never overwritten by any automatic merge.
     # Note: "mode" is intentionally absent; it is handled by _PRIORITY_FIELDS.

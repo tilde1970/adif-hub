@@ -9,6 +9,7 @@ from .merge_rules import (
     _MODE_KEY_SQL,
     _base_call,
     _call_variant,
+    _online_grid,
     _merge_into,
     _mode_key,
     _online_only,
@@ -72,7 +73,8 @@ class StoreMaintenance:
                     if not self._same_identity(keep_row, dict(raw_b)):
                         break
                     if (not self._within_window(keep_row, dict(raw_b))
-                            or _separate_contacts(keep_row, dict(raw_b))):
+                            or (_separate_contacts(keep_row, dict(raw_b))
+                                and not _online_grid(keep_row, dict(raw_b)))):
                         continue
                     # Merge raw_b into keep_row
                     dup_qso = _row_to_qso(raw_b)

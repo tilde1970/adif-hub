@@ -344,7 +344,9 @@ Vor **Felder löschen** und **Zusammenführen** speichert der Hub den alten Stan
 
 ### Wann gelten zwei QSOs als dasselbe?
 
-Gleiches Rufzeichen, Band und Mode innerhalb von zwei Minuten. Unterscheiden sich eigenes Rufzeichen, eigener Locator (erste 4 Zeichen), Satellit oder Ausbreitungsart, bleiben es zwei Kontakte.
+Gleiches Rufzeichen, Band und Mode innerhalb von zwei Minuten. Unterscheiden sich eigenes Rufzeichen, eigener Locator (erste 4 Zeichen), Satellit oder Ausbreitungsart, bleiben es zwei Kontakte. Ebenso bei zwei verschiedenen gesendeten Seriennummern (`STX`): Ein Contest-Dupe bleibt so im Log.
+
+Weicht bei einem Eintrag, der nur aus Online-Diensten stammt, allein der eigene Locator ab, ist es derselbe Kontakt; der Locator aus dem Logbuch gilt. Die Dienste tragen dort den bei ihnen eingestellten Standort ein.
 
 Ausnahme: Stammt ein Eintrag nur aus Online-Diensten und unterscheidet sich allein im Mode, wird er zusammengeführt, wenn auch beide Rapporte und die Frequenz (±1 kHz) passen. Der Mode aus dem Logbuch gilt. Vorhandene Dubletten räumt die Schaltfläche **Duplikate bereinigen** unter der Tabelle auf; vorher sichert sie die Datenbank.
 

@@ -12,8 +12,10 @@ from datetime import date, time, datetime
 from .adif_modes import to_adif, to_hub
 
 
-# Attribute name (same as QLog's column) → official ADIF field name
-ADIF_NAMES = {"qsl_rdate": "qslrdate", "qsl_sdate": "qslsdate"}
+# Attribute name (same as QLog's column) → official ADIF field name.
+# ADIF has no Wavelog status, so that one is an application field.
+ADIF_NAMES = {"qsl_rdate": "qslrdate", "qsl_sdate": "qslsdate",
+              "wavelog_qso_upload_status": "app_wavelog_qso_upload_status"}
 
 def upload_key(qso: "QSO") -> str:
     """Identifies a QSO in upload queues.

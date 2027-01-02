@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.40 — 2027-01-02
+
+### Fixes
+- Ein Contest-Dupe mit anderer gesendeter Seriennummer bleibt als eigenes QSO erhalten.
+- Eine Bestätigung eines Online-Dienstes mit abweichendem eigenem Locator erzeugt keine zweite Zeile mehr; der Locator aus dem Logbuch gilt.
+- Der Wavelog-Upload-Status wird ADIF-konform als `APP_WAVELOG_QSO_UPLOAD_STATUS` geschrieben.
+
 ## v0.9.39 — 2027-01-02
 
 ### Fixes
