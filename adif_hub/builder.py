@@ -109,7 +109,6 @@ def build_sources(cfg: dict, hub: AdifHub) -> list:
         sources.append(LotwSource(hub,
                                   username=lt.get("username", ""),
                                   password=lt.get("password", ""),
-                                  qsl_only=lt.get("qsl_only", True),
                                   poll_hours=lt.get("poll_hours", 6.0)))
 
     eq = src.get("eqsl", {})

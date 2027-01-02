@@ -5,6 +5,10 @@
 ### Neu
 - Name und QTH neu geloggter QSOs lassen sich automatisch von QRZ.com ergänzen, bevor das QSO gespeichert und hochgeladen wird (Einstellungen → QRZ.com, braucht Benutzername und Passwort).
 
+### Fixes
+- LoTW liefert jetzt mit, unter welchem eigenen Rufzeichen ein QSO bestätigt wurde; Bestätigungen landen damit auch bei mehreren Rufzeichen am richtigen Eintrag. „/P“ und Ähnliches zählen als dasselbe Rufzeichen.
+- LoTW: Die Einstellung `qsl_only` ist entfallen; LoTW kannte den dafür gesendeten Parameter nicht.
+
 ## v0.9.47 — 2027-01-02
 
 ### Fixes

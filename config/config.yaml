@@ -48,7 +48,6 @@ sources:
     enabled: false
     username: ""
     password: ""
-    qsl_only: true
     poll_hours: 6.0
 
   eqsl:

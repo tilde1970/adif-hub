@@ -47,6 +47,7 @@ def _save_poll_time(poll_file: Path) -> None:
 from ..core.adif_parser import AdifParser
 from ..core.qso import QSO
 from ..core.hub import AdifHub, SourceStatus, _normalize_mode
+from ..core.merge_rules import _base_call
 from .base import CONFIRM_WINDOW_S, BaseSource
 
 log = logging.getLogger(__name__)
@@ -148,14 +149,10 @@ class LotwSource(_ConfirmationSource):
     def __init__(self, hub: AdifHub,
                  username: str,
                  password: str,
-                 qso_query: bool = True,
-                 qsl_only: bool = True,
                  poll_hours: float = 6.0) -> None:
         super().__init__(hub, "lotw")
         self.username = username
         self.password = password
-        self.qso_query = qso_query
-        self.qsl_only = qsl_only
         self.poll_hours = poll_hours
         self._state_file = _STATE_DIR / "lotw_since.txt"
         self._full_file = _STATE_DIR / "lotw_last_full.txt"
@@ -191,15 +188,37 @@ class LotwSource(_ConfirmationSource):
             self._fetch()
             self._interruptible_wait(self.poll_hours * 3600)
 
+    def _align_own_call(self, qso: QSO) -> None:
+        """Merge with the stored QSO although the log and LoTW differ in
+        "/P" and the like: that is one contact, not two.
+
+        Another base call (old callsign, club station) stays a contact of
+        its own.
+        """
+        own = qso.station_callsign
+        self._align_to_known(qso)
+        _normalize_mode(qso)
+        if not own or self.hub.store.find_existing(
+                qso, window_s=CONFIRM_WINDOW_S) is not None:
+            return
+        qso.station_callsign = ""
+        known = self.hub.store.find_existing(qso, window_s=CONFIRM_WINDOW_S)
+        if known is not None and (
+                _base_call(known.station_callsign) == _base_call(own)):
+            qso.qso_date, qso.time_on = known.qso_date, known.time_on
+        else:
+            qso.station_callsign = own
+
     def _fetch(self) -> None:
         self._set_status(SourceStatus.CONNECTING, "Rufe ab…")
         since, full = self._begin_fetch()
         params = {
             "login": self.username,
             "password": self.password,
-            "qso_query": "1" if self.qso_query else "0",
+            "qso_query": "1",
+            "qso_qsl": "yes",           # confirmations, not the uploads
             "qso_qslsince": since,
-            "qso_rcvd": "yes" if self.qsl_only else "no",
+            "qso_withown": "yes",       # adds STATION_CALLSIGN
             "qso_mydetail": "yes",
             "qso_qsldetail": "yes",
         }
@@ -229,7 +248,7 @@ class LotwSource(_ConfirmationSource):
                 qso.qsl_rcvd = ""
                 qso.qsl_sent = ""
                 qso._live = False   # history: nothing to upload
-                self._align_to_known(qso)
+                self._align_own_call(qso)
                 self.hub.post(qso)
                 count += 1
             log.info("LoTW: %d QSLs abgerufen (seit %s)", count, since)
