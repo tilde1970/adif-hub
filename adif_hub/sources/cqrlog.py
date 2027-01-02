@@ -1,7 +1,8 @@
 """CQRLOG source — polls a CQRLOG MySQL/MariaDB database for new QSOs.
 
-CQRLOG stores QSOs in a table named `cqrlog_main` inside a per-log
-database (default: `cqrlog`).
+CQRLOG stores QSOs in a table named `cqrlog_main`, one database per log
+(`cqrlog001`, `cqrlog002`, …).  With "save data to local machine" it runs its
+own MariaDB on 127.0.0.1:64000 while it is open.
 """
 
 from __future__ import annotations
@@ -17,25 +18,52 @@ from .base import BaseSource
 
 log = logging.getLogger(__name__)
 
-_QUERY = """
-    SELECT
-        callsign, qsodate, time_on, time_off,
-        band, mode, freq, rst_s, rst_r,
-        qth, name, qsl_sent, qsl_rcvd,
-        lotw_s, lotw_r, gridsquare, my_gridsquare,
-        dxcc, country, cont, cqzone, ituzone,
-        power, operator, remarks, propmode,
-        id
-    FROM cqrlog_main
-    WHERE id > %s
-    ORDER BY id ASC
-"""
+# All columns: an older log lacks some of them.
+_QUERY = ("SELECT * FROM cqrlog_main WHERE id_cqrlog_main > %s "
+          "ORDER BY id_cqrlog_main ASC")
+
+# QSO field → column, taken over as text
+_COLUMNS = {
+    "call": "callsign", "band": "band", "mode": "mode",
+    "rst_sent": "rst_s", "rst_rcvd": "rst_r", "qth": "qth", "name": "name",
+    "gridsquare": "loc", "my_gridsquare": "my_loc", "cont": "cont",
+    "iota": "iota", "state": "state", "tx_pwr": "pwr",
+    "operator": "operator", "comment": "remarks", "prop_mode": "prop_mode",
+    "sat_name": "satellite", "stx": "stx", "srx": "srx",
+    "stx_string": "stx_string", "srx_string": "srx_string",
+    "darc_dok": "dok", "qsl_via": "qsl_via",
+    "lotw_qsl_sent": "lotw_qsls", "eqsl_qsl_sent": "eqsl_qsl_sent",
+}
+_NUMBERS = {"dxcc": "adif", "cqz": "waz", "ituz": "itu"}    # 0: unknown
 
 
 def _text(row: dict[str, Any], column: str) -> str:
     """Column as text; NULL becomes "" (not "None")."""
     value = row.get(column)
-    return "" if value is None else str(value)
+    return "" if value is None else str(value).strip()
+
+
+def _time(value: Any) -> dtime | None:
+    """CQRLOG keeps times as "HH:MM"."""
+    try:
+        hour, minute, *_ = str(value).split(":")
+        return dtime(int(hour), int(minute))
+    except ValueError:
+        return None
+
+
+def _mhz(value: Any) -> float | None:
+    try:
+        return float(value) or None
+    except (ValueError, TypeError):
+        return None
+
+
+def _qsl_sent(code: str) -> str:
+    """As CQRLOG's own ADIF export reads its QSL codes."""
+    if not code:
+        return ""
+    return "R" if "S" in code else "I" if code.startswith("N") else "Y"
 
 
 def _row_to_qso(row: dict[str, Any]) -> QSO:
@@ -43,58 +71,21 @@ def _row_to_qso(row: dict[str, Any]) -> QSO:
     if isinstance(qso_date, str):
         from ..core.adif_parser import _parse_date
         qso_date = _parse_date(qso_date.replace("-", ""))
-
-    time_on = row.get("time_on")
-    if isinstance(time_on, str) and ":" in time_on:
-        parts = time_on.split(":")
-        try:
-            time_on = dtime(int(parts[0]), int(parts[1]),
-                            int(parts[2]) if len(parts) > 2 else 0)
-        except (ValueError, IndexError):
-            time_on = None
-
-    time_off = row.get("time_off")
-    if isinstance(time_off, str) and ":" in time_off:
-        parts = time_off.split(":")
-        try:
-            time_off = dtime(int(parts[0]), int(parts[1]),
-                             int(parts[2]) if len(parts) > 2 else 0)
-        except (ValueError, IndexError):
-            time_off = None
-
-    freq = row.get("freq")
-    try:
-        freq = float(freq) if freq else None
-    except (ValueError, TypeError):
-        freq = None
-
+    fields = {name: _text(row, column) for name, column in _COLUMNS.items()}
+    for name, column in _NUMBERS.items():
+        value = _text(row, column)
+        fields[name] = "" if value == "0" else value
     return QSO(
-        call=_text(row, "callsign"),
+        **fields,
         qso_date=qso_date,
-        time_on=time_on,
-        time_off=time_off,
-        band=_text(row, "band"),
-        mode=_text(row, "mode"),
-        freq=freq,
-        rst_sent=_text(row, "rst_s"),
-        rst_rcvd=_text(row, "rst_r"),
-        qth=_text(row, "qth"),
-        name=_text(row, "name"),
-        qsl_sent=_text(row, "qsl_sent"),
-        qsl_rcvd=_text(row, "qsl_rcvd"),
-        lotw_qsl_sent=_text(row, "lotw_s"),
-        lotw_qsl_rcvd=_text(row, "lotw_r"),
-        gridsquare=_text(row, "gridsquare"),
-        my_gridsquare=_text(row, "my_gridsquare"),
-        dxcc=_text(row, "dxcc"),
-        country=_text(row, "country"),
-        cont=_text(row, "cont"),
-        cqz=_text(row, "cqzone"),
-        ituz=_text(row, "ituzone"),
-        tx_pwr=_text(row, "power"),
-        operator=_text(row, "operator"),
-        comment=_text(row, "remarks"),
-        prop_mode=_text(row, "propmode"),
+        time_on=_time(row.get("time_on")),
+        time_off=_time(row.get("time_off")),
+        freq=_mhz(row.get("freq")),
+        freq_rx=_mhz(row.get("rxfreq")),
+        qsl_sent=_qsl_sent(_text(row, "qsl_s")),
+        qsl_rcvd="Y" if _text(row, "qsl_r") else "",
+        lotw_qsl_rcvd="Y" if _text(row, "lotw_qslr") == "L" else "",
+        eqsl_qsl_rcvd="Y" if _text(row, "eqsl_qsl_rcvd") == "E" else "",
         _source="CQRLOG",
     )
 
@@ -106,10 +97,10 @@ class CqrlogSource(BaseSource):
 
     def __init__(self, hub: AdifHub,
                  host: str = "127.0.0.1",
-                 port: int = 3306,
+                 port: int = 64000,
                  user: str = "cqrlog",
-                 password: str = "",
-                 database: str = "cqrlog",
+                 password: str = "cqrlog",
+                 database: str = "cqrlog001",
                  poll_interval: float = 5.0) -> None:
         super().__init__(hub, "cqrlog")
         self.host = host
@@ -178,7 +169,7 @@ class CqrlogSource(BaseSource):
                             qso = _row_to_qso(row)
                             qso._live = False
                             qso._catchup = known
-                            self._last_id = max(self._last_id, int(row.get("id", 0)))
+                            self._last_id = max(self._last_id, int(row.get("id_cqrlog_main", 0)))
                             self.hub.post(qso)
                             count += 1
                         if self._active:
@@ -196,7 +187,7 @@ class CqrlogSource(BaseSource):
 
                 for row in rows:
                     qso = _row_to_qso(row)
-                    self._last_id = max(self._last_id, int(row.get("id", 0)))
+                    self._last_id = max(self._last_id, int(row.get("id_cqrlog_main", 0)))
                     log.info("CQRLOG QSO (live): %s", qso)
                     self.hub.post(qso)
 

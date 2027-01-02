@@ -1,12 +1,13 @@
 """FLdigi source — watches the FLdigi ADIF log file for new QSOs.
 
-FLdigi appends records to ~/.fldigi/logs/fldigi.adif (or a configured path).
+FLdigi appends records to ~/.fldigi/logs/logbook.adif (or a configured path).
 We tail the file using inotify (via watchdog) and parse new ADIF records.
 """
 
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 from pathlib import Path
 
@@ -16,7 +17,19 @@ from .base import BaseSource
 
 log = logging.getLogger(__name__)
 
-_DEFAULT_LOG = Path.home() / ".fldigi" / "logs" / "fldigi.adif"
+# FLdigi's own logbook; on Windows folder and suffix differ
+_DEFAULT = ("~/fldigi.files/logs/logbook.adi" if sys.platform == "win32"
+            else "~/.fldigi/logs/logbook.adif")
+_OLD_DEFAULT = "~/.fldigi/logs/fldigi.adif"    # FLdigi never wrote this
+_DEFAULT_LOG = Path(_DEFAULT).expanduser()
+
+
+def log_path(configured: str | None) -> Path:
+    """The configured log; an untouched old default means FLdigi's own."""
+    path = Path(configured or _DEFAULT).expanduser()
+    if configured == _OLD_DEFAULT and not path.exists():
+        return _DEFAULT_LOG
+    return path
 
 
 class FldigiSource(BaseSource):

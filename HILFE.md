@@ -366,7 +366,7 @@ Für HamQTH werden Benutzername und Passwort unter *Konfigurieren → HamQTH* ei
 
 **HamQTH-Abgleich:** Ist der HamQTH-Ausgang an, fragt der Hub nach dem Laden der Logs für jedes QSO ohne Status bei HamQTH nach, eines pro Sekunde (bei einem großen Log dauert das Stunden). Vorhandene QSOs bekommen die Quelle „HamQTH“ und „Y“, fehlende werden hochgeladen, außer sie stammen nur aus Online-Diensten (LoTW, eQSL, QRZ.com). QSOs mit einem anderen eigenen Rufzeichen bleiben außen vor. Die Ergebnisse bleiben bei „Datenbank neu aufbauen“ erhalten.
 
-Der Lookup befüllt **nur leere Felder** — bestehende Werte werden nicht überschrieben. Befüllte Felder: Name, QTH, Grid, Country, DXCC, CQ/ITU-Zone, State, Continent, IOTA, Lat/Lon, E-Mail, Web.
+Der Lookup befüllt leere Felder sofort. Weicht ein Wert vom Log ab, zeigt ein Fenster beide nebeneinander; ersetzt wird nur, was du ankreuzt. Befüllte Felder: Name, QTH, Grid, Country, DXCC, CQ/ITU-Zone, State, Continent, IOTA, Lat/Lon, E-Mail, Web.
 
 ---
 

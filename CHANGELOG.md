@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.9.43 — 2027-01-02
+
+### Fixes
+- Wavelog, HRDLog.net und HamQTH: Antwortet statt des Dienstes eine Webseite, gilt das QSO nicht mehr als hochgeladen.
+- Der Rufzeichen-Lookup überschreibt Locator, Name oder QTH aus dem Log nicht mehr ungefragt.
+- CQRLOG-Quelle: Spaltennamen, Port (64000) und Datenbankname (cqrlog001) stimmen jetzt; bisher konnte sie nicht funktionieren.
+- FLdigi-Quelle: Vorgabe ist jetzt das Logbuch von FLdigi (`logbook.adif`, unter Windows `logbook.adi`).
+
+### Neu
+- Weichen die Werte des Lookups vom Log ab, fragt ein Fenster, welche ersetzt werden sollen.
+
 ## v0.9.42 — 2027-01-02
 
 ### Neu

@@ -243,7 +243,11 @@ class HamqthUploadOutput(UploadOutput):
         # HamQTH signals the result via the HTTP status code with a
         # plain-text message in the body — not XML/JSON.
         done = False
-        if http_status == 200:
+        # HamQTH answers in plain text; a web page is from something else
+        if http_status == 200 and body.startswith("<"):
+            log.error("HamQTH: unerwartete Antwort: %s", body[:200])
+            self._set_error("Unerwartete Antwort statt HamQTH")
+        elif http_status == 200:
             done = True
             self._uploaded += 1
             log.info("HamQTH: logged %s", qso)

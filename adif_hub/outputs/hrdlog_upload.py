@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import logging
 import queue
+import re
 import sqlite3
 import threading
 import time
@@ -426,15 +427,14 @@ class HrdlogUploadOutput(BaseOutput):
             self._set_error(reason[:100])
             return "error"
 
-        # Parse record number
-        record_num = 0
-        if "<insert>" in body_lower:
-            start = body_lower.find("<insert>") + 8
-            end   = body_lower.find("</insert>")
-            try:
-                record_num = int(body[start:end].strip())
-            except (ValueError, IndexError):
-                record_num = 0
+        # Only a record number says that HRDLog has the QSO
+        match = re.search(r"<insert>\s*(\d+)\s*</insert>", body_lower)
+        if match is None:
+            log.error("HRDLog.net: unerwartete Antwort für %s: %s",
+                      qso.call, body[:200])
+            self._set_error("Unerwartete Antwort von HRDLog.net")
+            return "error"
+        record_num = int(match[1])
 
         if record_num == 0:
             log.debug("HRDLog.net: duplicate skipped: %s", qso)

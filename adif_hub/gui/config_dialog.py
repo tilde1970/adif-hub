@@ -159,7 +159,9 @@ class ConfigDialog(ConfigPages, QDialog):
         # FLdigi
         f = src.get("fldigi", {})
         self._fldigi_enabled.setChecked(f.get("enabled", False))
-        self._set(self._fldigi_path, f.get("log_path"))
+        path = f.get("log_path")
+        self._set(self._fldigi_path,
+                  None if path == "~/.fldigi/logs/fldigi.adif" else path)
         self._fldigi_interval.setValue(f.get("poll_interval", 1.0))
 
         # ADIF files
@@ -174,10 +176,12 @@ class ConfigDialog(ConfigPages, QDialog):
         c = src.get("cqrlog", {})
         self._cqrlog_enabled.setChecked(c.get("enabled", False))
         self._set(self._cqrlog_host, c.get("host"))
-        self._cqrlog_port.setValue(c.get("port", 3306))
+        old = c.get("database") == "cqrlog"     # defaults that never worked
+        port = c.get("port", 64000)
+        self._cqrlog_port.setValue(64000 if old and port == 3306 else port)
         self._set(self._cqrlog_user, c.get("user"))
         self._set(self._cqrlog_pass, c.get("password"))
-        self._set(self._cqrlog_db,   c.get("database"))
+        self._set(self._cqrlog_db,   None if old else c.get("database"))
         self._cqrlog_interval.setValue(c.get("poll_interval", 5.0))
 
         # QLog
@@ -351,8 +355,7 @@ class ConfigDialog(ConfigPages, QDialog):
             },
             "fldigi": {
                 "enabled": self._fldigi_enabled.isChecked(),
-                "log_path": self._text(self._fldigi_path,
-                                       "~/.fldigi/logs/fldigi.adif"),
+                "log_path": self._text(self._fldigi_path, ""),
                 "poll_interval": self._fldigi_interval.value(),
             },
             "adif_files": self._adif_get_rows(),
@@ -362,7 +365,7 @@ class ConfigDialog(ConfigPages, QDialog):
                 "port":     self._cqrlog_port.value(),
                 "user":     self._text(self._cqrlog_user, "cqrlog"),
                 "password": self._cqrlog_pass.text(),
-                "database": self._text(self._cqrlog_db,   "cqrlog"),
+                "database": self._text(self._cqrlog_db,   "cqrlog001"),
                 "poll_interval": self._cqrlog_interval.value(),
             },
             "qlog": {

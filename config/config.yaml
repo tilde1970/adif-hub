@@ -22,16 +22,16 @@ sources:
 
   fldigi:
     enabled: false
-    log_path: "~/.fldigi/logs/fldigi.adif"
+    log_path: ""             # leer: das Logbuch von FLdigi
     poll_interval: 1.0       # seconds
 
   cqrlog:
     enabled: false
     host: "127.0.0.1"
-    port: 3306
+    port: 64000              # CQRLOG mit „Daten lokal speichern“
     user: "cqrlog"
     password: ""
-    database: "cqrlog"
+    database: "cqrlog001"    # cqrlog001 = erstes Log
     poll_interval: 5.0
 
   qlog:

@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 def build_sources(cfg: dict, hub: AdifHub) -> list:
     from .sources.wsjtx import WsjtxSource
     from .sources.mshv import MshvSource
-    from .sources.fldigi import FldigiSource
+    from .sources.fldigi import FldigiSource, log_path as fldigi_log
     from .sources.cqrlog import CqrlogSource
     from .sources.qlog import QlogSource
     from .sources.adif_file import AdifFileSource
@@ -72,18 +72,23 @@ def build_sources(cfg: dict, hub: AdifHub) -> list:
     f = src.get("fldigi", {})
     if f.get("enabled", False):
         sources.append(FldigiSource(hub,
-                                    log_path=Path(f.get("log_path",
-                                        "~/.fldigi/logs/fldigi.adif")).expanduser(),
+                                    log_path=fldigi_log(f.get("log_path")),
                                     poll_interval=f.get("poll_interval", 1.0)))
 
     c = src.get("cqrlog", {})
     if c.get("enabled", False):
+        port = c.get("port", 64000)
+        database = c.get("database", "cqrlog001")
+        if database == "cqrlog":        # old defaults, never a CQRLOG log
+            database = "cqrlog001"
+            if port == 3306:
+                port = 64000
         sources.append(CqrlogSource(hub,
                                     host=c.get("host", "127.0.0.1"),
-                                    port=c.get("port", 3306),
+                                    port=port,
                                     user=c.get("user", "cqrlog"),
-                                    password=c.get("password", ""),
-                                    database=c.get("database", "cqrlog"),
+                                    password=c.get("password") or "cqrlog",
+                                    database=database,
                                     poll_interval=c.get("poll_interval", 5.0)))
 
     q = src.get("qlog", {})

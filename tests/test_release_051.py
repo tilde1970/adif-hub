@@ -150,7 +150,7 @@ def test_adif_roundtrip_with_umlauts():
 
 
 def test_cqrlog_null_is_empty():
-    q = _row_to_qso({"callsign": "DL1AAA", "name": None, "lotw_r": None})
+    q = _row_to_qso({"callsign": "DL1AAA", "name": None, "lotw_qslr": None})
     assert q.name == "" and q.lotw_qsl_rcvd == ""
 
 

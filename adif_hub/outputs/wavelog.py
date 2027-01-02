@@ -573,6 +573,12 @@ class WavelogOutput(BaseOutput):
             return "rate_limited"
 
         # ── 200/201 success ───────────────────────────────────────────────────
+        # Wavelog always names a status; without one something else answered
+        # (a login page, a proxy) and nothing was logged
+        if http_status in (200, 201) and not status_str:
+            log.error("Wavelog: unerwartete Antwort für %s: %s", qso.call, body[:200])
+            self._set_error("Antwort ist nicht von Wavelog — Adresse prüfen")
+            return "error"
         if http_status in (200, 201) and status_str not in ("failed", "error", "abort"):
             self._uploaded += 1
             if status_str == "duplicate":

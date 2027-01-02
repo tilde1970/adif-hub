@@ -47,7 +47,7 @@ Alles Weitere steht in der **[Bedienungsanleitung (HILFE.md)](HILFE.md)**.
 | **WSJT-X ADIF** | Datei-Watch | 1 | Liest `wsjtx_log.adi` kontinuierlich mit |
 | **MSHV** | UDP | 1 | Identisches Protokoll wie WSJT-X (VHF/Schwachlicht) |
 | **MSHV ADIF** | Datei-Watch | 1 | Liest `~/MSHV/log/mshvlog.adi` kontinuierlich mit |
-| **FLdigi** | Datei-Watch | 1 | Verfolgt `~/.fldigi/logs/fldigi.adif` |
+| **FLdigi** | Datei-Watch | 1 | Verfolgt `~/.fldigi/logs/logbook.adif` |
 | **QLog** | SQLite-Poll | 2 | Liest QLog-DB read-only; erkennt Feldänderungen |
 | **Log4OM 2** | SQLite-Poll | 2 | Automatische Tabellen- und Spaltenerkennung |
 | **CQRLOG** | MySQL-Poll | 2 | Liest `cqrlog_main` via `pymysql` |

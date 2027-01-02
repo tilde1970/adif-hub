@@ -22,6 +22,14 @@ log = logging.getLogger(__name__)
 
 
 
+def differs(attr: str, old, new) -> bool:
+    """Would the lookup value change what the log says?"""
+    one, two = (str(v).strip().casefold() for v in (old, new))
+    if attr == "gridsquare" and one.startswith(two):
+        return False        # the log has it more precisely
+    return one != two
+
+
 class RecordActions:
     """Actions on the marked rows: context menu, QLog, lookups, merging."""
 
@@ -441,6 +449,8 @@ class RecordActions:
         def _worker() -> None:
             cache: dict[str, dict | Exception] = {}
             results: list[tuple] = []
+            # (qso, field, new value): differs from the log, the user decides
+            differing: list[tuple] = []
             # summary: callsign → (filled_fields: list[str], error_msg | None)
             summary: dict[str, tuple[list[str], str | None]] = {}
             for qso in qsos:
@@ -463,17 +473,22 @@ class RecordActions:
                 prev_fields, prev_err = summary.get(call, ([], None))
                 newly_filled: list[str] = list(prev_fields)
                 for attr, val in fields.items():
-                    if val:
+                    old = getattr(qso, attr, None)
+                    if not val:
+                        continue
+                    if not old:
                         setattr(qso, attr, val)
                         changed = True
                         newly_filled.append(attr)
+                    elif differs(attr, old, val):
+                        differing.append((qso, attr, val))
                 summary[call] = (newly_filled, prev_err)
                 if changed:
                     qso._from_update = True   # overwrite existing DB values
                     qso._source = ""          # don't re-append source label
                     updated_qso, _ = self.hub.store.insert_or_merge(qso)
                     results.append((qso_key(qso), updated_qso))
-            self._bridge.lookup_results_ready.emit((results, summary))
+            self._bridge.lookup_results_ready.emit((results, summary, differing))
 
         threading.Thread(
             target=_worker, name="callsign-lookup", daemon=True).start()
@@ -481,7 +496,7 @@ class RecordActions:
     def _on_lookup_results(self, payload: tuple) -> None:
         """Called in the main thread after a callsign lookup completes."""
         from PyQt6.QtWidgets import QMessageBox
-        results, summary = payload
+        results, summary, differing = payload
         for key, updated_qso in results:
             self._update_row(updated_qso)
 
@@ -498,6 +513,8 @@ class RecordActions:
             elif filled_fields:
                 fields_str = ", ".join(filled_fields)
                 lines.append(f"{call}: {fields_str}")
+            elif any(q.call.upper() == call for q, _, _ in differing):
+                lines.append(f"{call}: abweichende Angaben (nächstes Fenster)")
             else:
                 lines.append(f"{call}: nicht gefunden / keine neuen Daten")
 
@@ -505,6 +522,31 @@ class RecordActions:
             QMessageBox.information(
                 self, "Rufzeichen-Lookup — Ergebnis",
                 "\n".join(lines))
+        if differing:
+            from .replace_dialog import ReplaceDialog
+            dialog = ReplaceDialog(differing, parent=self)
+            if dialog.exec():
+                self._replace_fields(dialog.chosen())
+
+    def _replace_fields(self, chosen: list[tuple]) -> None:
+        """Write the lookup values the user confirmed."""
+        per_qso: dict[int, tuple] = {}
+        for qso, attr, val in chosen:
+            per_qso.setdefault(id(qso), (qso, {}))[1][attr] = val
+        for qso, values in per_qso.values():
+            # only what identifies the contact, plus the confirmed values
+            update = QSO(**{name: getattr(qso, name) for name in (
+                "call", "qso_date", "time_on", "band", "mode",
+                "station_callsign", "my_gridsquare", "sat_name",
+                "prop_mode", "stx")})
+            for attr, val in values.items():
+                setattr(update, attr, val)
+            update._from_update = True
+            stored, _ = self.hub.store.insert_or_merge(update)
+            self._update_row(stored)
+        if per_qso:
+            self.statusBar().showMessage(
+                f"{len(per_qso)} QSO(s) geändert", 6000)
 
     def _on_qlog_fix_encoding(self) -> None:
         """Repair mis-decoded text in the QLog database, after confirmation."""

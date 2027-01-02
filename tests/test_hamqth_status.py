@@ -106,3 +106,14 @@ def test_a_rejected_qso_stays_in_the_overview(monkeypatch, hub):  # noqa: F811
     assert _wait(lambda: not out.waiting())
     assert _wait(
         lambda: hub.store.get_all()[0].hamqth_qso_upload_status == "Y")
+
+
+def test_a_web_page_is_not_uploaded(monkeypatch, hub):  # noqa: F811
+    def urlopen(*_a, **_kw):
+        response = io.BytesIO(b"<html>maintenance</html>")
+        response.status = 200
+        return response
+
+    monkeypatch.setattr(hamqth_upload.urllib.request, "urlopen", urlopen)
+    out = hamqth_upload.HamqthUploadOutput(hub, "user", "pw", "DL4YM")
+    assert out._post(_qso("DL1AAA")) is False
