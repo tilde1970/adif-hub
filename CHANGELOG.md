@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.9.39 — 2027-01-02
+
+### Fixes
+- Die Warnung vor **Datenbank neu aufbauen** nennt, was verloren geht, und zählt die QSOs, die nur per UDP oder Peer-Sync ankamen.
+- **▶** bei einer Datei-Ausgabe meldet in der Statusleiste, was geschrieben wurde.
+- Bei verschiedenen Rufzeichen ist im Dialog zum Zusammenführen **Abbrechen** vorgewählt.
+- Englische Statusmeldungen und Feldnamen sind jetzt deutsch.
+- Die Bedienungsanleitung nennt die richtige Log-Datei (`~/adif_hub.log`).
+
 ## v0.9.38 — 2027-01-02
 
 ### Neu

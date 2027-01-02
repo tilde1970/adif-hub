@@ -233,5 +233,5 @@ class WsjtxSource(BaseSource):
                 continue
             except OSError:
                 if self._active:
-                    self._set_error("Socket error")
+                    self._set_error("UDP-Empfang gestört")
                 break

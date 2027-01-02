@@ -75,7 +75,7 @@ class AdifFileSource(BaseSource):
                 count += 1
             log.info("ADIF import: %d QSOs from %s", count, self.file_path)
             self._set_status(SourceStatus.INACTIVE,
-                             f"Imported {count} QSOs")
+                             f"Importiert: {count} QSOs")
         except Exception as exc:
             log.exception("ADIF import error")
             self._set_error(str(exc))

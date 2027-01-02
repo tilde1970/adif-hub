@@ -139,7 +139,7 @@ class CqrlogSource(BaseSource):
         try:
             import pymysql  # type: ignore
         except ImportError:
-            self._set_error("pymysql not installed (pip install pymysql)")
+            self._set_error("pymysql fehlt (pip install pymysql)")
             self._end_loading()
             return
 

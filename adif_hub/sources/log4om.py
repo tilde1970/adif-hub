@@ -316,7 +316,7 @@ class Log4omSource(BaseSource):
                 if not self.db_path.exists():
                     self._end_loading()
                     self._set_status(SourceStatus.CONNECTING,
-                                     "Waiting for database…")
+                                     "Warte auf Datenbank…")
                     self._stop_event.wait(self.poll_interval)
                     continue
 

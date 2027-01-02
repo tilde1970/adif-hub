@@ -543,7 +543,7 @@ class WavelogOutput(BaseOutput):
             wait = _parse_retry_after(body)
             log.warning("Wavelog rate-limited — waiting %d s before retry", wait)
             self._set_status(SourceStatus.CONNECTING,
-                             f"Rate-limit, warte {wait} s…")
+                             f"Dienst bremst, warte {wait} s…")
             time.sleep(wait)
             return "rate_limited"
 
@@ -578,7 +578,7 @@ class WavelogOutput(BaseOutput):
             log.warning("Wavelog HTTP 500 für %s: %s\n  ADIF: %s",
                         qso.call, reason,
                         getattr(self, "_last_adif", "?"))
-            self._set_status(SourceStatus.CONNECTING, "HTTP 500 — Retry…")
+            self._set_status(SourceStatus.CONNECTING, "HTTP 500 — neuer Versuch…")
             return "server_error"
 
         log.error("Wavelog upload failed (HTTP %d) für %s: %s",

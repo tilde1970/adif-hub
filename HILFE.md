@@ -415,7 +415,7 @@ Der Hub sichert die Datenbank einmal täglich beim Start und vor „Datenbank ne
 
 **Sicherung zurückspielen:** Hub beenden, die Sicherung als `~/.local/share/adif_hub/qsos.db` kopieren und die Dateien `qsos.db-wal` und `qsos.db-shm` löschen.
 
-**Werkzeuge → Datenbank neu aufbauen** sichert, leert und liest beim nächsten Start alle aktiven Quellen vollständig neu ein. LoTW und eQSL werden dabei seit dem 01.01.1970 abgerufen. Nichts wird erneut hochgeladen. Änderungen, die nur im Hub stehen, gehen verloren.
+**Werkzeuge → Datenbank neu aufbauen** sichert, leert und liest beim nächsten Start alle aktiven Quellen vollständig neu ein. LoTW und eQSL werden dabei seit dem 01.01.1970 abgerufen. Nichts wird erneut hochgeladen. Zurück kommt nur, was in den eingeschalteten Quellen steht: QSOs, die nur per UDP oder Peer-Sync ankamen, gehen verloren (ihre Zahl nennt die Warnung vorher), ebenso Änderungen, die nur im Hub stehen. Gelöschte QSOs können wieder auftauchen.
 
 ---
 
@@ -499,7 +499,7 @@ Fehlgeschlagene LoTW-, QRZ.com- und HamQTH-Uploads bleiben gespeichert und werde
 |-------|------|
 | Konfiguration | `~/.config/adif_hub/config.yaml` |
 | Datenbank | `~/.local/share/adif_hub/qsos.db` |
-| Log-Datei | `~/.local/share/adif_hub/adif_hub.log` (oder `~/adif_hub.log` falls konfiguriert) |
+| Log-Datei | `~/adif_hub.log` (einstellbar unter *Datei → Konfigurieren…*) |
 | LoTW State | `~/.local/share/adif_hub/lotw_since.txt` |
 | eQSL State | `~/.local/share/adif_hub/eqsl_since.txt` |
 | LoTW Poll-Zeit | `~/.local/share/adif_hub/lotw_last_poll.txt` |
@@ -565,9 +565,9 @@ rm ~/.local/share/adif_hub/qsos.db
 ### Log-Datei analysieren
 
 ```bash
-tail -f ~/.local/share/adif_hub/adif_hub.log
+tail -f ~/adif_hub.log
 # oder
-grep ERROR ~/.local/share/adif_hub/adif_hub.log
+grep ERROR ~/adif_hub.log
 ```
 
 ---

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from functools import partial
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -887,7 +888,8 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
                 self._output_panel.add_source(
                     output.output_id, output.label, remote=output.remote,
                     on_toggle=_out_toggle,
-                    on_export=getattr(output, "write_now", None),
+                    on_export=(partial(self._write_output, output)
+                               if hasattr(output, "write_now") else None),
                     counts_only=True,
                     initially_enabled=initially_enabled)
             status, detail = self.hub.get_output_status(output.output_id)
@@ -1127,6 +1129,16 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
         name = next((i.label for i in items if getattr(i, attr) == item_id),
                     item_id)
         self.statusBar().showMessage(f"{name}: {plain_error(detail)}", 15000)
+
+    def _write_output(self, output) -> None:
+        """The ▶ button of a file output: write, and say what happened."""
+        output.write_now()
+        status, detail = self.hub.get_output_status(output.output_id)
+        if status == SourceStatus.ERROR:
+            self._show_error(self.outputs, "output_id", output.output_id, detail)
+        else:
+            self.statusBar().showMessage(
+                f"{output.label} geschrieben: {detail}", 8000)
 
     def _on_export_now(self) -> None:
         """Trigger write_now() on all local file outputs (Ctrl+E)."""

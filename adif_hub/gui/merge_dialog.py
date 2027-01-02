@@ -140,6 +140,10 @@ class MergeDialog(QDialog):
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
         layout.addWidget(btns)
+        if qso_a.call.upper() != qso_b.call.upper():
+            # Enter must not merge what are probably two contacts
+            btns.button(QDialogButtonBox.StandardButton.Ok).setAutoDefault(False)
+            btns.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
 
     # ------------------------------------------------------------------
     # Helpers

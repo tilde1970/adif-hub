@@ -11,6 +11,14 @@ from .file_dialog import ask_path
 log = logging.getLogger(__name__)
 
 
+# Sources that only report what happens while the Hub runs (see QSO._source).
+_LIVE_ONLY = {"WSJT-X", "MSHV", "peer_sync"}
+
+
+def _live_only(qsos: list) -> int:
+    """How many QSOs no source could deliver a second time."""
+    return sum(1 for q in qsos
+               if q._source and set(q._source.split("+")) <= _LIVE_ONLY)
 
 
 class DatabaseActions:
@@ -127,13 +135,21 @@ class DatabaseActions:
         """Request a rebuild and quit; it happens at the next start."""
         from PyQt6.QtWidgets import QMessageBox
         folder = Path(self.hub.store.db_path).parent / "backups"
+        lost = _live_only(self.hub.store.get_all())
+        lost_text = (
+            f"Achtung: {lost} QSO(s) kamen nur live an (UDP oder Peer-Sync) und "
+            "stehen in keinem Log und bei keinem Dienst. Sie sind danach weg.\n\n"
+            if lost else "")
         reply = QMessageBox.warning(
             self, "Datenbank neu aufbauen",
+            lost_text +
             "Der Hub sichert die Datenbank, leert sie und liest beim nächsten "
             "Start alle aktiven Quellen vollständig neu ein.\n\n"
-            "Änderungen, die nur im Hub stehen (Lookups, zusammengeführte oder "
-            "gelöschte Zeilen), gehen dabei verloren. LoTW und eQSL werden seit "
-            "dem 01.01.1970 abgerufen. Nichts wird erneut hochgeladen.\n\n"
+            "Zurück kommt nur, was in den eingeschalteten Quellen steht. QSOs, "
+            "die nur per UDP empfangen wurden, gehen verloren, ebenso Lookups "
+            "und Zusammenführungen. Gelöschte QSOs können wieder auftauchen. "
+            "LoTW und eQSL werden seit dem 01.01.1970 abgerufen. Nichts wird "
+            "erneut hochgeladen.\n\n"
             f"Sicherungen: {folder}\n\n"
             "ADIF Hub wird jetzt beendet. Bitte danach neu starten.",
             QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
