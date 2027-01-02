@@ -60,10 +60,19 @@ def test_rebuild_only_on_request_and_keeps_upload_tracking(tmp_path):
 def test_rebuild_deletes_nothing_without_a_backup(tmp_path, monkeypatch):
     db = _db(tmp_path)
 
-    def fail(path):
+    def fail(path, **kwargs):
         raise OSError("disk full")
 
     monkeypatch.setattr(backup, "backup_database", fail)
     backup.request_rebuild(db)
     assert not backup.run_requested_rebuild(db, tmp_path)
     assert _count(db) == 1
+
+
+def test_daily_copies_leave_the_safety_copies(tmp_path):
+    db = _db(tmp_path)
+    safety = backup.backup_database(db, before_change=True)
+    for _ in range(backup.KEEP + 2):
+        backup.backup_database(db)
+    assert safety.exists()
+    assert len(backup._backups(db)) == backup.KEEP + 1

@@ -116,7 +116,7 @@ outputs:
 
   eqsl_upload:
     enabled: false           # off if e.g. Wavelog already uploads to eQSL
-    qth_nickname: ""         # only for several eQSL accounts with one callsign
+    qth_nickname: ""         # several eQSL accounts: one name, or "JO41=Home, JO31=Portable"
                              # user and password: see sources.eqsl
 
   hrdlog_upload:

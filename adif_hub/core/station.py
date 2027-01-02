@@ -26,15 +26,21 @@ def _call_fits(call: str, site: Site) -> bool:
     return call == own if own else "/" not in call
 
 
-def _grid_fits(grid: str, site: Site) -> bool:
+def _grid_fits(grid: str, site: Site, tqsl: bool) -> bool:
     grids = [g.strip().upper() for g in site.grid.split(",") if g.strip()]
     if not grid or not grids:
         return True
-    # JO41 and JO41CT agree, JO41CT and JO41DU do not
+    # JO41 and JO41CT agree, JO41CT and JO41DU do not.  TQSL only accepts a
+    # log locator that is shorter than the location's if it has 4 characters,
+    # and never a longer one (tqslconvert.cpp).
+    if tqsl:
+        return any(g == grid or (len(grid) == 4 and g.startswith(grid))
+                   for g in grids)
     return any(g.startswith(grid) or grid.startswith(g) for g in grids)
 
 
-def select_site(qso: QSO, sites: list[Site], preferred: str) -> str | None:
+def select_site(qso: QSO, sites: list[Site], preferred: str,
+                tqsl: bool = False) -> str | None:
     """Ident of the site for *qso*, or None if none of them fits.
 
     *preferred* (the configured one) wins.  If it is not among *sites* nothing
@@ -46,7 +52,7 @@ def select_site(qso: QSO, sites: list[Site], preferred: str) -> str | None:
     if configured is None:
         return None if "/" in call else preferred
     fitting = [s for s in [configured, *sites]
-               if _call_fits(call, s) and _grid_fits(grid, s)]
+               if _call_fits(call, s) and _grid_fits(grid, s, tqsl)]
     return fitting[0].ident if fitting else None
 
 

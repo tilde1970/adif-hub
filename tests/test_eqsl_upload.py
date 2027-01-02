@@ -88,3 +88,12 @@ def test_other_station_call_and_private_fields(monkeypatch, hub):  # noqa: F811
     record = out._record(_qso("DL1AAA", station_callsign="DL4YM/P",
                               qslmsg="Grüße", notes="privat"))
     assert "Gruesse" in record and "privat" not in record
+
+
+def test_nickname_by_own_locator():
+    from adif_hub.outputs.eqsl_upload import _nickname
+    assert _nickname("Oelde, NRW", "JO31") == "Oelde, NRW"
+    many = "JO41=Zuhause, JO31=Portabel"
+    assert _nickname(many, "jo41ct") == "Zuhause"
+    assert _nickname(many, "JN58") is None
+    assert _nickname(many + ", Sonst", "") == "Sonst"

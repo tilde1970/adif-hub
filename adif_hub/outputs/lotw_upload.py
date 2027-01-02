@@ -233,7 +233,8 @@ class LotwUploadOutput(UploadOutput):
                 unplaced.append((qso, "TQSL-Standorte nicht lesbar — wird "
                                       "später erneut versucht"))
                 continue
-            location = select_site(qso, sites or [], self.station_location)
+            location = select_site(qso, sites or [], self.station_location,
+                                   tqsl=True)
             if location is None:
                 reason = (f"{REJECTED}Kein TQSL-Standort für {describe(qso)} — "
                           "in TQSL anlegen, dann erneut versuchen")

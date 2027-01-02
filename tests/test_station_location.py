@@ -108,3 +108,11 @@ def test_unreadable_tqsl_locations_hold(tmp_path):
     out.station_data.write_text("<half")
     groups, unplaced = out._by_location([_qso("DL1AAA", "DL4YM/P", "JO33AA")])
     assert not groups and not unplaced[0][1].startswith("Abgelehnt")
+
+
+def test_tqsl_locator_rule():
+    assert select_site(_qso(grid="JO41CT12"), [HOME], "Zuhause") == "Zuhause"
+    assert select_site(_qso(grid="JO41CT12"), [HOME], "Zuhause", tqsl=True) is None
+    assert select_site(_qso(grid="JO41"), [HOME], "Zuhause", tqsl=True) == "Zuhause"
+    short = [Site("Kurz", "DL4YM", "JO41")]
+    assert select_site(_qso(grid="JO41CT"), short, "Kurz", tqsl=True) is None

@@ -10,9 +10,11 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QMenu, QDialog,
     QDialogButtonBox, QListWidget, QListWidgetItem, QMessageBox, QProgressDialog,
 )
-from ..core import online_delete, wavelog_v2
+from ..core import cabrillo, online_delete, wavelog_v2
 from ..core.completer import fill_missing, incomplete
 from ..core.qso import QSO
+from .cabrillo_dialog import CabrilloDialog
+from .file_dialog import ask_path
 from .qso_table import qso_key, _COLUMN_LABELS
 from .qlog_overwrite_dialog import QlogOverwriteDialog
 from .merge_dialog import (
@@ -99,6 +101,7 @@ class RecordActions:
         if n == 2:
             merge_action = menu.addAction("Zeilen zusammenführen…")
 
+        cabrillo_action = menu.addAction("Als Cabrillo exportieren…" + suffix)
         clear_fields_action = menu.addAction("Felder löschen…" + suffix)
         delete_action = menu.addAction("Löschen" + suffix)
         online_delete_action = menu.addAction("Löschen (auch online)…" + suffix)
@@ -139,6 +142,8 @@ class RecordActions:
         elif chosen == qrzru_action:
             self._run_callsign_lookup([q for _, q in qsos], "qrzru")
 
+        elif chosen == cabrillo_action:
+            self._export_cabrillo([q for _, q in qsos])
         elif chosen == merge_action and len(qsos) == 2:
             self._merge_two_qsos(qsos[0][0], qsos[0][1], qsos[1][0], qsos[1][1])
 
@@ -427,6 +432,57 @@ class RecordActions:
         self._update_row(updated_qso)
         self._show_count()
         self.statusBar().showMessage("QSOs erfolgreich zusammengeführt", 4000)
+
+    def _on_export_cabrillo(self) -> None:
+        """Menu: the marked rows (context menu: the same)."""
+        rows = [r for r in self._selected_rows() if not self._table.isRowHidden(r)]
+        if not rows:
+            QMessageBox.information(
+                self, "Cabrillo exportieren",
+                "Bitte zuerst die QSOs des Contests in der Tabelle markieren "
+                "(Strg+A markiert alle angezeigten).")
+            return
+        self._export_cabrillo([self._model.record(r) for r in rows])
+
+    def _export_cabrillo(self, records: list[QSO]) -> None:
+        title = "Cabrillo exportieren"
+        # the rows may be older than the database
+        ids = [q._db_id for q in records if q._db_id is not None]
+        qsos = self.hub.store.get_by_ids(ids) + [
+            q for q in records if q._db_id is None]
+        dialog = CabrilloDialog(qsos, self._config.get("cabrillo") or {}, self)
+        if not dialog.exec():
+            return
+        header, options = dialog.header(), dialog.options()
+        if not options["callsign"] or not dict(header).get("CONTEST"):
+            QMessageBox.warning(self, title, "Contest und Rufzeichen fehlen.")
+            return
+        self._config["cabrillo"] = dialog.settings()
+        self._save_config()
+
+        text, problems = cabrillo.build(qsos, header, **options)
+        if problems:
+            shown = "\n".join(problems[:10])
+            if len(problems) > 10:
+                shown += f"\n… und {len(problems) - 10} weitere"
+            if QMessageBox.question(
+                    self, title,
+                    f"Im Log fehlt etwas (steht dann als „?“ darin):\n\n{shown}"
+                    "\n\nTrotzdem speichern?") != QMessageBox.StandardButton.Yes:
+                return
+        name = f"{options['callsign']}_{dict(header)['CONTEST']}".replace("/", "-")
+        path = ask_path(self, title, str(Path.home() / f"{name}.log"), "save",
+                        "Cabrillo (*.log *.cbr);;Alle Dateien (*)")
+        if not path:
+            return
+        try:
+            Path(path).write_text(text, encoding="ascii", errors="replace")
+        except OSError as exc:
+            QMessageBox.critical(self, title, str(exc))
+            return
+        count = text.count("\nQSO: ")
+        QMessageBox.information(
+            self, title, f"{count} QSO(s) gespeichert nach:\n{path}")
 
     def _on_fill_names(self) -> None:
         """Complete name and QTH of all stored QSOs that lack them."""

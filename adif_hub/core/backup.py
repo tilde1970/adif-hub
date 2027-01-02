@@ -1,6 +1,8 @@
 """Automatic database backups and the "rebuild the database" request.
 
-Backups live in ``backups/`` next to the database; the newest ``KEEP`` stay.
+Backups live in ``backups/`` next to the database.  The newest ``KEEP`` daily
+ones stay, and apart from them the newest ``KEEP`` made before data was changed
+or deleted (``…_vor.db``), so that a week of daily copies does not push those out.
 A rebuild is only *requested* by the GUI and carried out at the next start,
 when no source is running that could write its fetch markers again.
 """
@@ -31,7 +33,7 @@ _SINCE_FILES = ("lotw_since.txt", "eqsl_since.txt")
 _EPOCH_DATE = "1970-01-01"
 
 
-def backup_database(db_path: Path) -> Path | None:
+def backup_database(db_path: Path, before_change: bool = False) -> Path | None:
     """Copy the database into ``backups/``; None if it holds no QSOs.
 
     Raises on failure, so that callers never delete data without a copy.
@@ -45,7 +47,8 @@ def backup_database(db_path: Path) -> Path | None:
             return None     # would only push a useful backup out
         folder = db_path.parent / "backups"
         folder.mkdir(parents=True, exist_ok=True)
-        path = folder / f"{db_path.stem}_{datetime.now():%Y%m%d_%H%M%S_%f}.db"
+        suffix = "_vor" if before_change else ""
+        path = folder / f"{db_path.stem}_{datetime.now():%Y%m%d_%H%M%S_%f}{suffix}.db"
         partial = path.with_suffix(".tmp")
         target = sqlite3.connect(str(partial))
         try:
@@ -55,7 +58,9 @@ def backup_database(db_path: Path) -> Path | None:
         partial.replace(path)
     finally:
         source.close()
-    for old in _backups(db_path)[:-KEEP]:
+    pool = [p for p in _backups(db_path)
+            if p.stem.endswith("_vor") == before_change]
+    for old in pool[:-KEEP]:
         old.unlink()
     log.info("Datenbank gesichert: %s", path)
     return path
@@ -92,7 +97,7 @@ def run_requested_rebuild(db_path: Path, state_dir: Path | None = None) -> bool:
         return False
     flag.unlink()           # one attempt only, never a loop
     try:
-        backup_database(db_path)
+        backup_database(db_path, before_change=True)
     except Exception:
         log.exception("Neuaufbau abgebrochen: Sicherung fehlgeschlagen")
         return False

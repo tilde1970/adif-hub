@@ -23,7 +23,7 @@ def build_sources(cfg: dict, hub: AdifHub) -> list:
     from .sources.mshv import MshvSource
     from .sources.fldigi import FldigiSource, log_path as fldigi_log
     from .sources.cqrlog import CqrlogSource
-    from .sources.qlog import QlogSource
+    from .sources.qlog import QlogSource, _DEFAULT_DB as _QLOG_DB
     from .sources.adif_file import AdifFileSource
     from .sources.lotw_eqsl import LotwSource, EqslSource
     from .sources.qrz_logbook import QrzLogbookSource
@@ -95,7 +95,7 @@ def build_sources(cfg: dict, hub: AdifHub) -> list:
     if q.get("enabled", False):
         sources.append(QlogSource(hub,
                                   db_path=Path(q.get("db_path",
-                                      "~/.local/share/qlog/qlog.db")).expanduser(),
+                                      _QLOG_DB)).expanduser(),
                                   poll_interval=q.get("poll_interval", 5.0)))
 
     for af in src.get("adif_files", []):

@@ -788,6 +788,9 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
             "Name und QTH aller QSOs ohne diese Angaben bei QRZ.com nachschlagen")
         fill_action.triggered.connect(self._on_fill_names)
         tools_menu.addAction(fill_action)
+        cabrillo_action = QAction("Markierte QSOs als &Cabrillo exportieren…", self)
+        cabrillo_action.triggered.connect(self._on_export_cabrillo)
+        tools_menu.addAction(cabrillo_action)
         queue_action = QAction("Wartende &Uploads…", self)
         queue_action.triggered.connect(
             lambda: UploadQueueDialog(self.outputs, self).exec())

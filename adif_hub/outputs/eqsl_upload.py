@@ -55,6 +55,29 @@ def _account_call(call: str) -> str:
     return "/".join(parts)
 
 
+def _nickname(setting: str, grid: str) -> str | None:
+    """The eQSL QTH nickname for a QSO made from *grid*.
+
+    *setting* is one nickname for everything, or a list by own locator:
+    "JO41=Zuhause, JO31=Portabel"; an entry without "=" is for all other
+    places.  None: no entry fits.
+    """
+    if "=" not in setting:
+        return setting.strip()
+    fallback, found = None, ""
+    names = {}
+    for entry in setting.split(","):
+        place, equals, name = entry.partition("=")
+        if equals:
+            names[place.strip().upper()] = name.strip()
+        elif entry.strip():
+            fallback = entry.strip()
+    for place in names:
+        if grid.upper().startswith(place) and len(place) > len(found):
+            found = place
+    return names[found] if found else fallback
+
+
 class EqslUploadOutput(UploadOutput):
     """Posts each new QSO to eQSL.cc."""
 
@@ -111,9 +134,9 @@ class EqslUploadOutput(UploadOutput):
         plain = QSO(**{name: getattr(qso, name) for name in _FIELDS})
         plain.qslmsg = _ascii(plain.qslmsg)
         record = AdifWriter.record(plain).strip()
-        if self.qth_nickname:
-            nickname = (f"<APP_EQSL_QTH_NICKNAME:{len(self.qth_nickname)}>"
-                        f"{self.qth_nickname}")
+        name = _nickname(self.qth_nickname, qso.my_gridsquare)
+        if name:
+            nickname = f"<APP_EQSL_QTH_NICKNAME:{len(name)}>{name}"
             record = re.sub(r"(?i)<eor>", lambda m: nickname + m[0], record)
         return _HEADER + record
 
@@ -129,6 +152,10 @@ class EqslUploadOutput(UploadOutput):
         if own and _account_call(own) != _account_call(self.username):
             self._set_error(f"{REJECTED}Stationsrufzeichen {own} gehört nicht "
                             f"zum eQSL-Konto {self.username}")
+            return False
+        if _nickname(self.qth_nickname, qso.my_gridsquare) is None:
+            self._set_error(f"{REJECTED}Kein eQSL-QTH-Nickname für den Locator "
+                            f"{qso.my_gridsquare or '(leer)'}")
             return False
         self._set_status(SourceStatus.CONNECTING, "Sende…")
         data = urllib.parse.urlencode({

@@ -78,6 +78,7 @@ Das Splitter-Trennstück zwischen Panel und Tabelle ist mit der Maus verschiebba
 | Werkzeuge | Lokale Ausgaben jetzt schreiben | ADIF/UAAC sofort schreiben (`Strg+E`) |
 | Werkzeuge | Datenbank neu aufbauen… | Siehe unten |
 | Werkzeuge | Fehlende Namen/QTH ergänzen… | Name und QTH des ganzen Bestands von QRZ.com (siehe *Rufzeichen-Lookup*) |
+| Werkzeuge | Markierte QSOs als Cabrillo exportieren… | Contest-Log (siehe unten) |
 | Werkzeuge | Wartende Uploads… | Siehe unten |
 | Werkzeuge | QLog: falsch kodierte Einträge suchen… | Umlaute in QLog reparieren (siehe unten) |
 | Werkzeuge | Wavelog … | Wartung des Wavelog-Bestands und der Upload-Merkliste |
@@ -311,6 +312,16 @@ Rechtsklick auf eine oder mehrere markierte Tabellenzeilen öffnet das Kontextme
 | Löschen (N QSOs) | Alle markierten QSOs nur im Hub löschen |
 | Löschen (auch online)… (N QSOs) | Auch bei den Diensten löschen |
 
+### Cabrillo-Log für Conteste
+
+QSOs des Contests markieren (z. B. über die Suche eingrenzen, dann `Strg+A`), dann Rechtsklick → **Als Cabrillo exportieren…** oder im Menü *Werkzeuge*. Im Dialog:
+
+- **Contest:** Für CQ WW, CQ WPX, WAG, IARU HF und WW Digi ist der Austausch vorbelegt; andere Namen lassen sich eintippen.
+- **Gesendet:** fester Text (z. B. die Zone), `#` für die laufende Nummer (eine im Log stehende `STX` hat Vorrang), `{grid}` für den eigenen Locator. Leer: `STX_STRING`/`STX` aus dem Log.
+- **Empfangen:** `SRX` aus dem Log, CQ-/ITU-Zone, Locator, State oder DOK.
+
+Fehlt ein Wert, steht `?` in der Zeile, und der Hub nennt die betroffenen QSOs. Punkte (`CLAIMED-SCORE`) werden nicht berechnet. Vor dem Einreichen die Datei gegen die Ausschreibung prüfen.
+
 ### Löschen (auch online)
 
 Der Hub sucht die markierten QSOs zuerst bei den Diensten, für die Zugangsdaten eingetragen sind (auch wenn Quelle oder Ausgabe gerade ausgeschaltet ist). Ein Dialog zeigt die Treffer; erst „Endgültig löschen“ entfernt sie.
@@ -410,7 +421,7 @@ Geändert wird nur, was in der Vorher-Nachher-Liste angehakt ist. Die alten Wert
 
 ### eQSL-Upload
 
-Unter **Datei → Konfigurieren… → eQSL** einschaltbar, standardmäßig aus. Es gelten Benutzername und Passwort des eQSL-Abrufs; der *QTH Nickname* ist nur nötig, wenn es zum Rufzeichen mehrere eQSL-Konten gibt. Hochgeladen werden neu geloggte QSOs, die noch nicht als gesendet markiert sind. Ein älteres Log wird nicht nachträglich hochgeladen. Lädt schon ein anderes Programm (z. B. Wavelog) zu eQSL hoch, bleibt der Upload besser aus.
+Unter **Datei → Konfigurieren… → eQSL** einschaltbar, standardmäßig aus. Es gelten Benutzername und Passwort des eQSL-Abrufs; der *QTH Nickname* ist nur nötig, wenn es zum Rufzeichen mehrere eQSL-Konten gibt. Bei mehreren Standorten lässt er sich nach eigenem Locator angeben: `JO41=Zuhause, JO31=Portabel`; ein Eintrag ohne `=` gilt für alle anderen Orte. Passt keiner, bleibt das QSO unter *Wartende Uploads*. Hochgeladen werden neu geloggte QSOs, die noch nicht als gesendet markiert sind. Ein älteres Log wird nicht nachträglich hochgeladen. Lädt schon ein anderes Programm (z. B. Wavelog) zu eQSL hoch, bleibt der Upload besser aus.
 
 Weist eQSL die Anmeldung ab, wird nichts mehr gesendet, bis Passwort geändert oder in *Wartende Uploads* auf *Erneut versuchen* geklickt wird. Abgelehnte QSOs bleiben dort mit dem Grund stehen. QSOs mit einem anderen Stationsrufzeichen als dem Konto werden nicht gesendet.
 

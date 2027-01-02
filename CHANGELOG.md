@@ -1,12 +1,17 @@
 # Changelog
 
-## v0.9.48 — noch nicht veröffentlicht
+## v0.9.48 — 2027-01-02
 
 ### Neu
 - Name und QTH neu geloggter QSOs lassen sich automatisch von QRZ.com ergänzen, bevor das QSO gespeichert und hochgeladen wird (Einstellungen → QRZ.com, braucht Benutzername und Passwort).
 - Werkzeuge → Fehlende Namen/QTH ergänzen: füllt leere Namen und QTH des ganzen Bestands von QRZ.com.
+- Cabrillo-Export der markierten QSOs für Contest-Abgaben (Rechtsklick oder Werkzeuge).
+- eQSL-Upload: QTH-Nickname je eigenem Locator (`JO41=Zuhause, JO31=Portabel`).
 
 ### Fixes
+- LoTW-Upload prüft den Locator wie TQSL: Ein genauerer Locator im Log (z. B. 8-stellig) passt nicht mehr zu einem gröberen Standort; das QSO wartet dann, statt von TQSL abgelehnt zu werden.
+- Tägliche Datenbank-Sicherungen verdrängen die Sicherungen vor „Duplikate bereinigen“ und „Neu aufbauen“ nicht mehr.
+- Fehlt `db_path` bei QLog, wird der richtige Standardpfad verwendet.
 - LoTW liefert jetzt mit, unter welchem eigenen Rufzeichen ein QSO bestätigt wurde; Bestätigungen landen damit auch bei mehreren Rufzeichen am richtigen Eintrag. „/P“ und Ähnliches zählen als dasselbe Rufzeichen.
 - LoTW: Die Einstellung `qsl_only` ist entfallen; LoTW kannte den dafür gesendeten Parameter nicht.
 

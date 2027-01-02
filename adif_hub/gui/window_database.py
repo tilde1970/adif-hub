@@ -103,7 +103,8 @@ class DatabaseActions:
 
         before = self.hub.store.count()
         try:
-            copy = backup.backup_database(Path(self.hub.store.db_path))
+            copy = backup.backup_database(
+                Path(self.hub.store.db_path), before_change=True)
         except Exception as exc:
             QMessageBox.critical(
                 self, "Duplikate bereinigen",
