@@ -4,6 +4,7 @@
 
 ### Neu
 - Name und QTH neu geloggter QSOs lassen sich automatisch von QRZ.com ergänzen, bevor das QSO gespeichert und hochgeladen wird (Einstellungen → QRZ.com, braucht Benutzername und Passwort).
+- Werkzeuge → Fehlende Namen/QTH ergänzen: füllt leere Namen und QTH des ganzen Bestands von QRZ.com.
 
 ### Fixes
 - LoTW liefert jetzt mit, unter welchem eigenen Rufzeichen ein QSO bestätigt wurde; Bestätigungen landen damit auch bei mehreren Rufzeichen am richtigen Eintrag. „/P“ und Ähnliches zählen als dasselbe Rufzeichen.

@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QMenu, QDialog,
-    QDialogButtonBox, QListWidget, QListWidgetItem,
+    QDialogButtonBox, QListWidget, QListWidgetItem, QMessageBox, QProgressDialog,
 )
 from ..core import online_delete, wavelog_v2
+from ..core.completer import fill_missing, incomplete
 from ..core.qso import QSO
 from .qso_table import qso_key, _COLUMN_LABELS
 from .qlog_overwrite_dialog import QlogOverwriteDialog
@@ -425,6 +427,90 @@ class RecordActions:
         self._update_row(updated_qso)
         self._show_count()
         self.statusBar().showMessage("QSOs erfolgreich zusammengeführt", 4000)
+
+    def _on_fill_names(self) -> None:
+        """Complete name and QTH of all stored QSOs that lack them."""
+        from ..utils.callsign_lookup import QrzXmlLookup
+
+        title = "Fehlende Namen/QTH ergänzen"
+        if self._fill_stop is not None:
+            QMessageBox.information(self, title, "Die Ergänzung läuft schon.")
+            return
+        cfg = self._config.get("sources", {}).get("qrz_logbook", {})
+        if not (cfg.get("username") and cfg.get("password")):
+            QMessageBox.information(
+                self, title, "Bitte zuerst Benutzername und Passwort unter "
+                "Datei → Konfigurieren… bei QRZ.com eintragen.")
+            return
+        todo = incomplete(self.hub.store.get_all())
+        if not todo:
+            QMessageBox.information(self, title, "Alle QSOs haben Name und QTH.")
+            return
+        calls = len({q.call.upper() for q in todo})
+        if QMessageBox.question(
+                self, title,
+                f"{len(todo)} QSO(s) ohne Name oder QTH, {calls} Rufzeichen bei "
+                "QRZ.com nachschlagen?\n\nNur leere Felder werden gefüllt, und "
+                "nur in der Datenbank des Hubs. Abbrechen ist jederzeit "
+                "möglich, Gefülltes bleibt.") != QMessageBox.StandardButton.Yes:
+            return
+
+        stop = self._fill_stop = threading.Event()
+        self._fill_count = 0
+        dialog = self._fill_dialog = QProgressDialog(
+            "Frage QRZ.com ab…", "Abbrechen", 0, calls, self)
+        dialog.setWindowTitle(title)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        dialog.canceled.connect(stop.set)
+        dialog.show()
+        lookup = QrzXmlLookup(cfg["username"], cfg["password"])
+
+        def _work() -> None:
+            try:
+                error = fill_missing(
+                    self.hub.store, lookup, todo, stop=stop,
+                    on_updated=self._bridge.fill_updated.emit,
+                    on_progress=self._bridge.fill_progress.emit)
+            except Exception as exc:
+                log.exception("Filling name/QTH failed")
+                error = str(exc)
+            self._bridge.fill_done.emit(error)
+
+        self._fill_thread = threading.Thread(
+            target=_work, name="fill-names", daemon=True)
+        self._fill_thread.start()
+
+    def _on_fill_updated(self, qso: QSO) -> None:
+        self._fill_count += 1
+        self._update_row(qso)
+
+    def _on_fill_progress(self, done: int, total: int) -> None:
+        if self._fill_stop is not None and not self._fill_stop.is_set():
+            self._fill_dialog.setLabelText(
+                f"{done} von {total} Rufzeichen, {self._fill_count} QSO(s) ergänzt")
+            self._fill_dialog.setValue(done)
+
+    def _on_fill_done(self, error: str) -> None:
+        cancelled = self._fill_stop.is_set()
+        self._fill_stop = None
+        self._fill_dialog.canceled.disconnect()    # closing is no cancelling
+        self._fill_dialog.close()
+        self._fill_dialog.deleteLater()
+        text = f"{self._fill_count} QSO(s) ergänzt."
+        if cancelled:
+            text = "Abgebrochen. " + text
+        if error:
+            QMessageBox.warning(self, "Fehlende Namen/QTH ergänzen",
+                                f"{error}\n\n{text}")
+        else:
+            QMessageBox.information(self, "Fehlende Namen/QTH ergänzen", text)
+
+    def _stop_filling(self) -> None:
+        """Before the store closes."""
+        if self._fill_stop is not None:
+            self._fill_stop.set()
+            self._fill_thread.join(2)
 
     def _run_callsign_lookup(self, qsos: list[QSO], service: str) -> None:
         """Look up callsign data for a list of QSOs in a background thread."""

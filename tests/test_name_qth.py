@@ -1,8 +1,9 @@
 """Name and QTH of new QSOs are completed before they reach the outputs."""
 import datetime as dt
+import threading
 
 from adif_hub.builder import build_outputs
-from adif_hub.core.completer import NameQthCompleter
+from adif_hub.core.completer import NameQthCompleter, fill_missing
 from adif_hub.core.hub import AdifHub
 from adif_hub.core.qso import QSO
 
@@ -77,3 +78,39 @@ def test_switched_on_only_with_option_and_login(tmp_path):
     login["complete_qsos"] = True
     build_outputs({"outputs": off, "sources": {"qrz_logbook": login}}, hub)
     assert hub.completer is not None
+
+
+def _fill(hub, lookup, stop=None):
+    seen = []
+    error = fill_missing(
+        hub.store, lookup, hub.store.get_all(), stop=stop or threading.Event(),
+        on_updated=seen.append, on_progress=lambda *a: None, pause_s=0)
+    return error, seen
+
+
+def test_fill_missing_asks_once_and_keeps_values(tmp_path):
+    hub = AdifHub(db_path=tmp_path / "qsos.db")
+    hub.store.insert_or_merge(_qso(name="Hansi"))
+    second = _qso()
+    second.band = "20m"
+    hub.store.insert_or_merge(second)
+    hub.store.insert_or_merge(_qso("DL2XYZ", name="A", qth="B"))
+    lookup = Lookup({"DL1ABC": {"name": "Hans", "qth": "Oelde", "email": "x@y"}})
+    error, seen = _fill(hub, lookup)
+    assert error == "" and len(seen) == 2 and lookup.calls == ["DL1ABC"]
+    rows = [q for q in hub.store.get_all() if q.call == "DL1ABC"]
+    assert sorted((q.name, q.qth, q.email) for q in rows) == [
+        ("Hans", "Oelde", ""), ("Hansi", "Oelde", "")]
+
+
+def test_fill_missing_gives_up(tmp_path):
+    hub = AdifHub(db_path=tmp_path / "qsos.db")
+    for n in range(8):
+        hub.store.insert_or_merge(_qso(f"DL{n}ABC"))
+    refused = Lookup(error=PermissionError("Anmeldung"))
+    assert _fill(hub, refused)[0] == "Anmeldung" and len(refused.calls) == 1
+    offline = Lookup(error=OSError("offline"))
+    assert "offline" in _fill(hub, offline)[0] and len(offline.calls) == 5
+    stop = threading.Event()
+    stop.set()
+    assert _fill(hub, Lookup(), stop) == ("", [])

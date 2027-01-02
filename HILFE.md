@@ -77,6 +77,7 @@ Das Splitter-Trennstück zwischen Panel und Tabelle ist mit der Maus verschiebba
 | Werkzeuge | Gelöschte oder geänderte QSOs wiederherstellen… | Sicherung `geloescht_….adi` oder `geaendert_….adi` wieder einlesen |
 | Werkzeuge | Lokale Ausgaben jetzt schreiben | ADIF/UAAC sofort schreiben (`Strg+E`) |
 | Werkzeuge | Datenbank neu aufbauen… | Siehe unten |
+| Werkzeuge | Fehlende Namen/QTH ergänzen… | Name und QTH des ganzen Bestands von QRZ.com (siehe *Rufzeichen-Lookup*) |
 | Werkzeuge | Wartende Uploads… | Siehe unten |
 | Werkzeuge | QLog: falsch kodierte Einträge suchen… | Umlaute in QLog reparieren (siehe unten) |
 | Werkzeuge | Wavelog … | Wartung des Wavelog-Bestands und der Upload-Merkliste |
@@ -365,6 +366,8 @@ Gelöschte Kontakte übernimmt der Hub beim erneuten Einlesen der Logs nicht wie
 Für den QRZ.com-Lookup werden **Benutzername und Passwort** (nicht der Logbuch-API-Key!) benötigt — unter *Konfigurieren → QRZ.com Logbook → Benutzername/Passwort*.
 
 Für HamQTH werden Benutzername und Passwort unter *Konfigurieren → HamQTH* eingetragen.
+
+**Werkzeuge → Fehlende Namen/QTH ergänzen…** schlägt alle QSOs ohne Name oder QTH bei QRZ.com nach, jedes Rufzeichen einmal. Gefüllt werden nur leere Felder, und nur in der Datenbank des Hubs: Das Logbuch und schon erfolgte Uploads bleiben, wie sie sind. Bei „/P“ und Ähnlichem ohne eigene QRZ.com-Seite wird nur der Name übernommen. Der Lauf lässt sich abbrechen; Gefülltes bleibt.
 
 **HamQTH-Abgleich:** Ist der HamQTH-Ausgang an, fragt der Hub nach dem Laden der Logs für jedes QSO ohne Status bei HamQTH nach, eines pro Sekunde (bei einem großen Log dauert das Stunden). Vorhandene QSOs bekommen die Quelle „HamQTH“ und „Y“, fehlende werden hochgeladen, außer sie stammen nur aus Online-Diensten (LoTW, eQSL, QRZ.com). QSOs mit einem anderen eigenen Rufzeichen bleiben außen vor. Die Ergebnisse bleiben bei „Datenbank neu aufbauen“ erhalten.
 

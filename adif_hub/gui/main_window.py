@@ -178,6 +178,9 @@ class _HubSignalBridge(QObject):
     wavelog_planned        = pyqtSignal(object, str)        # (changes, error)
     wavelog_progress       = pyqtSignal(int, int)           # (done, total)
     wavelog_applied        = pyqtSignal(int, object, str)   # (done, errors, file)
+    fill_updated           = pyqtSignal(object)             # QSO
+    fill_progress          = pyqtSignal(int, int)           # (done, total) calls
+    fill_done              = pyqtSignal(str)                # error or ""
     delete_progress        = pyqtSignal(str, int, int)      # (verb, done, total)
     delete_planned         = pyqtSignal(object, object, object)  # (qsos, services, items)
     delete_done            = pyqtSignal(object, int, object, str)  # (qsos, done, errors, file)
@@ -780,6 +783,11 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
         rebuild_action = QAction("Datenbank &neu aufbauen…", self)
         rebuild_action.triggered.connect(self._on_rebuild_db)
         tools_menu.addAction(rebuild_action)
+        fill_action = QAction("Fehlende Namen/Q&TH ergänzen…", self)
+        fill_action.setToolTip(
+            "Name und QTH aller QSOs ohne diese Angaben bei QRZ.com nachschlagen")
+        fill_action.triggered.connect(self._on_fill_names)
+        tools_menu.addAction(fill_action)
         queue_action = QAction("Wartende &Uploads…", self)
         queue_action.triggered.connect(
             lambda: UploadQueueDialog(self.outputs, self).exec())
@@ -898,11 +906,15 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
         self._bridge.update_checked.connect(self._on_update_checked)
         self._bridge.lotw_uploaded.connect(self._on_lotw_uploaded)
         self._wavelog_busy = False
+        self._fill_stop = None    # threading.Event while filling name/QTH
         self._bridge.wavelog_planned.connect(self._on_wavelog_planned)
         self._bridge.wavelog_progress.connect(self._on_wavelog_progress)
         self._bridge.wavelog_applied.connect(self._on_wavelog_applied)
         self._delete_busy = self._delete_running = False
         self._delete_search = None
+        self._bridge.fill_updated.connect(self._on_fill_updated)
+        self._bridge.fill_progress.connect(self._on_fill_progress)
+        self._bridge.fill_done.connect(self._on_fill_done)
         self._bridge.delete_progress.connect(self._on_delete_progress)
         self._bridge.delete_planned.connect(self._on_delete_planned)
         self._bridge.delete_done.connect(self._on_delete_done)
@@ -1563,6 +1575,7 @@ class MainWindow(RecordActions, DeleteActions, OnlineActions, DatabaseActions, H
         if self._sync_server:
             self._sync_server.stop()
         self.hub.remove_output(self._qso_callback)
+        self._stop_filling()
         for source in self.sources:
             source.stop()
         self.hub.stop()

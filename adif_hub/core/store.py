@@ -581,6 +581,27 @@ class QsoStore(StoreMaintenance):
             row.update(changes)
             return _row_to_qso(row)
 
+    def fill_empty(self, db_id: int, fields: dict[str, str]) -> QSO | None:
+        """Write *fields* where the record with *db_id* has nothing.
+
+        Returns the updated record, or None if it is gone or lacks nothing.
+        """
+        unknown = [k for k in fields if k not in _QSO_FIELDS]
+        if unknown:
+            raise ValueError(f"unknown QSO fields: {unknown}")
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM qsos WHERE id=?", (db_id,)).fetchone()
+            if row is None:
+                return None
+            row = dict(row)
+            changes = {k: v for k, v in fields.items() if v and not row.get(k)}
+            if not changes:
+                return None
+            self._write_columns(db_id, changes)
+            row.update(changes)
+            return _row_to_qso(row)
+
     def upgrade_status(self, qso: QSO) -> QSO | None:
         """Take over "sent" and "confirmed" that *qso* reports for its record.
 
