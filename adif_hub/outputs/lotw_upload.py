@@ -28,12 +28,14 @@ import sys
 import tempfile
 import threading
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from ..core.adif_parser import AdifWriter
 from ..core.hub import AdifHub, SourceStatus
 from ..core.qso import QSO
-from .base import RETRY_INTERVAL_S, UploadOutput
+from ..core.station import Site, describe, select_site
+from .base import REJECTED, RETRY_INTERVAL_S, UploadOutput
 
 log = logging.getLogger(__name__)
 
@@ -68,6 +70,30 @@ def _default_tqsl_path() -> str:
     return "tqsl"           # Linux/macOS: expected on PATH
 
 
+def _station_data_path() -> Path:
+    """The file in which TQSL keeps its station locations."""
+    if os.environ.get("TQSLDIR"):
+        return Path(os.environ["TQSLDIR"]) / "station_data"
+    if sys.platform == "win32":
+        return Path(os.environ.get("APPDATA", "")) / "TrustedQSL" / "station_data"
+    return Path.home() / ".tqsl" / "station_data"
+
+
+def _station_locations(path: Path) -> list[Site]:
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError) as exc:
+        log.warning("TQSL station locations not readable: %s", exc)
+        return []
+    sites = []
+    for entry in root.iter("StationData"):
+        call = (entry.findtext("CALL") or "").strip()
+        sites.append(Site(entry.get("name", ""),
+                          "" if call.upper() in ("NONE", "[NONE]") else call,
+                          (entry.findtext("GRIDSQUARE") or "").strip()))
+    return sites
+
+
 # Hard upper-bound for a single tqsl run.  Most uploads finish in < 10 s;
 # 120 s leaves ample headroom for slow LoTW servers without blocking forever.
 _TQSL_TIMEOUT = 120
@@ -91,6 +117,7 @@ class LotwUploadOutput(UploadOutput):
         self.batch_size = batch_size
         self.batch_timeout = batch_timeout_s
         self._passphrase = passphrase
+        self.station_data = _station_data_path()
         self._uploaded = 0
         # Sticky flag set when tqsl reports an unrecoverable config error
         # (e.g. station_location not defined).  Further QSOs are rejected
@@ -157,10 +184,31 @@ class LotwUploadOutput(UploadOutput):
                     continue
             batch = [item for item in batch if not self._blocked(item)]
             if self._enabled and batch:
-                done = self._upload(batch)
-                for item in batch:
-                    self._done(item) if done else self._failed(item)
+                groups, unplaced = self._by_location(batch)
+                for item, reason in unplaced:
+                    self._set_error(reason)
+                    self._failed(item)
+                for location, items in groups.items():
+                    done = self._upload(items, location)
+                    for item in items:
+                        self._done(item) if done else self._failed(item)
             batch = []
+
+    def _by_location(self, qsos: list[QSO]):
+        """({station location: QSOs}, [(QSO without a location, reason)])"""
+        sites = _station_locations(self.station_data)   # may just have changed
+        groups: dict[str, list[QSO]] = {}
+        unplaced: list[tuple[QSO, str]] = []
+        for qso in qsos:
+            location = select_site(qso, sites, self.station_location)
+            if location is None:
+                reason = (f"{REJECTED}Kein TQSL-Standort für {describe(qso)} — "
+                          "in TQSL anlegen, dann erneut versuchen")
+                log.warning("LoTW upload: %s — %s", qso.call, reason)
+                unplaced.append((qso, reason))
+            else:
+                groups.setdefault(location, []).append(qso)
+        return groups, unplaced
 
     def upload_now(self, qsos: list[QSO], on_done=None) -> None:
         """Upload *qsos* on request (GUI), all in one tqsl run.
@@ -169,25 +217,38 @@ class LotwUploadOutput(UploadOutput):
         *on_done(ok, message)* is called from the upload thread.
         """
         def _work() -> None:
-            ok = self._upload(qsos)
-            if ok:
-                for qso in qsos:
-                    self._pending.remove(self.output_id, qso)
+            groups, unplaced = self._by_location(qsos)
+            ok = not unplaced
+            messages = []
+            for location, items in groups.items():
+                if self._upload(items, location):
+                    for qso in items:
+                        self._pending.remove(self.output_id, qso)
+                else:
+                    ok = False
+                messages.append(self._last_message)
+            for qso, reason in unplaced:    # show up under "Wartende Uploads"
+                self._pending.add(self.output_id, qso)
+                self._set_error(reason)
+                self._pending.set_error(self.output_id, qso, reason)
+            if unplaced:
+                messages.append(f"{len(unplaced)} QSO(s) nicht gesendet. "
+                                + unplaced[0][1].removeprefix(REJECTED))
             if on_done:
-                on_done(ok, self._last_message)
+                on_done(ok, "\n".join(messages))
 
         threading.Thread(target=_work, name="lotw-manual", daemon=True).start()
 
-    def _upload(self, qsos: list[QSO]) -> bool:
+    def _upload(self, qsos: list[QSO], location: str) -> bool:
         """Sign and upload *qsos*; True once LoTW has dealt with them."""
         with self._tqsl_lock:
             self._last_message = ""
-            done = self._run_tqsl(qsos)
+            done = self._run_tqsl(qsos, location)
             if not done:
                 self._last_message = self.hub.get_output_status(self.output_id)[1]
             return done
 
-    def _run_tqsl(self, qsos: list[QSO]) -> bool:
+    def _run_tqsl(self, qsos: list[QSO], location: str) -> bool:
         log.info("LoTW upload: %d QSO(s)", len(qsos))
         self._set_status(SourceStatus.CONNECTING,
                          f"Lade {len(qsos)} QSO(s) hoch…")
@@ -205,7 +266,7 @@ class LotwUploadOutput(UploadOutput):
                 "-x",           # batch / no GUI dialogs
                 "-u",           # upload (without it tqsl only signs)
                 "-a", "compliant",   # skip duplicates / out-of-range QSOs
-                "-l", self.station_location,
+                "-l", location,
                 "-d",
                 tmp_path,
             ]

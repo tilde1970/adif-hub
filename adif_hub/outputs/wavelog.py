@@ -36,7 +36,8 @@ from ..core.hub import AdifHub, SourceStatus
 from ..core.adif_modes import tracking_mode
 from ..core.qso import QSO
 from ..core.merge_rules import _source_tier
-from .base import BaseOutput
+from ..core.station import Site, describe, select_site
+from .base import REJECTED, BaseOutput
 
 log = logging.getLogger(__name__)
 
@@ -136,6 +137,7 @@ class WavelogOutput(BaseOutput):
         self._track_lock = threading.Lock()
         self._track_conn = self._open_tracking_db()
         self._queued: set[str] = set()
+        self._sites: list[Site] = []   # station profiles of the account
         self._sync_scheduled = False   # becomes True once on_loading_complete is registered
 
         self._set_status(SourceStatus.ACTIVE,
@@ -216,6 +218,41 @@ class WavelogOutput(BaseOutput):
             self._track_conn.execute(
                 "INSERT OR IGNORE INTO meta VALUES ('baseline')")
             self._track_conn.commit()
+
+    # ------------------------------------------------------------------
+    # Station profiles
+    # ------------------------------------------------------------------
+
+    def _fetch_sites(self) -> list[Site]:
+        url = f"{self.base_url}/index.php/api/station_info/{self.api_key}"
+        try:
+            with urllib.request.urlopen(
+                    url, timeout=self.timeout,
+                    context=_make_ssl_context(self.verify_ssl)) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            return [Site(str(p["station_id"]),
+                         p.get("station_callsign") or "",
+                         p.get("station_gridsquare") or "") for p in data]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            log.warning("Wavelog station profiles not readable: %s",
+                        str(exc).replace(self.api_key or "\0", "***"))
+            return []
+
+    def _station_for(self, qso: QSO) -> str | None:
+        """Station profile for *qso*, None if the account has no fitting one."""
+        configured = str(self.station_profile_id)
+        fetched = not self._sites
+        if fetched:
+            self._sites = self._fetch_sites()
+        station = select_site(qso, self._sites, configured)
+        if station is None and not fetched:
+            self._sites = self._fetch_sites()     # a profile may be new
+            station = select_site(qso, self._sites, configured)
+        return station
+
+    def retry(self, keys: set[str] | None = None) -> None:
+        self._sites = []            # the user may have edited the profiles
+        super().retry(keys)
 
     # ------------------------------------------------------------------
     # Properties / label
@@ -395,9 +432,18 @@ class WavelogOutput(BaseOutput):
                 continue   # dropped — queue was drained but race; discard
             if self._blocked(qso):
                 continue
+            station = self._station_for(qso)
+            if station is None:
+                reason = (f"{REJECTED}Kein Wavelog-Stationsprofil für "
+                          f"{describe(qso)} — in Wavelog anlegen, dann erneut "
+                          "versuchen")
+                log.warning("Wavelog: %s — %s", qso.call, reason)
+                self._set_error(reason)
+                self._note_failure(qso)
+                continue
             retries = 0
             while True:
-                result = self._post(qso)
+                result = self._post(qso, station)
                 if result == "rate_limited":
                     # _post already slept; retry the same QSO
                     continue
@@ -430,7 +476,7 @@ class WavelogOutput(BaseOutput):
                 time.sleep(current_delay)
                 break
 
-    def _post(self, qso: QSO) -> str:
+    def _post(self, qso: QSO, station: str) -> str:
         """Try to upload one QSO.  Returns 'ok', 'duplicate', 'rate_limited', or 'error'."""
         self._set_status(SourceStatus.CONNECTING, "Sende…")
         # Strip internal tracking fields and non-standard extras before
@@ -449,7 +495,7 @@ class WavelogOutput(BaseOutput):
         self._last_adif = adif_string   # kept for error reporting
         payload = json.dumps({
             "key": self.api_key,
-            "station_profile_id": str(self.station_profile_id),
+            "station_profile_id": station,
             "type": "adif",
             "string": adif_string,
         }).encode("utf-8")

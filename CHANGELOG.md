@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.37 — 2027-01-02
+
+### Fixes
+- Portabel-QSOs werden nicht mehr unter dem Heimatstandort zu LoTW oder Wavelog hochgeladen. Der Hub wählt den TQSL-Standort bzw. das Wavelog-Stationsprofil passend zu Rufzeichen und Locator des QSOs.
+
+### Achtung
+- Gibt es keinen passenden Standort, wird das QSO nicht gesendet und steht unter **Werkzeuge → Wartende Uploads**. Das gilt auch bei abweichendem Locator ohne `/P`.
+
 ## v0.9.36 — 2027-01-01
 
 ### Neu

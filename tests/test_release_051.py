@@ -136,7 +136,7 @@ def test_lotw_really_uploads(hub, monkeypatch, rc, done):
 
     monkeypatch.setattr(lotw_upload.subprocess, "Popen", FakeProc)
     out = lotw_upload.LotwUploadOutput(hub, station_location="Home")
-    assert out._upload([_qso()]) is done
+    assert out._upload([_qso()], "Home") is done
     assert "-u" in calls[0]
     assert calls[0][calls[0].index("-a") + 1] == "compliant"
 

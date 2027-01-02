@@ -483,6 +483,8 @@ Beim Start liest ADIF Hub die lokalen Logs vollständig ein und ergänzt fehlend
 
 **LoTW nachholen:** QSOs markieren, Rechtsklick → *Zu LoTW hochladen*. Bereits als gesendet markierte werden übersprungen, Duplikate erkennt LoTW selbst.
 
+**Portabelbetrieb (LoTW und Wavelog):** Zu jedem QSO wählt der Hub den TQSL-Standort bzw. das Wavelog-Stationsprofil, dessen Rufzeichen und Locator zu `STATION_CALLSIGN` und `MY_GRIDSQUARE` des QSOs passen; der eingestellte hat Vorrang. Gibt es keinen passenden (z. B. `DL4ABC/P` oder ein anderer Locator), wird das QSO nicht gesendet und steht unter *Werkzeuge → Wartende Uploads*. Dann den Standort in TQSL (für ein `/P`-Rufzeichen mit eigenem Zertifikat) bzw. das Profil in Wavelog anlegen und *Erneut versuchen* wählen.
+
 Fehlgeschlagene LoTW-, QRZ.com- und HamQTH-Uploads bleiben gespeichert und werden später wiederholt.
 
 ---
