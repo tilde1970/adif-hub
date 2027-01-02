@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import html
 import logging
+from functools import partial
 import re
 import threading
 import time as _time
@@ -125,10 +126,10 @@ class QrzLogbookSource(BaseSource):
         except Exception:
             pass
 
-    def _save_state(self) -> None:
+    def _save_state(self, logid: int) -> None:
         try:
             self._state_path.parent.mkdir(parents=True, exist_ok=True)
-            self._state_path.write_text(str(self._last_logid))
+            self._state_path.write_text(str(logid))
         except Exception as exc:
             log.warning("QRZ.com: state save failed: %s", exc)
 
@@ -222,7 +223,7 @@ class QrzLogbookSource(BaseSource):
             total += n
             if new_cursor > self._last_logid:
                 self._last_logid = new_cursor
-                self._save_state()
+                self.hub.after_stored(partial(self._save_state, new_cursor))
             if n < _MAX_PER_PAGE:
                 break   # last page
             if new_cursor <= cursor:

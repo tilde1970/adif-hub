@@ -110,6 +110,7 @@ class AdifHub:
         # Per-tier tracking: each tier fires on_tier_complete() once all its
         # sources have called end_loading().  Tier 2 sources wait for tier 1
         # and tier 3 sources wait for all via on_loading_complete().
+        self._lost = False      # a QSO could not be stored, see after_stored()
         self._tier_loading: dict[int, set[str]] = {}
         self._tier_complete_cbs: dict[int, list[Callable[[], None]]] = {}
 
@@ -319,6 +320,8 @@ class AdifHub:
             try:
                 self._process(item)
             except Exception:
+                if isinstance(item, QSO):
+                    self._lost = True   # no read position may move past it
                 log.exception("Hub worker: error processing %r", item)
 
     def _process(self, item) -> None:
@@ -414,6 +417,24 @@ class AdifHub:
         probe = copy.copy(qso)
         _normalize_mode(probe)
         return "deleted" if self.store.is_deleted(probe) else "ok"
+
+    def after_stored(self, save: Callable[[], None]) -> None:
+        """Run *save* once everything posted before it is in the database.
+
+        For a source's read position: saved too early, a crash or a failed
+        write would leave QSOs behind that are never fetched again.
+        """
+        def _save() -> None:
+            if self._lost:
+                log.warning("Lesestand nicht gespeichert, weil ein QSO nicht "
+                            "gespeichert werden konnte")
+            else:
+                save()
+
+        if self._running:
+            self._queue.put(functools.partial(_save))
+        elif not self._stopping:
+            _save()
 
     def history_read(self, source: str) -> None:
         """A local log was read completely.

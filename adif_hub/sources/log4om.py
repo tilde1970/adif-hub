@@ -126,6 +126,21 @@ _LOG4OM_RENAME: dict[str, str] = {
 _SKIP_COLS = frozenset({"id", "fields"})
 
 
+# Log4OM fills untouched number columns with 0.  Where 0 cannot be a real
+# value it means "empty"; antenna azimuth or K index 0 are real and stay.
+_ZERO_IS_EMPTY = frozenset({
+    "cqz", "ituz", "my_cq_zone", "my_itu_zone", "dxcc", "my_dxcc",
+    "freq", "freq_rx", "tx_pwr", "rx_pwr", "distance", "age", "srx", "stx",
+})
+
+
+def _is_zero(value) -> bool:
+    try:
+        return float(value) == 0
+    except (ValueError, TypeError):
+        return False
+
+
 def _detect_log_table(conn: sqlite3.Connection) -> str | None:
     """Return the first table that looks like a QSO log table."""
     tables = [
@@ -238,6 +253,8 @@ def _row_to_qso(row: sqlite3.Row, col_map: dict[str, str]) -> QSO:
 
         qso_field = col_map.get(col_lower)
         if qso_field is None:
+            continue
+        if qso_field in _ZERO_IS_EMPTY and _is_zero(raw_val):
             continue
 
         val = str(raw_val)

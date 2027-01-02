@@ -41,6 +41,9 @@ class _FakeHub:
     def post(self, qso) -> None:
         self.posted.append(qso)
 
+    def after_stored(self, save) -> None:
+        save()
+
     def set_source_status(self, *_a, **_kw) -> None:
         pass
 
@@ -130,7 +133,7 @@ class TestWavelogSource:
 
     def test_state_round_trips(self, source):
         source._last_fetchid = 123
-        source._save_state()
+        source._save_state(source._last_fetchid)
         source._last_fetchid = 0
         source._load_state()
         assert source._last_fetchid == 123

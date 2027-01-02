@@ -99,11 +99,11 @@ def _load_since(state_file: Path) -> str:
         return _EPOCH_DATE
 
 
-def _save_since(state_file: Path) -> None:
-    """Persist today's UTC date as the new since-date."""
+def _save_since(state_file: Path, day: str) -> None:
+    """Persist *day* (the UTC date of the fetch) as the new since-date."""
     try:
         state_file.parent.mkdir(parents=True, exist_ok=True)
-        state_file.write_text(datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+        state_file.write_text(day)
     except OSError:
         log.warning("Could not save state file %s", state_file)
 
@@ -130,9 +130,16 @@ class _ConfirmationSource(BaseSource):
         return (_EPOCH_DATE if full else _load_since(self._state_file)), full
 
     def _fetch_done(self, full: bool) -> None:
-        _save_since(self._state_file)
-        if full:
-            _save_poll_time(self._full_file)
+        """Remember the fetch once its QSOs are stored."""
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+        def save() -> None:
+            _save_since(self._state_file, today)
+            if full:
+                _save_poll_time(self._full_file)
+            _save_poll_time(self._poll_file)
+
+        self.hub.after_stored(save)
 
 
 class LotwSource(_ConfirmationSource):
@@ -227,7 +234,6 @@ class LotwSource(_ConfirmationSource):
                 count += 1
             log.info("LoTW: %d QSLs abgerufen (seit %s)", count, since)
             self._fetch_done(full)
-            _save_poll_time(self._poll_file)
             self._set_active()
         except Exception as exc:
             log.exception("LoTW fetch error")
@@ -380,7 +386,6 @@ class EqslSource(_ConfirmationSource):
             log.info("eQSL: %d QSL(s) abgerufen, %d ohne lokales QSO übersprungen (seit %s)",
                      count, skipped, since)
             self._fetch_done(full)
-            _save_poll_time(self._poll_file)
             self._set_active()
         except Exception as exc:
             log.exception("eQSL fetch error")

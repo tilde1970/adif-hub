@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+from functools import partial
 import ssl
 import threading
 import time as _time
@@ -121,10 +122,10 @@ class WavelogSource(BaseSource):
         except Exception:
             pass
 
-    def _save_state(self) -> None:
+    def _save_state(self, fetchid: int) -> None:
         try:
             self._state_path.parent.mkdir(parents=True, exist_ok=True)
-            self._state_path.write_text(str(self._last_fetchid))
+            self._state_path.write_text(str(fetchid))
         except Exception as exc:
             log.warning("Wavelog source: state save failed: %s", exc)
 
@@ -203,7 +204,7 @@ class WavelogSource(BaseSource):
             total += n
             if new_cursor > self._last_fetchid:
                 self._last_fetchid = new_cursor
-                self._save_state()
+                self.hub.after_stored(partial(self._save_state, new_cursor))
             if n == 0 or new_cursor <= cursor:
                 break   # nothing new / cursor didn't advance → done
             cursor = new_cursor

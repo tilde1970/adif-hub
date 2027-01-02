@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.9.47 — 2027-01-02
+
+### Fixes
+- LoTW, eQSL, QRZ.com und Wavelog merken sich den Lesestand erst, wenn die abgerufenen QSOs gespeichert sind; bisher konnten bei einem Absturz oder Schreibfehler QSOs dauerhaft fehlen.
+- Log4OM: Eine `0` in Feldern wie CQ-/ITU-Zone, DXCC, Frequenz oder Leistung wird nicht mehr als Wert übernommen.
+
 ## v0.9.46 — 2027-01-02
 
 ### Neu

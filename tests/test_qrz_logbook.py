@@ -34,6 +34,9 @@ class _Hub:
     def post(self, qso):
         self.qsos.append(qso)
 
+    def after_stored(self, save):
+        save()
+
 
 def test_qrz_response_is_parsed(monkeypatch):
     monkeypatch.setattr(qrz_logbook.urllib.request, "urlopen",

@@ -59,3 +59,17 @@ def test_history_and_live(tmp_path):
     finally:
         source.stop()
         hub.stop()
+
+
+def test_zero_defaults_are_empty():
+    from adif_hub.sources.log4om import _row_to_qso
+
+    columns = {"callsign": "call", "cqzone": "cqz", "dxcc": "dxcc",
+               "freq": "freq", "k_index": "k_index"}
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    row = conn.execute("SELECT 'K1ABC' callsign, 0 cqzone, '0' dxcc, 0.0 freq,"
+                       " 0 k_index").fetchone()
+    qso = _row_to_qso(row, columns)
+    assert not qso.cqz and not qso.dxcc and not qso.freq
+    assert str(qso.k_index or qso.extra.get("k_index")) == "0"
