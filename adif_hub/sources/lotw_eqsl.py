@@ -4,8 +4,9 @@ LoTW:  HTTPS query to lotw.arrl.org/lotwuser/lotwreport.adi
 eQSL:  HTTPS query to www.eqsl.cc/qslcard/DownloadInBox.cfm
 
 The date of the last successful fetch is persisted so that each poll
-only requests QSLs confirmed since the previous run, rather than
-re-downloading the full history every time.
+only requests QSLs confirmed since the previous run.  Once a week, on the
+first run and on request (↻) everything since 1970 is fetched, which closes
+whatever gap an earlier fetch left.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
@@ -85,15 +86,17 @@ def _extract_eqsl_message(html: str) -> str | None:
     return re.sub(r"\s+", " ", text).strip() or None
 
 
-def _load_since(state_file: Path, fallback_days: int) -> str:
-    """Return the saved since-date, or today minus fallback_days on first run."""
+_EPOCH_DATE = "1970-01-01"
+_FULL_INTERVAL_H = 7 * 24
+_ADIF_HEADER_END = re.compile(r"<eoh>", re.IGNORECASE)
+
+
+def _load_since(state_file: Path) -> str:
+    """Return the saved since-date, or the very beginning on first run."""
     try:
-        text = state_file.read_text().strip()
-        if text:
-            return text
+        return state_file.read_text().strip() or _EPOCH_DATE
     except OSError:
-        pass
-    return (datetime.now(timezone.utc) - timedelta(days=fallback_days)).strftime("%Y-%m-%d")
+        return _EPOCH_DATE
 
 
 def _save_since(state_file: Path) -> None:
@@ -105,26 +108,50 @@ def _save_since(state_file: Path) -> None:
         log.warning("Could not save state file %s", state_file)
 
 
-class LotwSource(BaseSource):
-    """Periodically fetches confirmed QSLs from LoTW."""
+class _ConfirmationSource(BaseSource):
+    """Decides between "only what is new" and "everything"."""
 
     remote = True
+    _force_full = False
+    _state_file: Path
+    _full_file: Path        # Unix time of the last complete fetch
+
+    def fetch_now(self) -> None:
+        """↻: fetch everything, now."""
+        if self._active:
+            self._force_full = True
+        super().fetch_now()
+
+    def _begin_fetch(self) -> tuple[str, bool]:
+        """(since-date, is it a complete fetch)"""
+        full = (self._force_full
+                or _poll_wait_seconds(self._full_file, _FULL_INTERVAL_H) == 0)
+        self._force_full = False
+        return (_EPOCH_DATE if full else _load_since(self._state_file)), full
+
+    def _fetch_done(self, full: bool) -> None:
+        _save_since(self._state_file)
+        if full:
+            _save_poll_time(self._full_file)
+
+
+class LotwSource(_ConfirmationSource):
+    """Periodically fetches confirmed QSLs from LoTW."""
 
     def __init__(self, hub: AdifHub,
                  username: str,
                  password: str,
                  qso_query: bool = True,
                  qsl_only: bool = True,
-                 since_days: int = 30,
                  poll_hours: float = 6.0) -> None:
         super().__init__(hub, "lotw")
         self.username = username
         self.password = password
         self.qso_query = qso_query
         self.qsl_only = qsl_only
-        self.since_days = since_days
         self.poll_hours = poll_hours
         self._state_file = _STATE_DIR / "lotw_since.txt"
+        self._full_file = _STATE_DIR / "lotw_last_full.txt"
         self._poll_file = _STATE_DIR / "lotw_last_poll.txt"
         self._thread: threading.Thread | None = None
 
@@ -159,7 +186,7 @@ class LotwSource(BaseSource):
 
     def _fetch(self) -> None:
         self._set_status(SourceStatus.CONNECTING, "Rufe ab…")
-        since = _load_since(self._state_file, self.since_days)
+        since, full = self._begin_fetch()
         params = {
             "login": self.username,
             "password": self.password,
@@ -171,8 +198,15 @@ class LotwSource(BaseSource):
         }
         url = _LOTW_URL + "?" + urllib.parse.urlencode(params)
         try:
-            with urllib.request.urlopen(url, timeout=180) as resp:
+            with urllib.request.urlopen(url, timeout=600 if full else 180) as resp:
                 data = resp.read().decode("utf-8", errors="replace")
+            # a wrong password or a disturbance is answered with an HTML page
+            if not _ADIF_HEADER_END.search(data):
+                log.warning("LoTW: keine ADIF-Antwort: %s",
+                            data.strip()[:300].replace("\n", " "))
+                self._set_error("LoTW liefert keine Daten – Benutzername und "
+                                "Passwort prüfen")
+                return
             count = 0
             for qso in AdifParser.stream_string(data, source="LoTW"):
                 if not qso.call:
@@ -192,7 +226,7 @@ class LotwSource(BaseSource):
                 self.hub.post(qso)
                 count += 1
             log.info("LoTW: %d QSLs abgerufen (seit %s)", count, since)
-            _save_since(self._state_file)
+            self._fetch_done(full)
             _save_poll_time(self._poll_file)
             self._set_active()
         except Exception as exc:
@@ -221,22 +255,19 @@ def _eqsl_confirmation(qso: QSO, known: QSO) -> QSO:
     )
 
 
-class EqslSource(BaseSource):
+class EqslSource(_ConfirmationSource):
     """Periodically fetches incoming QSLs from eQSL.cc."""
-
-    remote = True
 
     def __init__(self, hub: AdifHub,
                  username: str,
                  password: str,
-                 since_days: int = 30,
                  poll_hours: float = 6.0) -> None:
         super().__init__(hub, "eqsl")
         self.username = username
         self.password = password
-        self.since_days = since_days
         self.poll_hours = poll_hours
         self._state_file = _STATE_DIR / "eqsl_since.txt"
+        self._full_file = _STATE_DIR / "eqsl_last_full.txt"
         self._poll_file = _STATE_DIR / "eqsl_last_poll.txt"
         self._thread: threading.Thread | None = None
 
@@ -271,7 +302,7 @@ class EqslSource(BaseSource):
 
     def _fetch(self) -> None:
         self._set_status(SourceStatus.CONNECTING, "Rufe ab…")
-        since = _load_since(self._state_file, self.since_days)
+        since, full = self._begin_fetch()
         params = {
             "UserName": self.username,
             "Password": self.password,
@@ -285,7 +316,7 @@ class EqslSource(BaseSource):
         })
         log.debug("eQSL: GET %s", safe_url)
         try:
-            with urllib.request.urlopen(url, timeout=30) as resp:
+            with urllib.request.urlopen(url, timeout=180 if full else 30) as resp:
                 data = resp.read().decode("utf-8", errors="replace")
 
             stripped = data.strip()
@@ -298,7 +329,8 @@ class EqslSource(BaseSource):
                 adif_url = _extract_adi_link(stripped, base_url=url)
                 if adif_url:
                     log.debug("eQSL: HTML index detected, following ADI link: %s", adif_url)
-                    with urllib.request.urlopen(adif_url, timeout=60) as resp2:
+                    with urllib.request.urlopen(
+                            adif_url, timeout=600 if full else 60) as resp2:
                         data = resp2.read().decode("utf-8", errors="replace")
                     stripped = data.strip()
                 else:
@@ -318,6 +350,12 @@ class EqslSource(BaseSource):
             if first_line.lower().startswith("error"):
                 log.warning("eQSL: Server returned error: %s", first_line)
                 self._set_error(first_line)
+                return
+
+            if not _ADIF_HEADER_END.search(data):
+                log.warning("eQSL: keine ADIF-Antwort: %s",
+                            stripped[:300].replace("\n", " "))
+                self._set_error("eQSL liefert keine Daten")
                 return
 
             count = 0
@@ -341,7 +379,7 @@ class EqslSource(BaseSource):
 
             log.info("eQSL: %d QSL(s) abgerufen, %d ohne lokales QSO übersprungen (seit %s)",
                      count, skipped, since)
-            _save_since(self._state_file)
+            self._fetch_done(full)
             _save_poll_time(self._poll_file)
             self._set_active()
         except Exception as exc:

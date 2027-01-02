@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.9.41 — 2027-01-02
+
+### Fixes
+- Will tqsl ein QSO nicht signieren, verschwindet es nicht mehr still aus der LoTW-Warteschlange. Es bleibt mit der Begründung unter **Werkzeuge → Wartende Uploads**.
+- Antwortet LoTW oder eQSL beim Abruf mit einer Fehlerseite, bleibt das Abrufdatum stehen.
+
+### Neu
+- LoTW und eQSL holen beim ersten Mal, einmal pro Woche und mit **↻** alle Bestätigungen seit 1970.
+
+### Achtung
+- Der erste Abruf nach dem Update kann einige Minuten dauern. Ältere LoTW-Bestätigungen ohne QSO im Log erscheinen als neue Zeilen.
+- Die Einstellung „Abrufen seit: … Tage“ entfällt.
+
 ## v0.9.40 — 2027-01-02
 
 ### Fixes

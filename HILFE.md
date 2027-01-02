@@ -409,7 +409,7 @@ Weist eQSL die Anmeldung ab, wird nichts mehr gesendet, bis Passwort geändert o
 
 ### Wartende Uploads
 
-**Werkzeuge → Wartende Uploads** zeigt, was noch nicht übertragen wurde, mit dem Grund. *Erneut versuchen* gilt für die markierten Zeilen, ohne Markierung für alle. LoTW, QRZ.com, HamQTH und eQSL merken sich offene Uploads über den Neustart hinaus; bei Wavelog und HRDLog erscheinen nur Fehlschläge seit dem Programmstart. Lehnt eQSL, QRZ.com oder HamQTH ein QSO ab, bleibt es mit dem Grund („Abgelehnt: …“) in der Liste und wird erst auf *Erneut versuchen* wieder gesendet. Bei den übrigen Diensten erscheinen endgültig abgelehnte QSOs unter Umständen nicht.
+**Werkzeuge → Wartende Uploads** zeigt, was noch nicht übertragen wurde, mit dem Grund. *Erneut versuchen* gilt für die markierten Zeilen, ohne Markierung für alle. LoTW, QRZ.com, HamQTH und eQSL merken sich offene Uploads über den Neustart hinaus; bei Wavelog und HRDLog erscheinen nur Fehlschläge seit dem Programmstart. Lehnt eQSL, QRZ.com oder HamQTH ein QSO ab oder will tqsl es nicht signieren (etwa weil Locator oder Datum nicht zum Zertifikat oder Standort passen), bleibt es mit dem Grund („Abgelehnt: …“) in der Liste und wird erst auf *Erneut versuchen* wieder gesendet. Bei den übrigen Diensten erscheinen endgültig abgelehnte QSOs unter Umständen nicht.
 
 ### Sicherung und Neuaufbau
 
@@ -506,6 +506,7 @@ Fehlgeschlagene LoTW-, QRZ.com- und HamQTH-Uploads bleiben gespeichert und werde
 | eQSL State | `~/.local/share/adif_hub/eqsl_since.txt` |
 | LoTW Poll-Zeit | `~/.local/share/adif_hub/lotw_last_poll.txt` |
 | eQSL Poll-Zeit | `~/.local/share/adif_hub/eqsl_last_poll.txt` |
+| Letzter vollständiger Abruf | `~/.local/share/adif_hub/lotw_last_full.txt`, `eqsl_last_full.txt` |
 | Sync-Schlüssel | `~/.config/adif_hub/sync_key.txt` |
 
 ### Windows
@@ -531,6 +532,10 @@ rm ~/.config/adif_hub/config.yaml
 2. Sicherstellen, dass ADIF Hub **vor** dem Loggen in WSJT-X läuft
 3. WSJT-X Quelle im Panel muss aktiviert sein (grüner Punkt oder eingeschaltete Schaltfläche)
 4. Log-Viewer öffnen (`Strg+L`) — eventuelle Fehler erscheinen in Rot
+
+### Was holen LoTW und eQSL ab?
+
+Im eingestellten Abstand nur die seit dem letzten Abruf neu bestätigten QSOs, auch zu alten Kontakten. Beim ersten Mal, dann einmal pro Woche und mit **↻** in der Seitenleiste alle Bestätigungen seit 1970; das kann einige Minuten dauern.
 
 ### LoTW / eQSL-Abruf schlägt fehl
 

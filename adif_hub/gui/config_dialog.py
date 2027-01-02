@@ -191,7 +191,6 @@ class ConfigDialog(ConfigPages, QDialog):
         self._lotw_enabled.setChecked(lt.get("enabled", False))
         self._set(self._lotw_user, lt.get("username"))
         self._set(self._lotw_pass, lt.get("password"))
-        self._lotw_days.setValue(lt.get("since_days", 30))
         self._lotw_hours.setValue(lt.get("poll_hours", 6.0))
 
         # eQSL
@@ -199,7 +198,6 @@ class ConfigDialog(ConfigPages, QDialog):
         self._eqsl_enabled.setChecked(eq.get("enabled", False))
         self._set(self._eqsl_user, eq.get("username"))
         self._set(self._eqsl_pass, eq.get("password"))
-        self._eqsl_days.setValue(eq.get("since_days", 30))
         self._eqsl_hours.setValue(eq.get("poll_hours", 6.0))
 
         # Log4OM
@@ -377,14 +375,12 @@ class ConfigDialog(ConfigPages, QDialog):
                 "enabled":    self._lotw_enabled.isChecked(),
                 "username":   self._lotw_user.text(),
                 "password":   self._lotw_pass.text(),
-                "since_days": self._lotw_days.value(),
                 "poll_hours": self._lotw_hours.value(),
             },
             "eqsl": {
                 "enabled":    self._eqsl_enabled.isChecked(),
                 "username":   self._eqsl_user.text(),
                 "password":   self._eqsl_pass.text(),
-                "since_days": self._eqsl_days.value(),
                 "poll_hours": self._eqsl_hours.value(),
             },
             "log4om": {

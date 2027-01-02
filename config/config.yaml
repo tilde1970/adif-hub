@@ -49,14 +49,12 @@ sources:
     username: ""
     password: ""
     qsl_only: true
-    since_days: 30
     poll_hours: 6.0
 
   eqsl:
     enabled: false
     username: ""
     password: ""
-    since_days: 30
     poll_hours: 6.0
 
   qrz_logbook:

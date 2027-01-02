@@ -105,7 +105,6 @@ def build_sources(cfg: dict, hub: AdifHub) -> list:
                                   username=lt.get("username", ""),
                                   password=lt.get("password", ""),
                                   qsl_only=lt.get("qsl_only", True),
-                                  since_days=lt.get("since_days", 30),
                                   poll_hours=lt.get("poll_hours", 6.0)))
 
     eq = src.get("eqsl", {})
@@ -113,7 +112,6 @@ def build_sources(cfg: dict, hub: AdifHub) -> list:
         sources.append(EqslSource(hub,
                                   username=eq.get("username", ""),
                                   password=eq.get("password", ""),
-                                  since_days=eq.get("since_days", 30),
                                   poll_hours=eq.get("poll_hours", 6.0)))
 
     qrz_lb = src.get("qrz_logbook", {})

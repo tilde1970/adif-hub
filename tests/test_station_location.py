@@ -50,7 +50,7 @@ def test_lotw_uses_matching_location_or_holds(tmp_path):
                            batch_timeout_s=0.05)
     out.station_data = data
     sent = []
-    out._run_tqsl = lambda qsos, loc: sent.append((loc, qsos[0].call)) or True
+    out._run_tqsl = lambda qsos, loc: sent.append((loc, qsos[0].call)) or (0, "", 0)
 
     out.handle(_qso("DL1AAA"))
     out.handle(_qso("DL2BBB", "DL4YM/P", "JO33AA"))
@@ -64,7 +64,7 @@ def test_lotw_uses_matching_location_or_holds(tmp_path):
     out.upload_now([_qso("DL4DDD", "DL4YM/P", "JN58AA")],
                    lambda ok, msg: done.append((ok, msg)))
     assert _wait(lambda: done)
-    assert done[0][0] is False and "nicht gesendet" in done[0][1]
+    assert done[0][0] is False and "nicht übertragen" in done[0][1]
     assert len(sent) == 2
 
 

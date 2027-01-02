@@ -14,7 +14,8 @@ def test_lotw_merges_shifted_time_and_is_not_live(tmp_path, monkeypatch, hub):
     hub.store.insert_or_merge(_qso("DL1AAA", _source="QLog"))       # 10:00
     records = (_qso("DL1AAA"), _qso("DL2NEW"))
     records[0].time_on = dt.time(10, 20)
-    body = "".join(AdifWriter.record(q) for q in records).encode()
+    body = (AdifWriter.header()
+            + "".join(AdifWriter.record(q) for q in records)).encode()
     monkeypatch.setattr(lotw_eqsl, "_STATE_DIR", tmp_path)
     monkeypatch.setattr(lotw_eqsl.urllib.request, "urlopen",
                         lambda *a, **kw: io.BytesIO(body))

@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 import os
 import queue
+import re
 import subprocess
 import sys
 import tempfile
@@ -68,6 +69,24 @@ def _default_tqsl_path() -> str:
                 return str(p)
         return "tqsl.exe"   # fallback: hope it's on PATH
     return "tqsl"           # Linux/macOS: expected on PATH
+
+
+# tqsl says this only in its diagnostic file, and there never translated
+_DUPLICATES = re.compile(r"^(?:(\d+) duplicate QSO records|Duplicate QSO record)\s*$",
+                         re.MULTILINE)
+
+
+def _duplicates(trace: str) -> int:
+    return sum(int(m[1] or 1) for m in _DUPLICATES.finditer(trace))
+
+
+def _refusal(stderr: str) -> str:
+    """The line of tqsl's output that says why a record was not signed."""
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    for i, line in enumerate(lines):
+        if line.startswith("<") and i:
+            return lines[i - 1]         # tqsl prints the record below it
+    return lines[0].split(": ", 1)[-1] if lines else "ohne Begründung"
 
 
 def _station_data_path() -> Path:
@@ -189,9 +208,16 @@ class LotwUploadOutput(UploadOutput):
                     self._set_error(reason)
                     self._failed(item)
                 for location, items in groups.items():
-                    done = self._upload(items, location)
+                    ok, refused = self._upload(items, location)
+                    reasons = {id(item): reason for item, reason in refused}
                     for item in items:
-                        self._done(item) if done else self._failed(item)
+                        if not ok:
+                            self._failed(item)
+                        elif id(item) in reasons:
+                            self._set_error(reasons[id(item)])
+                            self._failed(item)
+                        else:
+                            self._done(item)
             batch = []
 
     def _by_location(self, qsos: list[QSO]):
@@ -218,37 +244,79 @@ class LotwUploadOutput(UploadOutput):
         """
         def _work() -> None:
             groups, unplaced = self._by_location(qsos)
-            ok = not unplaced
+            ok = True
             messages = []
             for location, items in groups.items():
-                if self._upload(items, location):
-                    for qso in items:
-                        self._pending.remove(self.output_id, qso)
-                else:
+                sent, refused = self._upload(items, location)
+                if not sent:
                     ok = False
+                else:
+                    kept = {id(qso) for qso, _ in refused}
+                    for qso in items:
+                        if id(qso) not in kept:
+                            self._pending.remove(self.output_id, qso)
+                    unplaced += refused
                 messages.append(self._last_message)
             for qso, reason in unplaced:    # show up under "Wartende Uploads"
                 self._pending.add(self.output_id, qso)
                 self._set_error(reason)
                 self._pending.set_error(self.output_id, qso, reason)
             if unplaced:
-                messages.append(f"{len(unplaced)} QSO(s) nicht gesendet. "
+                ok = False
+                messages.append(f"{len(unplaced)} QSO(s) nicht übertragen. "
                                 + unplaced[0][1].removeprefix(REJECTED))
             if on_done:
                 on_done(ok, "\n".join(messages))
 
         threading.Thread(target=_work, name="lotw-manual", daemon=True).start()
 
-    def _upload(self, qsos: list[QSO], location: str) -> bool:
-        """Sign and upload *qsos*; True once LoTW has dealt with them."""
+    def _upload(self, qsos: list[QSO], location: str
+                ) -> tuple[bool, list[tuple[QSO, str]]]:
+        """Sign and upload *qsos*.
+
+        (False, []) if tqsl failed and all have to be tried again.  Otherwise
+        (True, refused): those with the reason tqsl would not sign them; all
+        others are at LoTW.
+        """
         with self._tqsl_lock:
             self._last_message = ""
-            done = self._run_tqsl(qsos, location)
-            if not done:
+            refused: list[tuple[QSO, str]] = []
+            if not self._send(qsos, location, refused):
                 self._last_message = self.hub.get_output_status(self.output_id)[1]
-            return done
+                return False, []
+            if len(refused) < len(qsos):
+                self._last_message = (
+                    f"{len(qsos) - len(refused)} QSO(s) an LoTW übertragen "
+                    "oder schon früher übertragen.")
+            self._set_status(SourceStatus.ACTIVE, f"{self._uploaded} hochgeladen")
+            return True, refused
 
-    def _run_tqsl(self, qsos: list[QSO], location: str) -> bool:
+    def _send(self, qsos: list[QSO], location: str,
+              refused: list[tuple[QSO, str]]) -> bool:
+        result = self._run_tqsl(qsos, location)
+        if result is None:
+            return False
+        code, stderr, duplicates = result
+        # 8 = nothing, 9 = only a part was uploaded: duplicates, or records
+        # tqsl would not sign.  The exit code does not tell which.
+        if code == 0 or duplicates >= len(qsos):
+            if code == 0:
+                self._uploaded += len(qsos)
+            for qso in qsos:
+                self.hub.post_status(qso, {"lotw_qsl_sent": "Y"})
+            return True
+        if len(qsos) == 1:
+            reason = f"{REJECTED}tqsl: {_refusal(stderr)}"[:200]
+            log.warning("LoTW upload: %s — %s", qsos[0].call, reason)
+            refused.append((qsos[0], reason))
+            return True
+        half = len(qsos) // 2       # narrow down which ones it is
+        return (self._send(qsos[:half], location, refused)
+                and self._send(qsos[half:], location, refused))
+
+    def _run_tqsl(self, qsos: list[QSO], location: str
+                  ) -> tuple[int, str, int] | None:
+        """One tqsl run: (exit code, stderr, duplicates), None if it failed."""
         log.info("LoTW upload: %d QSO(s)", len(qsos))
         self._set_status(SourceStatus.CONNECTING,
                          f"Lade {len(qsos)} QSO(s) hoch…")
@@ -258,6 +326,9 @@ class LotwUploadOutput(UploadOutput):
         ) as tmp:
             tmp.write(adif_text)
             tmp_path = tmp.name
+        # private file: tqsl also notes its command line there
+        handle, trace_path = tempfile.mkstemp(suffix=".log")
+        os.close(handle)
 
         proc = None
         try:
@@ -267,6 +338,7 @@ class LotwUploadOutput(UploadOutput):
                 "-u",           # upload (without it tqsl only signs)
                 "-a", "compliant",   # skip duplicates / out-of-range QSOs
                 "-l", location,
+                "-t", trace_path,
                 "-d",
                 tmp_path,
             ]
@@ -290,28 +362,15 @@ class LotwUploadOutput(UploadOutput):
                                  f"Timeout nach {_TQSL_TIMEOUT}s — "
                                  "Zertifikat-Passphrase erforderlich?")
                 log.error("LoTW upload timed out after %ds", _TQSL_TIMEOUT)
-                return False
+                return None
 
             # 0 = uploaded, 8 = nothing to upload (duplicates / date range),
             # 9 = uploaded partly, the rest were duplicates / out of range.
             if proc.returncode in (0, 8, 9):
-                self._last_message = {
-                    0: f"{len(qsos)} QSO(s) an LoTW übertragen.",
-                    8: "Nichts übertragen: alle QSOs sind Duplikate oder "
-                       "außerhalb des Zertifikatszeitraums.",
-                    9: "Teilweise übertragen; der Rest sind Duplikate oder "
-                       "außerhalb des Zertifikatszeitraums.",
-                }[proc.returncode]
-                if proc.returncode == 0:   # only then is it sure for each QSO
-                    for qso in qsos:
-                        self.hub.post_status(qso, {"lotw_qsl_sent": "Y"})
-                if proc.returncode != 8:
-                    self._uploaded += len(qsos)
-                self._set_status(SourceStatus.ACTIVE,
-                                 f"{self._uploaded} hochgeladen")
                 log.info("LoTW upload rc=%d: %s", proc.returncode,
                          stderr.strip() or stdout.strip() or "(no output)")
-                return True
+                trace = Path(trace_path).read_text(errors="replace")
+                return proc.returncode, stderr, _duplicates(trace)
             msg = stderr.strip() or stdout.strip() or f"rc={proc.returncode}"
             self._set_status(SourceStatus.ERROR, msg)
             log.error("LoTW upload failed: %s", msg)
@@ -327,4 +386,5 @@ class LotwUploadOutput(UploadOutput):
             if proc is not None and proc.poll() is None:
                 proc.kill()             # last-resort cleanup
             Path(tmp_path).unlink(missing_ok=True)
-        return False
+            Path(trace_path).unlink(missing_ok=True)
+        return None

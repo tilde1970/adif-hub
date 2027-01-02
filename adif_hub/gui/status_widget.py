@@ -475,7 +475,10 @@ class OnlinePanel(QWidget):
         if on_fetch is not None:
             fetch = QPushButton("↻")
             fetch.setFixedSize(22, 22)
-            fetch.setToolTip("Jetzt abrufen (Drosselung überspringen)")
+            fetch.setToolTip(
+                "Jetzt alle Bestätigungen seit Beginn abrufen"
+                if service in ("LoTW", "eQSL")
+                else "Jetzt abrufen (Drosselung überspringen)")
             fetch.clicked.connect(on_fetch)
             self._grid.addWidget(fetch, row, self._FETCH_COLUMN)
 

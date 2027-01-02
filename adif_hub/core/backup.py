@@ -21,6 +21,7 @@ _REBUILD_FLAG = "rebuild_requested"
 FETCH_MARKERS = (
     "lotw_since.txt", "lotw_last_poll.txt",
     "eqsl_since.txt", "eqsl_last_poll.txt",
+    "lotw_last_full.txt", "eqsl_last_full.txt",
     "qrz_last_logid.txt", "qrz_logbook_last_poll.txt",
     "wavelog_last_fetchid.txt", "wavelog_source_last_poll.txt",
 )

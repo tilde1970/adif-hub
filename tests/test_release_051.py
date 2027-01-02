@@ -118,7 +118,7 @@ def test_failed_uploads_survive_restart(hub):
     assert _wait(lambda: not second._pending.load("test"))
 
 
-@pytest.mark.parametrize("rc,done", [(0, True), (8, True), (9, True), (1, False)])
+@pytest.mark.parametrize("rc,done", [(0, True), (1, False)])
 def test_lotw_really_uploads(hub, monkeypatch, rc, done):
     calls = []
 
@@ -136,7 +136,7 @@ def test_lotw_really_uploads(hub, monkeypatch, rc, done):
 
     monkeypatch.setattr(lotw_upload.subprocess, "Popen", FakeProc)
     out = lotw_upload.LotwUploadOutput(hub, station_location="Home")
-    assert out._upload([_qso()], "Home") is done
+    assert out._upload([_qso()], "Home") == (done, [])
     assert "-u" in calls[0]
     assert calls[0][calls[0].index("-a") + 1] == "compliant"
 
@@ -210,7 +210,7 @@ def test_gui_reload_and_close(tmp_path):
     assert "running False" in r.stdout
 
 
-@pytest.mark.parametrize("rc,ok,flag", [(0, True, "Y"), (8, True, ""), (1, False, "")])
+@pytest.mark.parametrize("rc,ok,flag", [(0, True, "Y"), (1, False, "")])
 def test_lotw_manual_upload_of_history(hub, monkeypatch, rc, ok, flag):
     runs = []
 
